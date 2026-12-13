@@ -159,6 +159,69 @@ def _matches_eval_payload(
     return True
 
 
+_SCAFFOLD_DIFF_FIELDS: Tuple[str, ...] = (
+    "decode",
+    "prompt_version",
+    "scoring_version",
+    "serving_environment",
+    "load_shape",
+)
+
+
+def _condition_key(cond: Dict[str, Any]) -> Tuple[str, str, str]:
+    subj = cond.get("subject")
+    subj_d = subj if isinstance(subj, dict) else {}
+    scaf = cond.get("scaffold")
+    scaf_d = scaf if isinstance(scaf, dict) else {}
+    return (
+        str(cond.get("pillar") or scaf_d.get("pillar") or ""),
+        str(cond.get("model") or subj_d.get("model") or ""),
+        str(cond.get("format") or subj_d.get("serving_format") or ""),
+    )
+
+
+def _record_key(rec: Dict[str, Any]) -> Tuple[Any, ...]:
+    btype = str(rec.get("benchmark_type") or "")
+    model = str(
+        rec.get("model_name")
+        or rec.get("model_short")
+        or rec.get("model")
+        or ""
+    )
+    fmt = str(rec.get("format") or "")
+    eval_name = str(rec.get("eval_name") or "")
+    campaign = str(rec.get("campaign") or "")
+    is_mm = bool(rec.get("multimodal") or btype.endswith("_multimodal"))
+    batch = "" if rec.get("batch_size") is None else str(rec.get("batch_size"))
+    return (
+        btype or ("eval" if eval_name else ""),
+        model,
+        fmt,
+        eval_name,
+        bool(rec.get("thinking")),
+        campaign,
+        is_mm,
+        batch,
+    )
+
+
+def _scaffold_fields(
+    cond: Dict[str, Any],
+) -> Tuple[Optional[str], Dict[str, Any]]:
+    scaf = cond.get("scaffold")
+    scaf_d = scaf if isinstance(scaf, dict) else {}
+    raw_id = cond.get("scaffold_id") or scaf_d.get("scaffold_id")
+    scaf_id = str(raw_id) if raw_id else None
+    pinned = scaf_d.get("pinned")
+    pinned_d = pinned if isinstance(pinned, dict) else {}
+    fields = {
+        k: pinned_d[k] if k in pinned_d else scaf_d[k]
+        for k in _SCAFFOLD_DIFF_FIELDS
+        if k in pinned_d or k in scaf_d
+    }
+    return scaf_id, fields
+
+
 class GcsSyncManager:
     """Manages fail-closed GCS uploads and unified local+GCS run indexing."""
 
@@ -753,46 +816,95 @@ class GcsSyncManager:
             if detail is not None:
                 details.append(detail)
 
+        loaded_ids = [str(d["run_id"]) for d in details]
         commits = {
             d.get("gbench_commit") for d in details if d.get("gbench_commit")
         }
         scaffolds: set[str] = set()
-        shapes: List[Tuple[str, Dict[str, Any]]] = []
+        divergences: set[str] = set()
+        if len(commits) > 1:
+            divergences.add("gbench_commit")
+
+        per_run_conds: List[Dict[Tuple[str, str, str], Dict[str, Any]]] = []
         for d in details:
-            meta = d.get("metadata") or {}
-            for cond in meta.get("conditions") or []:
+            cond_map: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+            for cond in (d.get("metadata") or {}).get("conditions") or []:
                 if not isinstance(cond, dict):
                     continue
-                if cond.get("scaffold_id"):
-                    scaffolds.add(str(cond["scaffold_id"]))
-                scaf = cond.get("scaffold")
-                if isinstance(scaf, dict) and scaf.get("scaffold_id"):
-                    scaffolds.add(str(scaf["scaffold_id"]))
-            summary = d.get("summary") or {}
-            for m in summary.get("models") or []:
+                cond_map[_condition_key(cond)] = cond
+                scaf_id, _ = _scaffold_fields(cond)
+                if scaf_id:
+                    scaffolds.add(scaf_id)
+            per_run_conds.append(cond_map)
+
+        scaffold_diffs: List[Dict[str, Any]] = []
+        for key in sorted({k for cm in per_run_conds for k in cm}):
+            if not all(key in cm for cm in per_run_conds):
+                divergences.add("missing_condition")
+                continue
+            if len(details) < 2:
+                continue
+            extracted = [_scaffold_fields(cm[key]) for cm in per_run_conds]
+            scaf_ids = [s for s, _ in extracted]
+            field_maps = [f for _, f in extracted]
+            changed: Dict[str, Dict[str, Any]] = {}
+            for fname in sorted({k for fm in field_maps for k in fm}):
+                vals = [fm.get(fname) for fm in field_maps]
+                if any(v != vals[0] for v in vals[1:]):
+                    cand = next(v for v in vals[1:] if v != vals[0])
+                    changed[fname] = {"baseline": vals[0], "candidate": cand}
+                    divergences.add(fname)
+            if len(set(scaf_ids)) > 1 or changed:
+                divergences.add("scaffold_id")
+                scaffold_diffs.append(
+                    {
+                        "pillar": key[0],
+                        "model": key[1],
+                        "format": key[2],
+                        "scaffold_ids": dict(zip(loaded_ids, scaf_ids)),
+                        "fields": changed,
+                    }
+                )
+
+        per_run_recs: List[Dict[Tuple[Any, ...], Dict[str, Any]]] = []
+        for d in details:
+            rec_map: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+            for m in (d.get("summary") or {}).get("models") or []:
                 if not isinstance(m, dict):
                     continue
+                rec_map[_record_key(m)] = m
                 if m.get("scaffold_id"):
                     scaffolds.add(str(m["scaffold_id"]))
-                if isinstance(m.get("run_shape"), dict):
-                    shapes.append((d["run_id"], m["run_shape"]))
+            per_run_recs.append(rec_map)
 
-        divergences: List[str] = []
-        if len(commits) > 1:
-            divergences.append("gbench_commit")
-        if len(scaffolds) > 1:
-            divergences.append("scaffold_id")
-        if len(shapes) > 1:
-            base_shape = shapes[0][1]
-            for _, other in shapes[1:]:
-                for key in set(base_shape) | set(other):
-                    if base_shape.get(key) != other.get(key):
-                        if key not in divergences:
-                            divergences.append(key)
+        for key in sorted({k for rm in per_run_recs for k in rm}, key=repr):
+            if not all(key in rm for rm in per_run_recs):
+                divergences.add("missing_record")
+                continue
+            if len(details) < 2:
+                continue
+            recs = [rm[key] for rm in per_run_recs]
+            rec_scafs = [
+                str(r["scaffold_id"]) if r.get("scaffold_id") else None
+                for r in recs
+            ]
+            if any(rec_scafs) and len(set(rec_scafs)) > 1:
+                divergences.add("scaffold_id")
+            shapes = [r.get("run_shape") for r in recs]
+            if not any(isinstance(s, dict) for s in shapes):
+                continue
+            if not all(isinstance(s, dict) for s in shapes):
+                divergences.add("run_shape")
+                continue
+            shape_dicts = [s for s in shapes if isinstance(s, dict)]
+            for sk in sorted({k for sd in shape_dicts for k in sd}):
+                vals = [sd.get(sk) for sd in shape_dicts]
+                if any(v != vals[0] for v in vals[1:]):
+                    divergences.add(sk)
 
         comparable = (
             len(details) >= 2
-            and len(scaffolds) == 1
+            and len(scaffolds) >= 1
             and len(divergences) == 0
         )
         return {
@@ -800,4 +912,5 @@ class GcsSyncManager:
             "comparable": comparable,
             "scaffold_ids": sorted(scaffolds),
             "divergences": sorted(divergences),
+            "scaffold_diffs": scaffold_diffs,
         }
