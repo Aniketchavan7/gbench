@@ -2705,11 +2705,12 @@ def _count_tokens(text: str) -> Optional[int]:
         return None
 
 
-#: A whole image is a fixed, small number of soft tokens (gemma-4 tops out at 1120), not a
-#: function of its base64 length. Counting the payload as text made a 2 MB document page
-#: look like ~2.9 MILLION tokens and blocked the request as over-context: on the
-#: 2026-08-17 run that silently dropped 56 requests across 10 vision/long-context suites
-#: (omnidocbench 9/20, screenspot 9/20, mrcr 7/20, ...). Budget the maximum.
+#: A whole image is a fixed, small number of soft tokens, not a function of its base64 length.
+#: Counting the payload as text made a 2 MB document page look like ~2.9 MILLION tokens and
+#: blocked the request as over-context: on the 2026-08-17 run that silently dropped 56 requests
+#: across 10 vision/long-context suites (omnidocbench 9/20, screenspot 9/20, mrcr 7/20, ...).
+#: This is the fallback, gemma-4's maximum per image: the served model's own count replaces it
+#: whenever it declares one (run knob ``image_soft_tokens``, see `_image_soft_tokens`).
 IMAGE_SOFT_TOKENS = int(os.environ.get("GBENCH_IMAGE_SOFT_TOKENS", "1120"))
 
 _IMAGE_PART_TYPES = ("image_url", "image", "input_image")
@@ -2730,9 +2731,32 @@ VIDEO_SOFT_TOKENS = int(os.environ.get("GBENCH_VIDEO_SOFT_TOKENS", "2496"))
 _VIDEO_PART_TYPES = ("video_url",)
 
 
+def _image_soft_tokens() -> int:
+    """Per-image soft-token budget: the served model's own count when it declares one.
+
+    ``set_run_knobs(image_soft_tokens=...)`` records the model's ``vision_tokens_per_image``
+    (read from its config keys or its processor config, the same count the serving and stress
+    pillars use), so an image-heavy prompt is budgeted for the model under test instead of
+    gemma-4's maximum. Falls back to `IMAGE_SOFT_TOKENS` when the model declares none.
+    """
+    value = get_run_knob("image_soft_tokens")
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return IMAGE_SOFT_TOKENS
+
+
+def _image_soft_tokens_source() -> str:
+    """Where the image budget came from: the model's own count, or the module default."""
+    value = get_run_knob("image_soft_tokens")
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return str(get_run_knob("image_soft_tokens_source") or "model")
+    return "default"
+
+
 def _media_soft_tokens(images: int, audios: int, videos: int = 0) -> int:
     """Soft-token budget for the image, audio and video parts of a prompt."""
-    return images * IMAGE_SOFT_TOKENS + audios * AUDIO_SOFT_TOKENS + videos * VIDEO_SOFT_TOKENS
+    return (images * _image_soft_tokens() + audios * AUDIO_SOFT_TOKENS
+            + videos * VIDEO_SOFT_TOKENS)
 
 
 def _video_parts(messages: Any) -> int:
@@ -5545,7 +5569,8 @@ def run_eval_suite(
             f"{turn_ceiling_requested} (GBENCH_TOOL_LOOP_MAX_OUTPUT_TOKENS=0 disables it)"))
     # The media soft-token budgets base sized image/audio/video prompts with (a sample carried one).
     if _samples_carry_media(samples):
-        result["media_soft_token_budget"] = {"image": IMAGE_SOFT_TOKENS,
+        result["media_soft_token_budget"] = {"image": _image_soft_tokens(),
+                                             "image_source": _image_soft_tokens_source(),
                                              "audio": AUDIO_SOFT_TOKENS,
                                              "video": VIDEO_SOFT_TOKENS}
     result["decoding_penalties"] = penalties or None

@@ -737,6 +737,22 @@ def served_model_for(base_url: str, query: ServedModelQuery) -> Dict[str, Any]:
     return out
 
 
+def _image_soft_tokens_knobs(model: Any) -> Dict[str, Any]:
+    """The run knobs that give the eval engine `model`'s own per-image soft-token count.
+
+    The count is the model's ``vision_tokens_per_image`` (read from its config keys or its
+    processor config; ``vision_tokens_source`` records which), the same one the serving and
+    stress pillars budget with. Both knobs are None when the model declares none, which leaves
+    the eval engine on its IMAGE_SOFT_TOKENS default.
+    """
+    declared = getattr(model, "vision_tokens_per_image", None)
+    if isinstance(declared, int) and not isinstance(declared, bool) and declared > 0:
+        return {"image_soft_tokens": declared,
+                "image_soft_tokens_source":
+                    getattr(model, "vision_tokens_source", None) or "config"}
+    return {"image_soft_tokens": None, "image_soft_tokens_source": None}
+
+
 def _resolve_remote_model_id(base_url: str, query: Any) -> str:
     """The id to send in requests to `base_url` (served_model_for). `query` is a
     ServedModelQuery, or a plain id (a remote endpoint's configured id as the only candidate)."""
@@ -1148,6 +1164,11 @@ class EvalsBenchmarkRunner:
             # Each run resolves again: another model (or a new server) may sit at the same URL.
             _SERVED_MODEL.pop(base_url, None)
             _SERVER_MAX_LEN.pop(base_url, None)
+            # The per-image soft-token budget the eval engine sizes image prompts with: the
+            # model's own count, so an image-heavy prompt for a VLM that spends fewer tokens
+            # per image is not budgeted as gemma-4's 1120 maximum. Reset per run like the
+            # window: the previous model of a sweep must not budget this one.
+            base_mod._RUN_KNOBS.update(_image_soft_tokens_knobs(model))
             try:
                 target_model_id = _resolve_remote_model_id(base_url, query)
             except ServedModelError as e:

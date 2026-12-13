@@ -358,13 +358,12 @@ model's `vision_tokens_per_image` defaults to None and is read from its config k
 processor config (`image_seq_length`, `image_seq_len`, `num_image_tokens`), with the source recorded
 in `vision_tokens_source`; the serving and stress pillars use the count the preflight measures on
 the server, offline throughput the model's own processor, and the summary prints the recorded
-`per_image_tokens` with its source. One multimodal token-budgeting constant remains:
-
-- **`IMAGE_SOFT_TOKENS` estimate (`gbench/runners/eval_suites/base.py`).** Defaults to 1120 (gemma-4's
-  max per-image soft tokens), env-overridable via `GBENCH_IMAGE_SOFT_TOKENS`, but with no per-model
-  derivation in the eval engine, so an image-heavy prompt for a non-gemma VLM can be mis-estimated
-  (mitigated today by a conservative-high default plus a reactive 400/over-context retry).
-  Prerequisite: plumb the served model's per-image token count into `_estimate_prompt_tokens`.
+`per_image_tokens` with its source. The eval engine budgets an image on the same basis:
+`_estimate_prompt_tokens` and `clamp_to_context` use the model's own `vision_tokens_per_image`
+(the run knob `image_soft_tokens`, set from the registry config in `gbench/runners/evals.py`), the
+result records which source it used (`media_soft_token_budget.image_source`), and
+`IMAGE_SOFT_TOKENS` (gemma-4's 1120 maximum, env-overridable via `GBENCH_IMAGE_SOFT_TOKENS`) is only
+the fallback for a model that declares no count.
 
 ## 7. Packaging / operational (parked)
 
