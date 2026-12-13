@@ -765,7 +765,16 @@ def union_runs(dirs: List[Path], out_dir: Path, *, dry_run: bool = False, unique
         if dest.is_symlink() or dest.exists():
             dest.unlink()
         if link:
-            dest.symlink_to(os.path.relpath(src, out_dir))
+            try:
+                dest.symlink_to(os.path.relpath(src, out_dir))
+            except OSError as exc:
+                # Windows without SeCreateSymbolicLinkPrivilege (the
+                # non-admin default) raises WinError 1314 here after the
+                # evals already succeeded: copy instead of failing the
+                # join on a privilege the user cannot grant.
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                shutil.copyfile(src, dest)
         else:
             shutil.copyfile(src, dest)
         written.append(dest)

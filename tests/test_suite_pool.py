@@ -25,6 +25,7 @@ No network, no docker: processes, the clock and /metrics are faked.
 """
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -240,6 +241,35 @@ def test_a_suite_without_result_makes_the_pool_fail_and_is_in_the_merged_summary
     assert link.is_symlink() and json.loads(link.read_text())["accuracy"] == 50.0
     csv = (tmp_path / "eval_summary.csv").read_text()
     assert "GSM8K" in csv and "IFEVAL" in csv
+
+
+def test_union_runs_copies_when_symlinks_are_denied(tmp_path, monkeypatch):
+    # Windows without SeCreateSymbolicLinkPrivilege (non-admin, no Developer Mode — the default
+    # user) fails Path.symlink_to with WinError 1314 after the evals already succeeded: the join
+    # must fall back to copying instead of exiting 1 on a privilege the user cannot grant.
+    run = tmp_path / "gsm8k" / "10-11-000000"
+    run.mkdir(parents=True)
+    payload = json.dumps({"benchmark_type": "eval", "eval_name": "gsm8k", "model_name": "m",
+                          "model_short": "m", "format": "remote-endpoint", "status": "success",
+                          "accuracy": 50.0, "total_questions": 2, "correct_answers": 1,
+                          "duration_s": 1.0})
+    (run / "eval_gsm8k_m_remote-endpoint.json").write_text(payload)
+
+    written = merge.union_runs([tmp_path / "gsm8k"], tmp_path / "pool", link=True)
+    joined = written[0]
+    assert json.loads(joined.read_text())["accuracy"] == 50.0
+    if os.name != "nt":                            # links are allowed on POSIX
+        assert joined.is_symlink()
+
+    def _denied(self, target, target_is_directory=False):
+        exc = OSError(1314, "A required privilege is not held by the client")
+        exc.winerror = 1314
+        raise exc
+    monkeypatch.setattr(Path, "symlink_to", _denied)
+    written = merge.union_runs([tmp_path / "gsm8k"], tmp_path / "pool-nolink", link=True)
+    joined = written[0]
+    assert not joined.is_symlink() and joined.read_text() == payload
+    assert json.loads((tmp_path / "pool-nolink" / "summary.json").read_text())
 
 
 # --------------------------------------------------------------------------- containers
