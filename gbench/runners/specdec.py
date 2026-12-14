@@ -29,6 +29,8 @@ import logging
 import os
 import random
 import subprocess
+import sys
+import tempfile
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -439,7 +441,7 @@ class SpecDecBenchmarkRunner:
         spec_cfg: Optional[Dict[str, Any]],
     ) -> Tuple[subprocess.Popen, str, int]:
         """Launch a local vLLM server with optional `--speculative-config`."""
-        port = resolve_server_port()
+        port, _ = resolve_server_port()
         model_path = model_config.hf_model_id or model_config.name
         tp_size = (
             getattr(self.config, "specdec_tp_size", None)
@@ -448,8 +450,11 @@ class SpecDecBenchmarkRunner:
             or 1
         )
         ep_size = getattr(self.config, "specdec_ep_size", None)
+        vllm_bin = str(Path(sys.executable).parent / "vllm")
+        if not Path(vllm_bin).exists():
+            vllm_bin = "vllm"
         cmd = [
-            "vllm",
+            vllm_bin,
             "serve",
             model_path,
             "--host",
@@ -476,19 +481,22 @@ class SpecDecBenchmarkRunner:
 
         logger.info("Launching managed vLLM server for specdec: %s", " ".join(cmd))
         env = os.environ.copy()
+        log_fh = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
         proc = subprocess.Popen(
             cmd,
-            stdout=subprocess.PIPE,
+            stdout=log_fh,
             stderr=subprocess.STDOUT,
-            text=True,
             env=env,
         )
+        proc._gbench_log_fh = log_fh  # type: ignore[attr-defined]
         base_url = f"http://127.0.0.1:{port}/v1"
         timeout_s = max(60, int(getattr(self.config, "timeout", 600) or 600))
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if proc.poll() is not None:
-                out = proc.stdout.read() if proc.stdout else ""
+                log_fh.seek(0)
+                out = log_fh.read()
+                log_fh.close()
                 raise RuntimeError(
                     f"Managed vLLM server exited early (rc={proc.returncode}): "
                     f"{out[-800:]}"
@@ -501,7 +509,7 @@ class SpecDecBenchmarkRunner:
                 pass
             time.sleep(1.0)
 
-        proc.terminate()
+        self._stop_managed_server(proc)
         raise TimeoutError(
             f"Managed vLLM server on port {port} did not become healthy within {timeout_s}s."
         )
@@ -516,6 +524,12 @@ class SpecDecBenchmarkRunner:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+        log_fh = getattr(proc, "_gbench_log_fh", None)
+        if log_fh is not None:
+            try:
+                log_fh.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     async def _execute_workload(
         self,
@@ -638,14 +652,19 @@ class SpecDecBenchmarkRunner:
             mode = "managed_vllm"
 
         try:
-            served_id = (
-                getattr(self.config, "served_model_id", None)
-                or _endpoint.resolve_served_model(
-                    base_url, [model_config.hf_model_id, model_config.name]
+            served_id = getattr(self.config, "served_model_id", None)
+            if not served_id:
+                resolved = _endpoint.resolve_served_model(
+                    base_url,
+                    [model_config.hf_model_id, model_config.name],
+                    local=(mode == "managed_vllm"),
                 )
-                or model_config.hf_model_id
-                or model_config.name
-            )
+                served_id = (
+                    resolved.id
+                    if hasattr(resolved, "id")
+                    else (resolved if isinstance(resolved, str) else None)
+                )
+            served_id = served_id or model_config.hf_model_id or model_config.name
             workload_timeout = float(getattr(self.config, "timeout", 600) or 600)
             metrics = asyncio.run(
                 self._execute_workload(
