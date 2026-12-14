@@ -285,6 +285,7 @@ class Pillar(str, Enum):
     QUALITY = "quality"
     GOLDEN = "golden"
     EVALS = "evals"
+    SPECDEC = "specdec"
 
 
 # The pillars that sweep a load rather than a scenario list. Defined

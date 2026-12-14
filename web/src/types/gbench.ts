@@ -1,4 +1,9 @@
-export type BenchmarkMode = 'performance' | 'evals' | 'golden' | 'quality';
+export type BenchmarkMode =
+  | 'performance'
+  | 'evals'
+  | 'golden'
+  | 'quality'
+  | 'specdec';
 export type GoldenTrack = 'all' | 'capability' | 'api_contract';
 export type LicenseTier =
   | 'permissive'
@@ -6,6 +11,15 @@ export type LicenseTier =
   | 'non-commercial'
   | 'copyleft'
   | 'undeclared';
+export type SpecDecAlgorithm = 'mtp' | 'eagle' | 'eagle3' | 'dflash' | 'dspark' | 'ngram' | 'draft_model';
+export type SpecDecDataset = 'mtbench' | 'speed' | 'random';
+export type SpecDecSpeedSplit =
+  | 'qualitative'
+  | 'throughput_1k'
+  | 'throughput_2k'
+  | 'throughput_8k'
+  | 'throughput_16k'
+  | 'throughput_32k';
 
 export type CampaignName =
   | 'chat-like'
@@ -103,6 +117,22 @@ export interface JobSpec {
   quality_only: boolean;
   scenarios: string[];
   gemmaclaw_commit?: string | null;
+
+  // Speculative Decoding / MTP options
+  specdec_algorithm?: SpecDecAlgorithm | null;
+  draft_model?: string | null;
+  draft_length?: number | null;
+  specdec_dataset?: SpecDecDataset | null;
+  specdec_dataset_path?: string | null;
+  specdec_speed_split?: SpecDecSpeedSplit | null;
+  specdec_random_isl?: number | null;
+  specdec_concurrency?: number | null;
+  specdec_max_output_tokens?: number | null;
+  specdec_limit?: number | null;
+  specdec_warmup?: number | null;
+  specdec_verify_golden?: boolean;
+  tp_size?: number | null;
+  ep_size?: number | null;
 
   // Output & GCS options
   tags: string[];

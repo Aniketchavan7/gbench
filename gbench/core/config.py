@@ -864,6 +864,24 @@ class BenchmarkConfig:
     exclude_gated: bool = False
     exclude_undeclared: bool = False
 
+    # Speculative decoding / MTP benchmark options
+    specdec: bool = False
+    specdec_only: bool = False
+    specdec_algorithm: Optional[str] = None
+    specdec_draft_model: Optional[str] = None
+    specdec_draft_length: int = 3
+    specdec_dataset: str = "mtbench"
+    specdec_dataset_path: Optional[str] = None
+    specdec_speed_split: str = "qualitative"
+    specdec_random_isl: int = 1024
+    specdec_concurrency: int = 1
+    specdec_max_output_tokens: int = 1024
+    specdec_limit: Optional[int] = None
+    specdec_warmup: int = 2
+    specdec_verify_golden: bool = False
+    specdec_tp_size: Optional[int] = None
+    specdec_ep_size: Optional[int] = None
+
     # Run metadata tracking
     tags: Optional[list[str]] = None
 

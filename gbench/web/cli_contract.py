@@ -444,6 +444,39 @@ def build_argv(
         if spec.gemmaclaw_commit:
             argv.append(f"--gemmaclaw-commit={spec.gemmaclaw_commit}")
 
+    elif spec.mode == "specdec":
+        argv.append("--specdec-only")
+        if spec.specdec_algorithm:
+            argv.append(f"--specdec-algorithm={spec.specdec_algorithm}")
+        if spec.draft_model:
+            argv.append(f"--draft-model={spec.draft_model}")
+        if spec.draft_length is not None:
+            argv.append(f"--draft-length={spec.draft_length}")
+        if spec.specdec_dataset:
+            argv.append(f"--specdec-dataset={spec.specdec_dataset}")
+        if spec.specdec_dataset_path:
+            argv.append(f"--specdec-dataset-path={spec.specdec_dataset_path}")
+        if spec.specdec_speed_split:
+            argv.append(f"--specdec-speed-split={spec.specdec_speed_split}")
+        if spec.specdec_random_isl is not None:
+            argv.append(f"--specdec-random-isl={spec.specdec_random_isl}")
+        if spec.specdec_concurrency is not None:
+            argv.append(f"--specdec-concurrency={spec.specdec_concurrency}")
+        if spec.specdec_max_output_tokens is not None:
+            argv.append(
+                f"--specdec-max-output-tokens={spec.specdec_max_output_tokens}"
+            )
+        if spec.specdec_limit is not None:
+            argv.append(f"--specdec-limit={spec.specdec_limit}")
+        if spec.specdec_warmup is not None:
+            argv.append(f"--specdec-warmup={spec.specdec_warmup}")
+        if spec.specdec_verify_golden:
+            argv.append("--specdec-verify-golden")
+        if spec.tp_size is not None:
+            argv.append(f"--tp-size={spec.tp_size}")
+        if spec.ep_size is not None:
+            argv.append(f"--ep-size={spec.ep_size}")
+
     return argv
 
 
@@ -592,6 +625,18 @@ def validate_job_spec(spec: JobSpec) -> List[str]:
             errors.append(str(exc))
 
     planned_suites = _validate_eval_options(args, errors)
+
+    if getattr(args, "specdec", False) or getattr(args, "specdec_only", False):
+        from gbench.runners.specdec import build_vllm_speculative_config
+
+        try:
+            build_vllm_speculative_config(
+                algorithm=getattr(args, "specdec_algorithm", None),
+                draft_model=getattr(args, "draft_model", None),
+                draft_length=int(getattr(args, "draft_length", 3) or 3),
+            )
+        except ValueError as exc:
+            errors.append(str(exc))
 
     if not remote and not getattr(args, "tool_call_parser", None):
         needs = [s for s in planned_suites if suite_requires_tool_calling(s)]

@@ -21,6 +21,7 @@ from .stress import StressTestRunner
 from .quality import QualityBenchmarkRunner
 from .golden import GoldenBenchmarkRunner
 from .evals import EvalsBenchmarkRunner
+from .specdec import SpecDecBenchmarkRunner
 
 __all__ = [
     "ServingBenchmarkRunner",
@@ -29,4 +30,5 @@ __all__ = [
     "QualityBenchmarkRunner",
     "GoldenBenchmarkRunner",
     "EvalsBenchmarkRunner",
+    "SpecDecBenchmarkRunner",
 ]

@@ -1,0 +1,720 @@
+# -*- coding: utf-8 -*-
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Native speculative decoding and MTP benchmark runner.
+
+Measures decode throughput, latency percentiles (TTFT, TPOT, end-to-end),
+and vLLM Prometheus speculative-decoding acceptance metrics (mean acceptance
+length tau, draft acceptance rate, and per-position acceptance decay) against
+either a managed vLLM server or an existing remote OpenAI-compatible endpoint.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import random
+import subprocess
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlparse
+
+import aiohttp
+import numpy as np
+import requests
+
+from ..analysis.perf_method import (
+    parse_metrics,
+    per_token_tpot_ms,
+    specdec_metrics_from_deltas,
+)
+from ..core.config import BenchmarkConfig, normalize_endpoint, resolve_server_port
+from ..core.models import ModelConfig
+from ..utils import endpoint as _endpoint
+
+logger = logging.getLogger(__name__)
+
+SPECDEC_ALGORITHMS = ("mtp", "eagle", "eagle3", "ngram", "draft_model")
+SPECDEC_DATASETS = ("mtbench", "speed", "random")
+SPECDEC_SPEED_SPLITS = (
+    "qualitative",
+    "throughput_1k",
+    "throughput_2k",
+    "throughput_8k",
+    "throughput_16k",
+    "throughput_32k",
+)
+
+_DRAFT_MODEL_REQUIRED_ALGS = frozenset({"eagle", "eagle3", "draft_model"})
+
+_SYNTHETIC_VOCAB = (
+    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
+    "india", "juliet", "kilo", "lima", "mike", "november", "oscar", "papa",
+    "quebec", "romeo", "sierra", "tango", "uniform", "victor", "whiskey",
+    "xray", "yankee", "zulu", "matrix", "vector", "tensor", "kernel", "cache",
+    "stream", "buffer", "packet", "signal", "router", "worker", "thread",
+    "socket", "parser", "schema", "record", "metric", "sample", "window",
+    "branch", "commit", "module", "target", "driver", "client", "server",
+)
+
+
+@dataclass
+class SpecDecPromptItem:
+    """One single-turn or multi-turn conversation item for specdec benchmarking."""
+
+    item_id: str
+    category: str
+    turns: List[str]
+
+
+def build_vllm_speculative_config(
+    algorithm: Optional[str],
+    draft_model: Optional[str] = None,
+    draft_length: int = 3,
+    ngram_prompt_lookup_max: int = 4,
+) -> Optional[Dict[str, Any]]:
+    """Build the JSON payload for vLLM's `--speculative-config` flag.
+
+    Returns None when `algorithm` is None (baseline non-speculative run).
+    Raises ValueError for invalid algorithm names, draft lengths, or missing
+    draft models.
+    """
+    if algorithm is None:
+        return None
+    alg = algorithm.strip().lower()
+    if alg not in SPECDEC_ALGORITHMS:
+        raise ValueError(
+            f"Unsupported --specdec-algorithm {algorithm!r}; "
+            f"choose from {', '.join(SPECDEC_ALGORITHMS)}"
+        )
+    if draft_length < 1:
+        raise ValueError(f"--draft-length must be >= 1, got {draft_length}")
+    if alg in _DRAFT_MODEL_REQUIRED_ALGS and not (draft_model and draft_model.strip()):
+        raise ValueError(
+            f"--draft-model is required when --specdec-algorithm={alg}"
+        )
+
+    cfg: Dict[str, Any] = {
+        "method": alg,
+        "num_speculative_tokens": int(draft_length),
+    }
+    if alg == "ngram":
+        cfg["prompt_lookup_max"] = max(1, int(ngram_prompt_lookup_max))
+    elif draft_model and draft_model.strip():
+        cfg["model"] = draft_model.strip()
+    return cfg
+
+
+def _metrics_url_from_base(base_url: str) -> str:
+    """Derive the Prometheus `/metrics` URL from an OpenAI `/v1` base URL."""
+    parsed = urlparse(base_url.rstrip("/"))
+    scheme = parsed.scheme or "http"
+    return f"{scheme}://{parsed.netloc}/metrics"
+
+
+def scrape_vllm_metrics(base_url: str, timeout_s: float = 5.0) -> Optional[Dict[str, Any]]:
+    """Scrape and parse vLLM Prometheus `/metrics`, or return None if unavailable."""
+    url = _metrics_url_from_base(base_url)
+    try:
+        resp = requests.get(url, timeout=timeout_s)
+        if resp.status_code != 200:
+            logger.debug("Metrics scrape %s returned HTTP %s", url, resp.status_code)
+            return None
+        return parse_metrics(resp.text)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Metrics scrape %s failed: %s", url, exc)
+        return None
+
+
+def _extract_turns(row: Dict[str, Any]) -> List[str]:
+    """Normalize prompt/turns fields from mtbench or SPEED-Bench records."""
+    raw = row.get("turns")
+    if raw is None:
+        raw = row.get("prompt")
+    if isinstance(raw, str):
+        turns = [raw]
+    elif isinstance(raw, (list, tuple)):
+        turns = [str(t) for t in raw if t is not None and str(t).strip()]
+    else:
+        turns = []
+    for t in turns:
+        if "TURNS_PLACEHOLDER" in t:
+            raise RuntimeError(
+                "Dataset row contains unresolved 'TURNS_PLACEHOLDER'. "
+                "Prepare the SPEED-Bench split locally first or pass "
+                "--specdec-dataset-path pointing to the prepared directory."
+            )
+    return turns
+
+
+def load_specdec_dataset(
+    dataset: str = "mtbench",
+    *,
+    dataset_path: Optional[str] = None,
+    speed_split: str = "qualitative",
+    random_isl: int = 1024,
+    limit: Optional[int] = None,
+    seed: int = 42,
+) -> List[SpecDecPromptItem]:
+    """Load prompt items for `mtbench`, `speed`, or `random` workloads."""
+    ds_name = (dataset or "mtbench").strip().lower()
+    if ds_name not in SPECDEC_DATASETS:
+        raise ValueError(
+            f"Unsupported --specdec-dataset {dataset!r}; "
+            f"choose from {', '.join(SPECDEC_DATASETS)}"
+        )
+
+    if ds_name == "random":
+        count = limit if limit is not None and limit > 0 else 40
+        rng = random.Random(seed)
+        # Approximate ~1 word per 1.3 tokens; keep prompts unique to avoid prefix-cache hits.
+        word_count = max(16, int(random_isl * 0.75))
+        items: List[SpecDecPromptItem] = []
+        for idx in range(count):
+            words = [rng.choice(_SYNTHETIC_VOCAB) for _ in range(word_count)]
+            prompt = (
+                f"Request {idx} (seed {seed}): summarize the sequence below in detail "
+                f"and continue the pattern.\n" + " ".join(words)
+            )
+            items.append(
+                SpecDecPromptItem(
+                    item_id=f"random_{idx}",
+                    category=f"random_isl_{random_isl}",
+                    turns=[prompt],
+                )
+            )
+        return items
+
+    if ds_name == "speed":
+        if speed_split not in SPECDEC_SPEED_SPLITS:
+            raise ValueError(
+                f"Unsupported --specdec-speed-split {speed_split!r}; "
+                f"choose from {', '.join(SPECDEC_SPEED_SPLITS)}"
+            )
+        rows = _load_speed_rows(dataset_path=dataset_path, speed_split=speed_split)
+    else:
+        rows = _load_mtbench_rows(dataset_path=dataset_path)
+
+    items = []
+    for idx, row in enumerate(rows):
+        turns = _extract_turns(row)
+        if not turns:
+            continue
+        item_id = str(
+            row.get("question_id")
+            or row.get("prompt_id")
+            or row.get("id")
+            or f"{ds_name}_{idx}"
+        )
+        category = str(row.get("category") or ds_name)
+        items.append(SpecDecPromptItem(item_id=item_id, category=category, turns=turns))
+        if limit is not None and len(items) >= limit:
+            break
+
+    if not items:
+        raise RuntimeError(f"SpecDec dataset '{ds_name}' yielded 0 usable prompt items.")
+    return items
+
+
+def _read_local_records(path: Path) -> List[Dict[str, Any]]:
+    """Load records from a local parquet, jsonl, or directory containing them."""
+    if path.is_dir():
+        candidates = sorted(path.glob("*.parquet")) + sorted(path.glob("*.jsonl"))
+        if not candidates:
+            raise FileNotFoundError(
+                f"No .parquet or .jsonl files found under {path}"
+            )
+        records: List[Dict[str, Any]] = []
+        for fp in candidates:
+            records.extend(_read_local_records(fp))
+        return records
+
+    if path.suffix == ".parquet":
+        import pyarrow.parquet as pq
+
+        table = pq.read_table(path)
+        return table.to_pylist()
+    if path.suffix in {".jsonl", ".json"}:
+        text = path.read_text(encoding="utf-8").strip()
+        if not text:
+            return []
+        if path.suffix == ".json" and text.startswith("["):
+            data = json.loads(text)
+            return list(data) if isinstance(data, list) else []
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
+    raise ValueError(f"Unsupported local dataset file format: {path}")
+
+
+def _load_mtbench_rows(dataset_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    if dataset_path:
+        return _read_local_records(Path(dataset_path))
+    from datasets import load_dataset
+
+    ds = load_dataset("HuggingFaceH4/mt_bench_prompts", split="train")
+    return [dict(row) for row in ds]
+
+
+def _load_speed_rows(
+    *,
+    dataset_path: Optional[str] = None,
+    speed_split: str = "qualitative",
+) -> List[Dict[str, Any]]:
+    if dataset_path:
+        base = Path(dataset_path)
+        split_dir = base / speed_split
+        target = split_dir if split_dir.exists() else base
+        return _read_local_records(target)
+    from datasets import load_dataset
+
+    ds = load_dataset("nvidia/SPEED-Bench", speed_split, split="test")
+    return [dict(row) for row in ds]
+
+
+def _percentile(values: Sequence[float], p: float) -> Optional[float]:
+    if not values:
+        return None
+    return round(float(np.percentile(np.asarray(values, dtype=float), p)), 3)
+
+
+async def _run_streaming_turn(
+    session: aiohttp.ClientSession,
+    endpoint_url: str,
+    model_id: str,
+    messages: List[Dict[str, str]],
+    max_tokens: int,
+    temperature: float,
+    headers: Dict[str, str],
+) -> Dict[str, Any]:
+    """Send one streaming chat completion request and measure TTFT, TPOT, and tokens."""
+    payload: Dict[str, Any] = {
+        "model": model_id,
+        "messages": messages,
+        "max_tokens": int(max_tokens),
+        "temperature": float(temperature),
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    t_start = time.perf_counter()
+    t_first: Optional[float] = None
+    chunks_text: List[str] = []
+    content_chunks = 0
+    prompt_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None
+
+    async with session.post(endpoint_url, json=payload, headers=headers) as resp:
+        if resp.status != 200:
+            body = await resp.text()
+            raise RuntimeError(f"HTTP {resp.status} from {endpoint_url}: {body[:300]}")
+
+        async for raw_line in resp.content:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line or not line.startswith("data:"):
+                continue
+            data_str = line[5:].strip()
+            if data_str == "[DONE]":
+                break
+            try:
+                obj = json.loads(data_str)
+            except json.JSONDecodeError:
+                continue
+
+            usage = obj.get("usage")
+            if isinstance(usage, dict):
+                if usage.get("prompt_tokens") is not None:
+                    prompt_tokens = int(usage["prompt_tokens"])
+                if usage.get("completion_tokens") is not None:
+                    completion_tokens = int(usage["completion_tokens"])
+
+            choices = obj.get("choices") or []
+            if choices:
+                delta = choices[0].get("delta") or {}
+                piece = delta.get("content") or delta.get("reasoning_content") or ""
+                if piece:
+                    if t_first is None:
+                        t_first = time.perf_counter()
+                    chunks_text.append(piece)
+                    content_chunks += 1
+
+    t_end = time.perf_counter()
+    e2e_ms = (t_end - t_start) * 1000.0
+    ttft_ms = (t_first - t_start) * 1000.0 if t_first is not None else e2e_ms
+    if completion_tokens is None:
+        completion_tokens = content_chunks
+    tpot_ms = per_token_tpot_ms(e2e_ms, ttft_ms, completion_tokens)
+    return {
+        "reply": "".join(chunks_text),
+        "ttft_ms": ttft_ms,
+        "e2e_ms": e2e_ms,
+        "tpot_ms": tpot_ms,
+        "prompt_tokens": prompt_tokens or 0,
+        "output_tokens": int(completion_tokens or 0),
+    }
+
+
+async def _run_conversation(
+    session: aiohttp.ClientSession,
+    semaphore: asyncio.Semaphore,
+    endpoint_url: str,
+    model_id: str,
+    item: SpecDecPromptItem,
+    max_tokens: int,
+    temperature: float,
+    headers: Dict[str, str],
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """Run all turns of one conversation sequentially under a concurrency semaphore."""
+    async with semaphore:
+        messages: List[Dict[str, str]] = []
+        turn_records: List[Dict[str, Any]] = []
+        for turn_text in item.turns:
+            messages.append({"role": "user", "content": turn_text})
+            rec = await _run_streaming_turn(
+                session=session,
+                endpoint_url=endpoint_url,
+                model_id=model_id,
+                messages=list(messages),
+                max_tokens=max_tokens,
+                temperature=temperature,
+                headers=headers,
+            )
+            messages.append({"role": "assistant", "content": rec["reply"]})
+            rec["item_id"] = item.item_id
+            rec["category"] = item.category
+            turn_records.append(rec)
+        return item.category, turn_records
+
+
+def _aggregate_turn_records(
+    records: Sequence[Dict[str, Any]],
+    wall_time_s: float,
+) -> Dict[str, Any]:
+    """Aggregate turn-level timing and token statistics."""
+    ttfts = [r["ttft_ms"] for r in records if r.get("ttft_ms") is not None]
+    tpots = [r["tpot_ms"] for r in records if r.get("tpot_ms") is not None]
+    e2es = [r["e2e_ms"] for r in records if r.get("e2e_ms") is not None]
+    total_out = sum(int(r.get("output_tokens") or 0) for r in records)
+    total_in = sum(int(r.get("prompt_tokens") or 0) for r in records)
+    output_tok_s = round(total_out / wall_time_s, 3) if wall_time_s > 0 else 0.0
+    return {
+        "num_turns": len(records),
+        "total_prompt_tokens": total_in,
+        "total_output_tokens": total_out,
+        "wall_time_s": round(wall_time_s, 3),
+        "output_tok_s": output_tok_s,
+        "ttft_p50_ms": _percentile(ttfts, 50),
+        "ttft_p95_ms": _percentile(ttfts, 95),
+        "tpot_p50_ms": _percentile(tpots, 50),
+        "tpot_p95_ms": _percentile(tpots, 95),
+        "e2e_p50_ms": _percentile(e2es, 50),
+        "e2e_p95_ms": _percentile(e2es, 95),
+    }
+
+
+class SpecDecBenchmarkRunner:
+    """Runner for speculative decoding and MTP latency/acceptance benchmarks."""
+
+    def __init__(self, config: BenchmarkConfig):
+        self.config = config
+
+    def _start_managed_vllm_server(
+        self,
+        model_config: ModelConfig,
+        spec_cfg: Optional[Dict[str, Any]],
+    ) -> Tuple[subprocess.Popen, str, int]:
+        """Launch a local vLLM server with optional `--speculative-config`."""
+        port = resolve_server_port()
+        model_path = model_config.hf_model_id or model_config.name
+        tp_size = (
+            getattr(self.config, "specdec_tp_size", None)
+            or getattr(self.config, "tensor_parallel", None)
+            or getattr(self.config, "num_gpus", None)
+            or 1
+        )
+        ep_size = getattr(self.config, "specdec_ep_size", None)
+        cmd = [
+            "vllm",
+            "serve",
+            model_path,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--tensor-parallel-size",
+            str(tp_size),
+        ]
+        if ep_size and int(ep_size) > 1:
+            cmd.append("--enable-expert-parallel")
+        if self.config.max_model_len and self.config.max_model_len > 0:
+            cmd.extend(["--max-model-len", str(self.config.max_model_len)])
+        if self.config.gpu_memory_utilization is not None:
+            cmd.extend(
+                ["--gpu-memory-utilization", str(self.config.gpu_memory_utilization)]
+            )
+        if spec_cfg is not None:
+            cmd.extend(["--speculative-config", json.dumps(spec_cfg)])
+        if getattr(self.config, "vllm_serve_args", None):
+            import shlex
+
+            cmd.extend(shlex.split(self.config.vllm_serve_args))
+
+        logger.info("Launching managed vLLM server for specdec: %s", " ".join(cmd))
+        env = os.environ.copy()
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+        )
+        base_url = f"http://127.0.0.1:{port}/v1"
+        timeout_s = max(60, int(getattr(self.config, "timeout", 600) or 600))
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                out = proc.stdout.read() if proc.stdout else ""
+                raise RuntimeError(
+                    f"Managed vLLM server exited early (rc={proc.returncode}): "
+                    f"{out[-800:]}"
+                )
+            try:
+                r = requests.get(f"http://127.0.0.1:{port}/health", timeout=2)
+                if r.status_code == 200:
+                    return proc, base_url, port
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(1.0)
+
+        proc.terminate()
+        raise TimeoutError(
+            f"Managed vLLM server on port {port} did not become healthy within {timeout_s}s."
+        )
+
+    def _stop_managed_server(self, proc: Optional[subprocess.Popen]) -> None:
+        if proc is None:
+            return
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+
+    async def _execute_workload(
+        self,
+        base_url: str,
+        model_id: str,
+        items: Sequence[SpecDecPromptItem],
+        *,
+        concurrency: int,
+        max_output_tokens: int,
+        temperature: float,
+        warmup_requests: int,
+        timeout_s: float,
+    ) -> Dict[str, Any]:
+        endpoint_url = f"{base_url.rstrip('/')}/chat/completions"
+        headers: Dict[str, str] = {"Content-Type": "application/json"}
+        api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("VLLM_API_KEY")
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        client_timeout = aiohttp.ClientTimeout(total=timeout_s)
+        async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            # Warmup (excluded from measured timing and /metrics deltas).
+            warmup_count = min(max(0, warmup_requests), len(items))
+            for idx in range(warmup_count):
+                await _run_streaming_turn(
+                    session=session,
+                    endpoint_url=endpoint_url,
+                    model_id=model_id,
+                    messages=[{"role": "user", "content": items[idx].turns[0]}],
+                    max_tokens=min(64, max_output_tokens),
+                    temperature=temperature,
+                    headers=headers,
+                )
+
+            metrics_before = scrape_vllm_metrics(base_url)
+            semaphore = asyncio.Semaphore(max(1, concurrency))
+            t0 = time.perf_counter()
+            tasks = [
+                _run_conversation(
+                    session=session,
+                    semaphore=semaphore,
+                    endpoint_url=endpoint_url,
+                    model_id=model_id,
+                    item=item,
+                    max_tokens=max_output_tokens,
+                    temperature=temperature,
+                    headers=headers,
+                )
+                for item in items
+            ]
+            conv_results = await asyncio.gather(*tasks)
+            wall_time_s = time.perf_counter() - t0
+            metrics_after = scrape_vllm_metrics(base_url)
+
+        all_records: List[Dict[str, Any]] = []
+        by_category_records: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for cat, turn_records in conv_results:
+            all_records.extend(turn_records)
+            by_category_records[cat].extend(turn_records)
+
+        overall = _aggregate_turn_records(all_records, wall_time_s)
+        acceptance = specdec_metrics_from_deltas(metrics_before, metrics_after)
+        overall.update(acceptance)
+
+        per_category: Dict[str, Dict[str, Any]] = {}
+        for cat, cat_recs in sorted(by_category_records.items()):
+            cat_wall = sum(float(r.get("e2e_ms") or 0.0) for r in cat_recs) / 1000.0
+            per_category[cat] = _aggregate_turn_records(
+                cat_recs, max(cat_wall / max(1, concurrency), 1e-6)
+            )
+
+        return {
+            "overall": overall,
+            "per_category": per_category,
+            "num_conversations": len(items),
+            "metrics_available": metrics_before is not None and metrics_after is not None,
+        }
+
+    def run(self, model_config: ModelConfig) -> Dict[str, Any]:
+        """Run the speculative decoding benchmark for one model."""
+        algorithm = getattr(self.config, "specdec_algorithm", None)
+        draft_model = getattr(self.config, "specdec_draft_model", None)
+        draft_length = int(getattr(self.config, "specdec_draft_length", 3) or 3)
+        dataset = getattr(self.config, "specdec_dataset", "mtbench") or "mtbench"
+        dataset_path = getattr(self.config, "specdec_dataset_path", None)
+        speed_split = getattr(self.config, "specdec_speed_split", "qualitative") or "qualitative"
+        random_isl = int(getattr(self.config, "specdec_random_isl", 1024) or 1024)
+        concurrency = int(getattr(self.config, "specdec_concurrency", 1) or 1)
+        max_output_tokens = int(
+            getattr(self.config, "specdec_max_output_tokens", 1024) or 1024
+        )
+        temperature = float(getattr(self.config, "temperature", 0.0) or 0.0)
+        limit = getattr(self.config, "specdec_limit", None)
+        warmup = int(getattr(self.config, "specdec_warmup", 2) or 0)
+        verify_golden = bool(getattr(self.config, "specdec_verify_golden", False))
+
+        spec_cfg = build_vllm_speculative_config(
+            algorithm=algorithm,
+            draft_model=draft_model,
+            draft_length=draft_length,
+        )
+
+        items = load_specdec_dataset(
+            dataset=dataset,
+            dataset_path=dataset_path,
+            speed_split=speed_split,
+            random_isl=random_isl,
+            limit=limit,
+        )
+
+        managed_proc: Optional[subprocess.Popen] = None
+        remote_ep = getattr(self.config, "remote_endpoint", None)
+        if remote_ep:
+            base_url = normalize_endpoint(remote_ep)
+            mode = "remote"
+        else:
+            managed_proc, base_url, _ = self._start_managed_vllm_server(
+                model_config, spec_cfg
+            )
+            mode = "managed_vllm"
+
+        try:
+            served_id = (
+                getattr(self.config, "served_model_id", None)
+                or _endpoint.resolve_served_model(
+                    base_url, [model_config.hf_model_id, model_config.name]
+                )
+                or model_config.hf_model_id
+                or model_config.name
+            )
+            workload_timeout = float(getattr(self.config, "timeout", 600) or 600)
+            metrics = asyncio.run(
+                self._execute_workload(
+                    base_url=base_url,
+                    model_id=served_id,
+                    items=items,
+                    concurrency=concurrency,
+                    max_output_tokens=max_output_tokens,
+                    temperature=temperature,
+                    warmup_requests=warmup,
+                    timeout_s=workload_timeout,
+                )
+            )
+
+            golden_verification: Optional[Dict[str, Any]] = None
+            if verify_golden:
+                from .golden import GoldenBenchmarkRunner
+
+                prev_local = getattr(self.config, "local_endpoint", None)
+                self.config.local_endpoint = base_url
+                try:
+                    golden_res = GoldenBenchmarkRunner(self.config).run(model_config)
+                    golden_verification = {
+                        "passed": golden_res.get("passed"),
+                        "total": golden_res.get("total"),
+                        "pass_rate": golden_res.get("pass_rate"),
+                        "failed": golden_res.get("failed"),
+                    }
+                finally:
+                    self.config.local_endpoint = prev_local
+
+            result: Dict[str, Any] = {
+                "benchmark_type": "specdec",
+                "model": model_config.name,
+                "served_model_id": served_id,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "mode": mode,
+                "endpoint": base_url,
+                "specdec_config": {
+                    "algorithm": algorithm,
+                    "draft_model": draft_model,
+                    "draft_length": draft_length if algorithm else None,
+                    "vllm_speculative_config": spec_cfg,
+                    "dataset": dataset,
+                    "speed_split": speed_split if dataset == "speed" else None,
+                    "random_isl": random_isl if dataset == "random" else None,
+                    "concurrency": concurrency,
+                    "max_output_tokens": max_output_tokens,
+                    "temperature": temperature,
+                    "warmup": warmup,
+                    "limit": limit,
+                },
+                "overall": metrics["overall"],
+                "per_category": metrics["per_category"],
+                "num_conversations": metrics["num_conversations"],
+                "metrics_available": metrics["metrics_available"],
+                "golden_verification": golden_verification,
+                "failed": False,
+            }
+
+            results_dir = getattr(self.config, "results_dir", None)
+            if results_dir:
+                out_dir = Path(results_dir)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                safe_name = model_config.name.replace("/", "_")
+                out_path = out_dir / f"specdec_{safe_name}.json"
+                out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+                logger.info("Saved specdec results to %s", out_path)
+
+            return result
+        finally:
+            self._stop_managed_server(managed_proc)

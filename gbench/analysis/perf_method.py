@@ -219,8 +219,14 @@ _COUNTERS = {
     "vllm:prompt_tokens_total": "prompt_tokens",
     "vllm:generation_tokens_total": "generation_tokens",
     "vllm:request_success_total": "request_success",   # all finished_reason labels
+    "vllm:spec_decode_num_drafts_total": "spec_drafts",
     "vllm:spec_decode_num_draft_tokens_total": "spec_draft_tokens",
+    "vllm:spec_decode_num_accepted_tokens_total": "spec_accepted_tokens",
 }
+_SPEC_PER_POS_NAMES = frozenset({
+    "vllm:spec_decode_num_accepted_tokens_per_pos",
+    "vllm:spec_decode_num_accepted_tokens_per_pos_total",
+})
 _GAUGES = {
     "vllm:num_requests_running": "running",
     "vllm:num_requests_waiting": "waiting",
@@ -237,6 +243,7 @@ def parse_metrics(text: str) -> dict:
 
     out: dict = {}
     buckets: dict = {}
+    per_pos: dict[int, float] = {}
     itl_count = None
     for ln in text.splitlines():
         if not ln or ln.startswith("#"):
@@ -249,6 +256,11 @@ def parse_metrics(text: str) -> dict:
         if name in _COUNTERS:
             k = _COUNTERS[name]
             out[k] = out.get(k, 0.0) + value
+        elif name in _SPEC_PER_POS_NAMES:
+            m = re.search(r'position="(\d+)"', rest)
+            if m:
+                pos = int(m.group(1))
+                per_pos[pos] = per_pos.get(pos, 0.0) + value
         elif name in _GAUGES:
             k = _GAUGES[name]
             out[k] = out.get(k, 0.0) + value
@@ -263,6 +275,8 @@ def parse_metrics(text: str) -> dict:
             out["cache_config"] = dict(re.findall(r'(\w+)="([^"]*)"', rest))
     if buckets and itl_count is not None:       # an empty histogram is 0, not absent
         out["itl"] = (buckets, itl_count)
+    if per_pos:
+        out["spec_accepted_per_pos"] = dict(sorted(per_pos.items()))
     return out
 
 
@@ -271,6 +285,83 @@ def counter_delta(before: Optional[dict], after: Optional[dict], key: str) -> Op
     if not before or not after or key not in before or key not in after:
         return None
     return float(after[key]) - float(before[key])
+
+
+def specdec_metrics_from_deltas(before: Optional[dict], after: Optional[dict]) -> dict:
+    """Compute speculative decoding acceptance metrics from two /metrics scrapes.
+
+    Returns a dictionary containing counter deltas, mean accepted draft tokens
+    per step, mean tokens generated per step (tau = 1 + accepted / drafts),
+    draft acceptance rate (%), and per-position acceptance decay (%).
+    """
+    drafts = counter_delta(before, after, "spec_drafts")
+    draft_tokens = counter_delta(before, after, "spec_draft_tokens")
+    accepted_tokens = counter_delta(before, after, "spec_accepted_tokens")
+
+    # Guard against server restarts (negative counter deltas).
+    if drafts is not None and drafts < 0:
+        drafts = None
+    if draft_tokens is not None and draft_tokens < 0:
+        draft_tokens = None
+    if accepted_tokens is not None and accepted_tokens < 0:
+        accepted_tokens = None
+
+    mean_accepted_draft = (
+        accepted_tokens / drafts
+        if drafts is not None and drafts > 0 and accepted_tokens is not None
+        else None
+    )
+    mean_acceptance_length = (
+        1.0 + mean_accepted_draft if mean_accepted_draft is not None else None
+    )
+    draft_acceptance_rate_pct = (
+        100.0 * accepted_tokens / draft_tokens
+        if draft_tokens is not None and draft_tokens > 0 and accepted_tokens is not None
+        else None
+    )
+
+    per_pos_accepted: dict[int, float] = {}
+    per_pos_rate_pct: dict[int, float] = {}
+    before_pos = (before or {}).get("spec_accepted_per_pos")
+    after_pos = (after or {}).get("spec_accepted_per_pos")
+    if isinstance(after_pos, dict):
+        b_map = before_pos if isinstance(before_pos, dict) else {}
+        for pos in sorted(after_pos):
+            delta = float(after_pos[pos]) - float(b_map.get(pos, 0.0))
+            if delta >= 0:
+                per_pos_accepted[int(pos)] = delta
+                if drafts is not None and drafts > 0:
+                    per_pos_rate_pct[int(pos)] = round(100.0 * delta / drafts, 3)
+
+    per_pos_sum_matches_total: Optional[bool] = None
+    if per_pos_accepted and accepted_tokens is not None:
+        per_pos_sum_matches_total = (
+            abs(sum(per_pos_accepted.values()) - accepted_tokens) < 1e-3
+        )
+
+    return {
+        "num_drafts": drafts,
+        "num_draft_tokens": draft_tokens,
+        "num_accepted_tokens": accepted_tokens,
+        "mean_accepted_draft_tokens": (
+            round(mean_accepted_draft, 4) if mean_accepted_draft is not None else None
+        ),
+        "mean_acceptance_length": (
+            round(mean_acceptance_length, 4)
+            if mean_acceptance_length is not None
+            else None
+        ),
+        "draft_acceptance_rate_pct": (
+            round(draft_acceptance_rate_pct, 3)
+            if draft_acceptance_rate_pct is not None
+            else None
+        ),
+        "per_pos_accepted": {str(k): v for k, v in per_pos_accepted.items()},
+        "per_pos_acceptance_rate_pct": {
+            str(k): v for k, v in per_pos_rate_pct.items()
+        },
+        "per_pos_sum_matches_total": per_pos_sum_matches_total,
+    }
 
 
 # ── Client-side per-token timing ───────────────────────────────────────────────

@@ -733,6 +733,9 @@ export function RunDetailView({
   const goldenRecords = [...allRecords, ...failureRecords].filter(
     (r) => r.benchmark_type === 'golden',
   );
+  const specdecRecords = [...allRecords, ...failureRecords].filter(
+    (r) => r.benchmark_type === 'specdec',
+  );
   const maxCvThreshold = extractMaxCvPercent(detail, allRecords);
 
   const subjectIds = extractProvenanceIds(detail, allRecords, 'subject_id');
@@ -2018,6 +2021,143 @@ export function RunDetailView({
               );
             })}
           </div>
+        </section>
+      )}
+
+      {/* Speculative Decoding & MTP Results */}
+      {specdecRecords.length > 0 && (
+        <section className="panel-surface rounded-md p-4 space-y-4">
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider">
+              Speculative Decoding &amp; MTP ({specdecRecords.length})
+            </h2>
+          </div>
+          {specdecRecords.map((rec, idx) => {
+            const overall = (rec.overall ?? {}) as Record<string, unknown>;
+            const cfg = (rec.specdec_config ?? {}) as Record<string, unknown>;
+            const perPos = (overall.per_pos_acceptance_rate_pct ?? {}) as Record<string, number>;
+            const perCat = (rec.per_category ?? {}) as Record<string, Record<string, unknown>>;
+            const posEntries = Object.entries(perPos).sort((a, b) => Number(a[0]) - Number(b[0]));
+            const catEntries = Object.entries(perCat);
+            return (
+              <div key={`specdec-${idx}`} className="panel-inset rounded p-3 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                  <span className="font-semibold text-[var(--ink-primary)]">
+                    {String(rec.model ?? 'model')}
+                  </span>
+                  <span className="text-[var(--ink-secondary)]">
+                    alg: {String(cfg.algorithm ?? 'baseline')} | draft_len:{' '}
+                    {cfg.draft_length != null ? String(cfg.draft_length) : '-'} | dataset:{' '}
+                    {String(cfg.dataset ?? '-')} | concurrency: {String(cfg.concurrency ?? 1)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs font-mono">
+                  <div className="panel-surface rounded p-2">
+                    <div className="text-[10px] text-[var(--ink-secondary)]">Output tok/s</div>
+                    <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                      {typeof overall.output_tok_s === 'number'
+                        ? overall.output_tok_s.toFixed(2)
+                        : '-'}
+                    </div>
+                  </div>
+                  <div className="panel-surface rounded p-2">
+                    <div className="text-[10px] text-[var(--ink-secondary)]">Mean tau (tok/step)</div>
+                    <div className="text-sm font-semibold text-[var(--accent)]">
+                      {typeof overall.mean_acceptance_length === 'number'
+                        ? overall.mean_acceptance_length.toFixed(3)
+                        : '-'}
+                    </div>
+                  </div>
+                  <div className="panel-surface rounded p-2">
+                    <div className="text-[10px] text-[var(--ink-secondary)]">Draft Accept Rate</div>
+                    <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                      {typeof overall.draft_acceptance_rate_pct === 'number'
+                        ? `${overall.draft_acceptance_rate_pct.toFixed(1)}%`
+                        : '-'}
+                    </div>
+                  </div>
+                  <div className="panel-surface rounded p-2">
+                    <div className="text-[10px] text-[var(--ink-secondary)]">TTFT P50 / P95</div>
+                    <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                      {typeof overall.ttft_p50_ms === 'number'
+                        ? `${overall.ttft_p50_ms.toFixed(1)} / ${typeof overall.ttft_p95_ms === 'number' ? overall.ttft_p95_ms.toFixed(1) : '-'} ms`
+                        : '-'}
+                    </div>
+                  </div>
+                  <div className="panel-surface rounded p-2">
+                    <div className="text-[10px] text-[var(--ink-secondary)]">TPOT P50 / P95</div>
+                    <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                      {typeof overall.tpot_p50_ms === 'number'
+                        ? `${overall.tpot_p50_ms.toFixed(2)} / ${typeof overall.tpot_p95_ms === 'number' ? overall.tpot_p95_ms.toFixed(2) : '-'} ms`
+                        : '-'}
+                    </div>
+                  </div>
+                </div>
+                {posEntries.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-mono uppercase text-[var(--ink-secondary)]">
+                      Per-Position Acceptance Decay
+                    </div>
+                    <div className="space-y-1">
+                      {posEntries.map(([pos, pct]) => (
+                        <div key={pos} className="flex items-center gap-2 text-[11px] font-mono">
+                          <span className="w-12 text-[var(--ink-secondary)]">pos {pos}</span>
+                          <div className="flex-1 h-2 rounded bg-[var(--bg-elevated)] overflow-hidden">
+                            <div
+                              className="h-full bg-[var(--accent)]"
+                              style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+                            />
+                          </div>
+                          <span className="w-14 text-right">{pct.toFixed(1)}%</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {catEntries.length > 0 && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px] font-mono">
+                      <thead>
+                        <tr className="text-left text-[var(--ink-secondary)] border-b border-[var(--border-hairline)]">
+                          <th className="py-1 pr-2">Category</th>
+                          <th className="py-1 px-2 text-right">Turns</th>
+                          <th className="py-1 px-2 text-right">Out tok/s</th>
+                          <th className="py-1 px-2 text-right">TTFT P50 (ms)</th>
+                          <th className="py-1 pl-2 text-right">TPOT P50 (ms)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {catEntries.map(([cat, stats]) => (
+                          <tr
+                            key={cat}
+                            className="border-b border-[var(--border-hairline)]/40"
+                          >
+                            <td className="py-1 pr-2">{cat}</td>
+                            <td className="py-1 px-2 text-right">{String(stats.num_turns ?? '-')}</td>
+                            <td className="py-1 px-2 text-right">
+                              {typeof stats.output_tok_s === 'number'
+                                ? stats.output_tok_s.toFixed(2)
+                                : '-'}
+                            </td>
+                            <td className="py-1 px-2 text-right">
+                              {typeof stats.ttft_p50_ms === 'number'
+                                ? stats.ttft_p50_ms.toFixed(1)
+                                : '-'}
+                            </td>
+                            <td className="py-1 pl-2 text-right">
+                              {typeof stats.tpot_p50_ms === 'number'
+                                ? stats.tpot_p50_ms.toFixed(2)
+                                : '-'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </section>
       )}
 

@@ -1,0 +1,272 @@
+# -*- coding: utf-8 -*-
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Offline unit tests for the native speculative decoding and MTP benchmark."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from gbench.analysis.perf_method import parse_metrics, specdec_metrics_from_deltas
+from gbench.core.config import BenchmarkConfig
+from gbench.core.models import ModelConfig
+from gbench.runners.specdec import (
+    SpecDecBenchmarkRunner,
+    build_vllm_speculative_config,
+    load_specdec_dataset,
+)
+from gbench.web.cli_contract import build_argv, validate_job_spec
+from gbench.web.schemas import JobSpec
+
+
+def test_build_vllm_speculative_config_all_algorithms():
+    assert build_vllm_speculative_config(None) is None
+    assert build_vllm_speculative_config("mtp", draft_length=3) == {
+        "method": "mtp",
+        "num_speculative_tokens": 3,
+    }
+    assert build_vllm_speculative_config("mtp", draft_model="org/mtp", draft_length=2) == {
+        "method": "mtp",
+        "num_speculative_tokens": 2,
+        "model": "org/mtp",
+    }
+    assert build_vllm_speculative_config("eagle3", draft_model="org/eagle3", draft_length=4) == {
+        "method": "eagle3",
+        "num_speculative_tokens": 4,
+        "model": "org/eagle3",
+    }
+    assert build_vllm_speculative_config("ngram", draft_length=5) == {
+        "method": "ngram",
+        "num_speculative_tokens": 5,
+        "prompt_lookup_max": 4,
+    }
+
+    with pytest.raises(ValueError, match="--draft-model is required"):
+        build_vllm_speculative_config("eagle", draft_model=None, draft_length=3)
+    with pytest.raises(ValueError, match="--draft-length"):
+        build_vllm_speculative_config("mtp", draft_length=0)
+    with pytest.raises(ValueError, match="Unsupported --specdec-algorithm"):
+        build_vllm_speculative_config("unknown_alg", draft_length=3)
+
+
+def test_parse_metrics_and_specdec_deltas_math():
+    before_text = """
+# TYPE vllm:spec_decode_num_drafts_total counter
+vllm:spec_decode_num_drafts_total{model_name="m"} 10
+vllm:spec_decode_num_draft_tokens_total{model_name="m"} 30
+vllm:spec_decode_num_accepted_tokens_total{model_name="m"} 15
+vllm:spec_decode_num_accepted_tokens_per_pos_total{model_name="m",position="0"} 8
+vllm:spec_decode_num_accepted_tokens_per_pos_total{model_name="m",position="1"} 5
+vllm:spec_decode_num_accepted_tokens_per_pos_total{model_name="m",position="2"} 2
+"""
+    after_text = """
+vllm:spec_decode_num_drafts_total{model_name="m"} 110
+vllm:spec_decode_num_draft_tokens_total{model_name="m"} 330
+vllm:spec_decode_num_accepted_tokens_total{model_name="m"} 215
+vllm:spec_decode_num_accepted_tokens_per_pos_total{model_name="m",position="0"} 98
+vllm:spec_decode_num_accepted_tokens_per_pos_total{model_name="m",position="1"} 75
+vllm:spec_decode_num_accepted_tokens_per_pos_total{model_name="m",position="2"} 42
+"""
+    before = parse_metrics(before_text)
+    after = parse_metrics(after_text)
+    res = specdec_metrics_from_deltas(before, after)
+
+    assert res["num_drafts"] == 100.0
+    assert res["num_draft_tokens"] == 300.0
+    assert res["num_accepted_tokens"] == 200.0
+    assert res["mean_accepted_draft_tokens"] == 2.0
+    assert res["mean_acceptance_length"] == 3.0
+    assert res["draft_acceptance_rate_pct"] == pytest.approx(66.667, abs=1e-3)
+    assert res["per_pos_accepted"] == {"0": 90.0, "1": 70.0, "2": 40.0}
+    assert res["per_pos_acceptance_rate_pct"] == {"0": 90.0, "1": 70.0, "2": 40.0}
+    assert res["per_pos_sum_matches_total"] is True
+
+    # Negative delta (server restart) must yield None rather than negative tau.
+    reset_res = specdec_metrics_from_deltas(after, before)
+    assert reset_res["mean_acceptance_length"] is None
+    assert reset_res["draft_acceptance_rate_pct"] is None
+
+
+def test_load_specdec_dataset_random_and_local_speed(tmp_path):
+    rand_items = load_specdec_dataset("random", random_isl=128, limit=5)
+    assert len(rand_items) == 5
+    assert all(len(it.turns) == 1 for it in rand_items)
+    assert rand_items[0].turns[0] != rand_items[1].turns[0]
+
+    # Local parquet SPEED-Bench split
+    split_dir = tmp_path / "qualitative"
+    split_dir.mkdir()
+    table = pa.table({
+        "question_id": ["q1", "q2"],
+        "category": ["coding", "math"],
+        "turns": [["Write quicksort.", "Analyze complexity."], ["Solve x^2=4."]],
+    })
+    pq.write_table(table, split_dir / "test.parquet")
+    items = load_specdec_dataset("speed", dataset_path=str(tmp_path), speed_split="qualitative")
+    assert len(items) == 2
+    assert items[0].category == "coding"
+    assert len(items[0].turns) == 2
+
+    # Unresolved TURNS_PLACEHOLDER must fail closed.
+    bad_file = tmp_path / "bad.jsonl"
+    bad_file.write_text(
+        json.dumps({"question_id": "bad1", "category": "coding", "turns": ["TURNS_PLACEHOLDER"]})
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="TURNS_PLACEHOLDER"):
+        load_specdec_dataset("speed", dataset_path=str(bad_file), speed_split="qualitative")
+
+
+def test_specdec_runner_end_to_end_against_stub_server(tmp_path):
+    state = {"drafts": 0, "draft_tokens": 0, "accepted": 0, "p0": 0, "p1": 0, "p2": 0}
+    lock = threading.Lock()
+
+    class StubHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_GET(self):
+            if self.path == "/v1/models":
+                body = json.dumps({"data": [{"id": "stub-model"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/metrics":
+                with lock:
+                    p = "vllm:spec_decode_num_accepted_tokens_per_pos_total"
+                    lines = [
+                        f'vllm:spec_decode_num_drafts_total{{m="s"}} {state["drafts"]}',
+                        f'vllm:spec_decode_num_draft_tokens_total{{m="s"}} {state["draft_tokens"]}',
+                        f'vllm:spec_decode_num_accepted_tokens_total{{m="s"}} {state["accepted"]}',
+                        f'{p}{{position="0"}} {state["p0"]}',
+                        f'{p}{{position="1"}} {state["p1"]}',
+                        f'{p}{{position="2"}} {state["p2"]}',
+                    ]
+                    text = ("\n".join(lines) + "\n").encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(text)))
+                self.end_headers()
+                self.wfile.write(text)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            with lock:
+                state["drafts"] += 10
+                state["draft_tokens"] += 30
+                state["accepted"] += 18
+                state["p0"] += 9
+                state["p1"] += 6
+                state["p2"] += 3
+
+            chunks = [
+                {"choices": [{"delta": {"content": "Hello "}}]},
+                {"choices": [{"delta": {"content": "world"}}]},
+                {"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 16}},
+            ]
+            payload = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+            raw = payload.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), StubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        ds_file = tmp_path / "mt.jsonl"
+        ds_file.write_text(
+            "\n".join([
+                json.dumps({"prompt_id": "1", "category": "coding", "prompt": ["Turn 1", "Turn 2"]}),
+                json.dumps({"prompt_id": "2", "category": "math", "prompt": ["Solve 2+2"]}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        cfg = BenchmarkConfig(
+            remote_endpoint=f"http://127.0.0.1:{port}/v1",
+            results_dir=str(tmp_path / "out"),
+            specdec=True,
+            specdec_algorithm="mtp",
+            specdec_draft_length=3,
+            specdec_dataset="mtbench",
+            specdec_dataset_path=str(ds_file),
+            specdec_concurrency=2,
+            specdec_warmup=1,
+            specdec_max_output_tokens=64,
+        )
+        model = ModelConfig(name="stub-model", short_name="stub-model", hf_model_id="stub-model")
+        res = SpecDecBenchmarkRunner(cfg).run(model)
+
+        assert res["benchmark_type"] == "specdec"
+        assert res["failed"] is False
+        assert res["metrics_available"] is True
+        assert res["num_conversations"] == 2
+        assert res["overall"]["num_turns"] == 3
+        assert res["overall"]["total_output_tokens"] == 48
+        assert res["overall"]["mean_acceptance_length"] == pytest.approx(2.8, abs=1e-3)
+        assert res["overall"]["draft_acceptance_rate_pct"] == pytest.approx(60.0, abs=1e-3)
+        assert res["overall"]["per_pos_sum_matches_total"] is True
+        assert set(res["per_category"]) == {"coding", "math"}
+        assert (tmp_path / "out" / "specdec_stub-model.json").exists()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_web_specdec_schema_argv_and_validation():
+    spec = JobSpec(
+        mode="specdec",
+        models=["org/model"],
+        remote_endpoint="http://127.0.0.1:8000/v1",
+        tokenizer="org/model",
+        specdec_algorithm="mtp",
+        draft_length=3,
+        specdec_dataset="mtbench",
+        specdec_concurrency=4,
+        specdec_verify_golden=True,
+    )
+    argv = build_argv(spec)
+    assert "--specdec-only" in argv
+    assert "--specdec-algorithm=mtp" in argv
+    assert "--draft-length=3" in argv
+    assert "--specdec-verify-golden" in argv
+    assert validate_job_spec(spec) == []
+
+    bad_spec = JobSpec(
+        mode="specdec",
+        models=["org/model"],
+        remote_endpoint="http://127.0.0.1:8000/v1",
+        tokenizer="org/model",
+        specdec_algorithm="eagle3",
+        draft_length=3,
+    )
+    errs = validate_job_spec(bad_spec)
+    assert any("--draft-model is required" in e for e in errs)

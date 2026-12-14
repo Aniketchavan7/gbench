@@ -822,6 +822,129 @@ export function CompareView({
                   </div>
                 </div>
               )}
+
+              {/* SpecDec / MTP Speedup & Acceptance Comparison */}
+              {runs.some((r) =>
+                getRunRecords(r).some((m) => m.benchmark_type === 'specdec'),
+              ) && (
+                <div className="panel-surface rounded-md p-4 space-y-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider">
+                    Speculative Decoding &amp; MTP Comparison
+                  </h2>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs font-mono">
+                      <thead>
+                        <tr className="text-left text-[var(--ink-secondary)] border-b border-[var(--border-hairline)]">
+                          <th className="py-1.5 pr-3">Metric</th>
+                          {runs.map((r, i) => (
+                            <th key={r.run_id} className="py-1.5 px-3 text-right">
+                              {i === 0 ? 'Baseline: ' : ''}
+                              {r.run_id}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(() => {
+                          const specRecs = runs.map((r) =>
+                            getRunRecords(r).find((m) => m.benchmark_type === 'specdec'),
+                          );
+                          const baseOverall = (specRecs[0]?.overall ?? {}) as Record<
+                            string,
+                            unknown
+                          >;
+                          const baseTok =
+                            typeof baseOverall.output_tok_s === 'number'
+                              ? baseOverall.output_tok_s
+                              : null;
+                          const baseTau =
+                            typeof baseOverall.mean_acceptance_length === 'number'
+                              ? baseOverall.mean_acceptance_length
+                              : null;
+                          return (
+                            <>
+                              <tr className="border-b border-[var(--border-hairline)]/40">
+                                <td className="py-2 pr-3 text-[var(--ink-secondary)]">
+                                  Output tok/s (Speedup)
+                                </td>
+                                {specRecs.map((rec, idx) => {
+                                  const ov = (rec?.overall ?? {}) as Record<string, unknown>;
+                                  const tok =
+                                    typeof ov.output_tok_s === 'number' ? ov.output_tok_s : null;
+                                  const ratio =
+                                    idx > 0 && tok !== null && baseTok !== null && baseTok > 0
+                                      ? tok / baseTok
+                                      : null;
+                                  return (
+                                    <td key={runs[idx].run_id} className="py-2 px-3 text-right">
+                                      {tok !== null ? `${tok.toFixed(2)} tok/s` : '-'}
+                                      {ratio !== null && (
+                                        <span
+                                          className={`ml-1.5 text-[10px] ${
+                                            ratio >= 1
+                                              ? 'text-[var(--emerald)]'
+                                              : 'text-[var(--rose)]'
+                                          }`}
+                                        >
+                                          ({ratio.toFixed(2)}x)
+                                        </span>
+                                      )}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                              <tr className="border-b border-[var(--border-hairline)]/40">
+                                <td className="py-2 pr-3 text-[var(--ink-secondary)]">
+                                  Mean tau (tok/step)
+                                </td>
+                                {specRecs.map((rec, idx) => {
+                                  const ov = (rec?.overall ?? {}) as Record<string, unknown>;
+                                  const tau =
+                                    typeof ov.mean_acceptance_length === 'number'
+                                      ? ov.mean_acceptance_length
+                                      : null;
+                                  const dTau =
+                                    idx > 0 && tau !== null && baseTau !== null
+                                      ? tau - baseTau
+                                      : null;
+                                  return (
+                                    <td key={runs[idx].run_id} className="py-2 px-3 text-right">
+                                      {tau !== null ? tau.toFixed(3) : '-'}
+                                      {dTau !== null && (
+                                        <span className="ml-1.5 text-[10px] text-[var(--ink-secondary)]">
+                                          ({dTau >= 0 ? '+' : ''}
+                                          {dTau.toFixed(3)})
+                                        </span>
+                                      )}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                              <tr>
+                                <td className="py-2 pr-3 text-[var(--ink-secondary)]">
+                                  Draft Acceptance Rate
+                                </td>
+                                {specRecs.map((rec, idx) => {
+                                  const ov = (rec?.overall ?? {}) as Record<string, unknown>;
+                                  const acc =
+                                    typeof ov.draft_acceptance_rate_pct === 'number'
+                                      ? ov.draft_acceptance_rate_pct
+                                      : null;
+                                  return (
+                                    <td key={runs[idx].run_id} className="py-2 px-3 text-right">
+                                      {acc !== null ? `${acc.toFixed(1)}%` : '-'}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            </>
+                          );
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </>

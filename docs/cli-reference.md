@@ -44,6 +44,26 @@ Every gBench command-line flag. `gbench --help` prints the same options.
 | `--golden-tasks` | `str [str ...]` | None | Filter specific Golden Set task IDs or JSON files. |
 | `--golden-track` | `all`\|`capability`\|`api_contract` | `all` | Filter Golden Set tasks by track: `all` (default), `capability`, or `api_contract`. |
 
+### Speculative decoding and MTP benchmark
+See [docs/specdec.md](specdec.md) for usage examples and metric definitions.
+
+| Argument | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--specdec` / `--specdec-only` | flag | `False` | Run the native speculative decoding / MTP benchmark (`--specdec-only` skips other pillars). |
+| `--specdec-algorithm` | `mtp`\|`eagle`\|`eagle3`\|`ngram`\|`draft_model` | None | Speculative decoding method for managed vLLM launch. Omit to run a non-speculative baseline. |
+| `--draft-model` | `str` | None | Draft model repo or local path (required for `eagle`, `eagle3`, `draft_model`; optional for `mtp`). |
+| `--draft-length` | `int` | `3` | Number of speculative draft tokens per step (`num_speculative_tokens`). |
+| `--specdec-dataset` | `mtbench`\|`speed`\|`random` | `mtbench` | Workload dataset (`HuggingFaceH4/mt_bench_prompts`, `nvidia/SPEED-Bench`, or synthetic random prompts). |
+| `--specdec-dataset-path` | `str` | None | Local file or directory path for prepared `.parquet` or `.jsonl` splits. |
+| `--specdec-speed-split` | `qualitative`\|`throughput_{1,2,8,16,32}k` | `qualitative` | Split name when `--specdec-dataset speed`. |
+| `--specdec-random-isl` | `int` | `1024` | Approximate input length when `--specdec-dataset random`. |
+| `--specdec-concurrency` | `int` | `1` | Concurrent conversation streams. |
+| `--specdec-max-output-tokens` | `int` | `1024` | Max output tokens per turn. |
+| `--specdec-limit` | `int` | None | Cap on number of conversations to run. |
+| `--specdec-warmup` | `int` | `2` | Warmup requests sent before scraping `/metrics` and timing. |
+| `--specdec-verify-golden` | flag | `False` | Run the Golden Set against the active specdec server to verify zero quality regression. |
+| `--tp-size` / `--ep-size` | `int` | None | Tensor-parallel and expert-parallel sizes for managed vLLM specdec launch. |
+
 ### Academic and custom evaluations
 | Argument | Type | Default | Description |
 | :--- | :--- | :--- | :--- |

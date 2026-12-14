@@ -215,6 +215,17 @@ def _benchmark_mode(args) -> str:
         return "golden set only"
     if getattr(args, "quality_only", False):
         return "quality only"
+    if getattr(args, "specdec_only", False) or (
+        getattr(args, "specdec", False)
+        and not getattr(args, "campaign", None)
+        and not getattr(args, "preset", None)
+        and not getattr(args, "input_lengths", None)
+        and not getattr(args, "output_lengths", None)
+        and not getattr(args, "evals", None)
+        and not getattr(args, "golden", False)
+        and not getattr(args, "quality", False)
+    ):
+        return "specdec only"
     if getattr(args, "multimodal_only", False):
         return "multimodal only"
     run_multimodal = not getattr(args, "text_only", False)
@@ -752,6 +763,111 @@ raised, an unreachable endpoint): not a verdict on the model.
     )
 
     # Evaluation benchmarks
+    specdec_group = parser.add_argument_group("Speculative Decoding & MTP Benchmark")
+    specdec_group.add_argument(
+        "--specdec",
+        action="store_true",
+        default=False,
+        help="Run the native speculative decoding / MTP latency and acceptance benchmark.",
+    )
+    specdec_group.add_argument(
+        "--specdec-only",
+        action="store_true",
+        default=False,
+        help="Run only the speculative decoding / MTP benchmark (skip serving, throughput, stress, quality, golden, evals).",
+    )
+    specdec_group.add_argument(
+        "--specdec-algorithm",
+        choices=["mtp", "eagle", "eagle3", "ngram", "draft_model"],
+        default=None,
+        help="Speculative decoding method for managed vLLM launch (omit for non-speculative baseline).",
+    )
+    specdec_group.add_argument(
+        "--draft-model",
+        type=str,
+        default=None,
+        help="Draft model Hugging Face repo or local path (required for eagle, eagle3, draft_model; optional for mtp).",
+    )
+    specdec_group.add_argument(
+        "--draft-length",
+        type=int,
+        default=3,
+        help="Number of speculative draft tokens per step (num_speculative_tokens, default: 3).",
+    )
+    specdec_group.add_argument(
+        "--specdec-dataset",
+        choices=["mtbench", "speed", "random"],
+        default="mtbench",
+        help="Workload dataset: mtbench (default, 80 two-turn prompts), speed (nvidia/SPEED-Bench), or random.",
+    )
+    specdec_group.add_argument(
+        "--specdec-dataset-path",
+        type=str,
+        default=None,
+        help="Local file or directory path for mtbench or prepared SPEED-Bench splits (.parquet or .jsonl).",
+    )
+    specdec_group.add_argument(
+        "--specdec-speed-split",
+        choices=[
+            "qualitative",
+            "throughput_1k",
+            "throughput_2k",
+            "throughput_8k",
+            "throughput_16k",
+            "throughput_32k",
+        ],
+        default="qualitative",
+        help="Split of nvidia/SPEED-Bench when --specdec-dataset speed (default: qualitative).",
+    )
+    specdec_group.add_argument(
+        "--specdec-random-isl",
+        type=int,
+        default=1024,
+        help="Approximate input token length when --specdec-dataset random (default: 1024).",
+    )
+    specdec_group.add_argument(
+        "--specdec-concurrency",
+        type=int,
+        default=1,
+        help="Concurrent conversation streams during specdec benchmarking (default: 1).",
+    )
+    specdec_group.add_argument(
+        "--specdec-max-output-tokens",
+        type=int,
+        default=1024,
+        help="Maximum output tokens per turn in specdec benchmarking (default: 1024).",
+    )
+    specdec_group.add_argument(
+        "--specdec-limit",
+        type=int,
+        default=None,
+        help="Optional cap on number of conversations to run in specdec benchmarking.",
+    )
+    specdec_group.add_argument(
+        "--specdec-warmup",
+        type=int,
+        default=2,
+        help="Warmup requests sent before scraping /metrics and timing (default: 2).",
+    )
+    specdec_group.add_argument(
+        "--specdec-verify-golden",
+        action="store_true",
+        default=False,
+        help="Also run the Golden Set against the active specdec endpoint to check for quality regression.",
+    )
+    specdec_group.add_argument(
+        "--tp-size",
+        type=int,
+        default=None,
+        help="Tensor-parallel size for managed vLLM specdec launch (overrides --tensor-parallel).",
+    )
+    specdec_group.add_argument(
+        "--ep-size",
+        type=int,
+        default=None,
+        help="Expert-parallel size for managed vLLM specdec launch (enables --enable-expert-parallel when > 1).",
+    )
+
     eval_group = parser.add_argument_group("Evaluation Benchmarks")
     eval_group.add_argument(
         "--evals",
@@ -1589,6 +1705,24 @@ def get_config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
     config.exclude_gated = bool(getattr(args, "exclude_gated", False))
     config.exclude_undeclared = bool(getattr(args, "exclude_undeclared", False))
 
+    # Speculative decoding / MTP parameters
+    config.specdec = bool(getattr(args, "specdec", False) or getattr(args, "specdec_only", False))
+    config.specdec_only = bool(getattr(args, "specdec_only", False))
+    config.specdec_algorithm = getattr(args, "specdec_algorithm", None)
+    config.specdec_draft_model = getattr(args, "draft_model", None)
+    config.specdec_draft_length = int(getattr(args, "draft_length", 3) or 3)
+    config.specdec_dataset = getattr(args, "specdec_dataset", "mtbench") or "mtbench"
+    config.specdec_dataset_path = getattr(args, "specdec_dataset_path", None)
+    config.specdec_speed_split = getattr(args, "specdec_speed_split", "qualitative") or "qualitative"
+    config.specdec_random_isl = int(getattr(args, "specdec_random_isl", 1024) or 1024)
+    config.specdec_concurrency = int(getattr(args, "specdec_concurrency", 1) or 1)
+    config.specdec_max_output_tokens = int(getattr(args, "specdec_max_output_tokens", 1024) or 1024)
+    config.specdec_limit = getattr(args, "specdec_limit", None)
+    config.specdec_warmup = int(getattr(args, "specdec_warmup", 2) or 0)
+    config.specdec_verify_golden = bool(getattr(args, "specdec_verify_golden", False))
+    config.specdec_tp_size = getattr(args, "tp_size", None)
+    config.specdec_ep_size = getattr(args, "ep_size", None)
+
     # Golden Set parameters
     config.golden = args.golden or args.golden_only
     config.golden_only = args.golden_only
@@ -2262,8 +2396,18 @@ def main(argv: Optional[list[str]] = None):
         # --stage-to-gcs only copies model artifacts to a bucket. It never
         # runs a benchmark, so it has no workload geometry to describe and
         # belongs with the other modes exempted here.
-        if not getattr(args, "evals", None) and not getattr(args, "evals_only", False) and not getattr(args, "golden_only", False) and not getattr(args, "quality_only", False) and not getattr(args, "stress_test", False) and not getattr(args, "stage_to_gcs", None):
+        if not getattr(args, "evals", None) and not getattr(args, "evals_only", False) and not getattr(args, "golden_only", False) and not getattr(args, "quality_only", False) and not getattr(args, "specdec", False) and not getattr(args, "specdec_only", False) and not getattr(args, "stress_test", False) and not getattr(args, "stage_to_gcs", None):
             parser.error("Either --preset, --campaign, or --input-lengths/--output-lengths must be provided.")
+    if getattr(args, "specdec", False) or getattr(args, "specdec_only", False):
+        from .runners.specdec import build_vllm_speculative_config
+        try:
+            build_vllm_speculative_config(
+                algorithm=getattr(args, "specdec_algorithm", None),
+                draft_model=getattr(args, "draft_model", None),
+                draft_length=int(getattr(args, "draft_length", 3) or 3),
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
     # A shard spec from the flag or the environment: malformed is an error, before anything runs.
     _shard_spec = getattr(args, "shard", None) or (os.environ.get("GBENCH_SHARD") or "").strip()
     if _shard_spec:
@@ -2924,10 +3068,24 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     # --multimodal-only: skip text benchmarks, only run multimodal
     # --serving-only / --throughput-only: control benchmark type, not text vs multimodal
     evals_only = _evals_only(args)
+    run_specdec = bool(getattr(args, "specdec", False) or getattr(args, "specdec_only", False))
+    specdec_only = bool(
+        getattr(args, "specdec_only", False)
+        or (
+            getattr(args, "specdec", False)
+            and not getattr(args, "campaign", None)
+            and not getattr(args, "preset", None)
+            and not getattr(args, "input_lengths", None)
+            and not getattr(args, "output_lengths", None)
+            and not getattr(args, "evals", None)
+            and not getattr(args, "golden", False)
+            and not getattr(args, "quality", False)
+        )
+    )
     run_golden = args.golden or args.golden_only
     run_quality = args.quality or args.quality_only
-    run_text = not args.multimodal_only and not args.quality_only and not args.golden_only and not evals_only
-    run_multimodal = not args.text_only and not args.quality_only and not args.golden_only and not evals_only
+    run_text = not args.multimodal_only and not args.quality_only and not args.golden_only and not evals_only and not specdec_only
+    run_multimodal = not args.text_only and not args.quality_only and not args.golden_only and not evals_only and not specdec_only
 
     if args.multimodal_only:
         run_multimodal = True
@@ -2938,7 +3096,15 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     logger.info(f"Benchmark mode: {benchmark_mode}")
 
     # Create runners
-    from .runners import ServingBenchmarkRunner, ThroughputBenchmarkRunner, StressTestRunner, QualityBenchmarkRunner, GoldenBenchmarkRunner, EvalsBenchmarkRunner
+    from .runners import (
+        EvalsBenchmarkRunner,
+        GoldenBenchmarkRunner,
+        QualityBenchmarkRunner,
+        ServingBenchmarkRunner,
+        SpecDecBenchmarkRunner,
+        StressTestRunner,
+        ThroughputBenchmarkRunner,
+    )
     serving_runner = ServingBenchmarkRunner(config)
     throughput_runner = ThroughputBenchmarkRunner(config)
     # The SLO for the active campaign was resolved above (a CLI global override, else the
@@ -2951,6 +3117,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     quality_runner = QualityBenchmarkRunner(config)
     golden_runner = GoldenBenchmarkRunner(config)
     evals_runner = EvalsBenchmarkRunner(config)
+    specdec_runner = SpecDecBenchmarkRunner(config)
 
     # Determine if stress test should run
     # --stress-test means run stress test only (stress_test_only)
@@ -3021,6 +3188,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
             (Pillar.QUALITY, run_quality),
             (Pillar.GOLDEN, run_golden),
             (Pillar.EVALS, bool(config.evals)),
+            (Pillar.SPECDEC, run_specdec),
         ]
         for pillar, planned in pillars:
             if not planned:
@@ -3363,6 +3531,17 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                             native_server._cleanup_server()
                         except Exception as e:                             # noqa: BLE001
                             logger.error(f"could not stop the local vLLM server: {e}")
+
+            if run_specdec:
+                logger.info("Running Speculative Decoding / MTP benchmark...")
+                try:
+                    specdec_res = _stamp(
+                        specdec_runner.run(model), "specdec", model, format
+                    )
+                    all_results.append(specdec_res)
+                except Exception as e:  # noqa: BLE001
+                    logger.error(f"specdec for {model.name} failed: {e}")
+                    all_results.append(_pillar_failure("specdec", model, format, e))
 
         # Print comprehensive results summary
         print_results_summary(all_results, config)

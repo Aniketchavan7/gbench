@@ -31,8 +31,18 @@ from pydantic import (
 from gbench.core.config import parallel_layout, parse_vllm_serve_args
 from gbench.web.security import validate_remote_endpoint
 
-BenchmarkMode = Literal["performance", "evals", "golden", "quality"]
+BenchmarkMode = Literal["performance", "evals", "golden", "quality", "specdec"]
 GoldenTrack = Literal["all", "capability", "api_contract"]
+SpecDecAlgorithm = Literal["mtp", "eagle", "eagle3", "ngram", "draft_model"]
+SpecDecDataset = Literal["mtbench", "speed", "random"]
+SpecDecSpeedSplit = Literal[
+    "qualitative",
+    "throughput_1k",
+    "throughput_2k",
+    "throughput_8k",
+    "throughput_16k",
+    "throughput_32k",
+]
 CampaignName = Literal[
     "chat-like",
     "agentic",
@@ -164,6 +174,22 @@ class JobSpec(BaseModel):
     scenarios: List[str] = Field(default_factory=list)
     gemmaclaw_commit: Optional[str] = None
 
+    # Speculative Decoding / MTP options
+    specdec_algorithm: Optional[SpecDecAlgorithm] = None
+    draft_model: Optional[str] = None
+    draft_length: Optional[int] = Field(default=None, ge=1, le=32)
+    specdec_dataset: Optional[SpecDecDataset] = None
+    specdec_dataset_path: Optional[str] = None
+    specdec_speed_split: Optional[SpecDecSpeedSplit] = None
+    specdec_random_isl: Optional[int] = Field(default=None, ge=16)
+    specdec_concurrency: Optional[int] = Field(default=None, ge=1, le=256)
+    specdec_max_output_tokens: Optional[int] = Field(default=None, ge=1)
+    specdec_limit: Optional[int] = Field(default=None, ge=1)
+    specdec_warmup: Optional[int] = Field(default=None, ge=0, le=50)
+    specdec_verify_golden: bool = False
+    tp_size: Optional[int] = Field(default=None, ge=1, le=64)
+    ep_size: Optional[int] = Field(default=None, ge=1, le=64)
+
     # Output & GCS options
     tags: List[str] = Field(default_factory=list)
     skip_existing: bool = False
@@ -229,6 +255,8 @@ class JobSpec(BaseModel):
         "shard",
         "gemmaclaw_commit",
         "gcs_prefix",
+        "draft_model",
+        "specdec_dataset_path",
     )
     @classmethod
     def _validate_single_strings(

@@ -94,6 +94,21 @@ export function createDefaultJobSpec(
     scenarios: [],
     gemmaclaw_commit: null,
 
+    specdec_algorithm: null,
+    draft_model: null,
+    draft_length: 3,
+    specdec_dataset: 'mtbench',
+    specdec_dataset_path: null,
+    specdec_speed_split: 'qualitative',
+    specdec_random_isl: 1024,
+    specdec_concurrency: 1,
+    specdec_max_output_tokens: 1024,
+    specdec_limit: null,
+    specdec_warmup: 2,
+    specdec_verify_golden: false,
+    tp_size: null,
+    ep_size: null,
+
     tags: [],
     skip_existing: false,
     gcs_sync: false,
@@ -447,6 +462,44 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     if (spec.gemmaclaw_commit) {
       groups.push([`--gemmaclaw-commit=${spec.gemmaclaw_commit}`]);
     }
+  } else if (spec.mode === 'specdec') {
+    groups.push(['--specdec-only']);
+    if (spec.specdec_algorithm) {
+      groups.push([`--specdec-algorithm=${spec.specdec_algorithm}`]);
+    }
+    if (spec.draft_model) groups.push([`--draft-model=${spec.draft_model}`]);
+    if (spec.draft_length != null) {
+      groups.push([`--draft-length=${spec.draft_length}`]);
+    }
+    if (spec.specdec_dataset) {
+      groups.push([`--specdec-dataset=${spec.specdec_dataset}`]);
+    }
+    if (spec.specdec_dataset_path) {
+      groups.push([`--specdec-dataset-path=${spec.specdec_dataset_path}`]);
+    }
+    if (spec.specdec_dataset === 'speed' && spec.specdec_speed_split) {
+      groups.push([`--specdec-speed-split=${spec.specdec_speed_split}`]);
+    }
+    if (spec.specdec_dataset === 'random' && spec.specdec_random_isl != null) {
+      groups.push([`--specdec-random-isl=${spec.specdec_random_isl}`]);
+    }
+    if (spec.specdec_concurrency != null) {
+      groups.push([`--specdec-concurrency=${spec.specdec_concurrency}`]);
+    }
+    if (spec.specdec_max_output_tokens != null) {
+      groups.push([`--specdec-max-output-tokens=${spec.specdec_max_output_tokens}`]);
+    }
+    if (spec.specdec_limit != null) {
+      groups.push([`--specdec-limit=${spec.specdec_limit}`]);
+    }
+    if (spec.specdec_warmup != null) {
+      groups.push([`--specdec-warmup=${spec.specdec_warmup}`]);
+    }
+    if (spec.specdec_verify_golden) {
+      groups.push(['--specdec-verify-golden']);
+    }
+    if (spec.tp_size != null) groups.push([`--tp-size=${spec.tp_size}`]);
+    if (spec.ep_size != null) groups.push([`--ep-size=${spec.ep_size}`]);
   }
 
   return groups;

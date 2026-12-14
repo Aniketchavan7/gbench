@@ -70,6 +70,12 @@ const MODE_CARDS: Array<{
     subtitle: 'GemmaClaw end-to-end tool-use & reasoning scenarios',
     icon: Sparkles,
   },
+  {
+    id: 'specdec',
+    title: 'SpecDec & MTP',
+    subtitle: 'Acceptance length (tau), acceptance curve, and decode speedup',
+    icon: Activity,
+  },
 ];
 
 const CAMPAIGN_LIST: CampaignName[] = [
@@ -885,6 +891,7 @@ export function SubmitView({
                 {spec.mode === 'evals' && 'Public Eval Suite Matrix & Budget'}
                 {spec.mode === 'golden' && 'Golden Set Regression Tasks'}
                 {spec.mode === 'quality' && 'Agentic Quality (GemmaClaw) Scenarios'}
+                {spec.mode === 'specdec' && 'Speculative Decoding & MTP Benchmark'}
               </h2>
             </div>
 
@@ -1833,6 +1840,219 @@ export function SubmitView({
                     title="--eval-thinking"
                     text="Enable reasoning/thinking mode for GemmaClaw quality scenarios (requires --reasoning-parser on local runs)."
                   />
+                </div>
+              </div>
+            )}
+
+            {spec.mode === 'specdec' && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --specdec-algorithm
+                    </label>
+                    <select
+                      value={spec.specdec_algorithm ?? ''}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          specdec_algorithm: (e.target.value || null) as JobSpec['specdec_algorithm'],
+                        })
+                      }
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    >
+                      <option value="">Baseline (no specdec)</option>
+                      <option value="mtp">mtp</option>
+                      <option value="eagle">eagle</option>
+                      <option value="eagle3">eagle3</option>
+                      <option value="ngram">ngram</option>
+                      <option value="draft_model">draft_model</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --draft-model
+                    </label>
+                    <input
+                      type="text"
+                      value={spec.draft_model ?? ''}
+                      onChange={(e) =>
+                        onChange({ ...spec, draft_model: e.target.value.trim() || null })
+                      }
+                      placeholder="org/draft-model (required for eagle/draft_model)"
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --draft-length
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={32}
+                      value={spec.draft_length ?? 3}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          draft_length: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --specdec-dataset
+                    </label>
+                    <select
+                      value={spec.specdec_dataset ?? 'mtbench'}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          specdec_dataset: e.target.value as JobSpec['specdec_dataset'],
+                        })
+                      }
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    >
+                      <option value="mtbench">mtbench (80 two-turn prompts)</option>
+                      <option value="speed">speed (nvidia/SPEED-Bench)</option>
+                      <option value="random">random (synthetic ISL)</option>
+                    </select>
+                  </div>
+                  {spec.specdec_dataset === 'speed' && (
+                    <div>
+                      <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                        --specdec-speed-split
+                      </label>
+                      <select
+                        value={spec.specdec_speed_split ?? 'qualitative'}
+                        onChange={(e) =>
+                          onChange({
+                            ...spec,
+                            specdec_speed_split: e.target.value as JobSpec['specdec_speed_split'],
+                          })
+                        }
+                        className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                      >
+                        <option value="qualitative">qualitative</option>
+                        <option value="throughput_1k">throughput_1k</option>
+                        <option value="throughput_2k">throughput_2k</option>
+                        <option value="throughput_8k">throughput_8k</option>
+                        <option value="throughput_16k">throughput_16k</option>
+                        <option value="throughput_32k">throughput_32k</option>
+                      </select>
+                    </div>
+                  )}
+                  {spec.specdec_dataset === 'random' && (
+                    <div>
+                      <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                        --specdec-random-isl
+                      </label>
+                      <input
+                        type="number"
+                        min={16}
+                        value={spec.specdec_random_isl ?? 1024}
+                        onChange={(e) =>
+                          onChange({
+                            ...spec,
+                            specdec_random_isl: e.target.value ? Number(e.target.value) : null,
+                          })
+                        }
+                        className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --specdec-concurrency
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={256}
+                      value={spec.specdec_concurrency ?? 1}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          specdec_concurrency: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --specdec-max-output-tokens
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={spec.specdec_max_output_tokens ?? 1024}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          specdec_max_output_tokens: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --specdec-limit
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={spec.specdec_limit ?? ''}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          specdec_limit: e.target.value ? Number(e.target.value) : null,
+                        })
+                      }
+                      placeholder="all"
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
+                      --specdec-dataset-path
+                    </label>
+                    <input
+                      type="text"
+                      value={spec.specdec_dataset_path ?? ''}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          specdec_dataset_path: e.target.value.trim() || null,
+                        })
+                      }
+                      placeholder="optional local parquet/jsonl dir"
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(spec.specdec_verify_golden)}
+                      onChange={(e) =>
+                        onChange({ ...spec, specdec_verify_golden: e.target.checked })
+                      }
+                      className="accent-[var(--accent)]"
+                    />
+                    --specdec-verify-golden
+                  </label>
                 </div>
               </div>
             )}
