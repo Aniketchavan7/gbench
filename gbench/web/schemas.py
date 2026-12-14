@@ -33,7 +33,7 @@ from gbench.web.security import validate_remote_endpoint
 
 BenchmarkMode = Literal["performance", "evals", "golden", "quality", "specdec"]
 GoldenTrack = Literal["all", "capability", "api_contract"]
-SpecDecAlgorithm = Literal["mtp", "eagle", "eagle3", "ngram", "draft_model"]
+SpecDecAlgorithm = Literal["mtp", "eagle", "eagle3", "dflash", "dspark", "ngram", "draft_model"]
 SpecDecDataset = Literal["mtbench", "speed", "random"]
 SpecDecSpeedSplit = Literal[
     "qualitative",

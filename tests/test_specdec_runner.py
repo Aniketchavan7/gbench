@@ -410,3 +410,143 @@ def test_multi_gamma_and_multi_concurrency_sweep(tmp_path, monkeypatch):
     assert pairs == [(4, 1), (4, 4), (5, 1), (5, 4)]
     assert res["runs"][0]["speedup"]["output_tok_s_speedup"] == 1.8
     assert res["runs"][2]["speedup"]["output_tok_s_speedup"] == 1.9
+
+
+def test_resolve_specdec_algorithm_from_vllm_and_strict_fallback(monkeypatch):
+    import sys
+    import types
+    from gbench.runners.specdec import resolve_specdec_algorithm_from_vllm
+
+    def _install_fake_vllm(detected_method):
+        fake_model_mod = types.ModuleType("vllm.config.model")
+        fake_parallel_mod = types.ModuleType("vllm.config.parallel")
+        fake_spec_mod = types.ModuleType("vllm.config.speculative")
+
+        class FakeMC:
+            def __init__(self, **kw):
+                self.kw = kw
+
+        class FakePC:
+            def __init__(self, **kw):
+                self.kw = kw
+
+        class FakeSC:
+            def __init__(self, **kw):
+                self.kw = kw
+                self.method = detected_method
+
+        fake_model_mod.ModelConfig = FakeMC
+        fake_parallel_mod.ParallelConfig = FakePC
+        fake_spec_mod.SpeculativeConfig = FakeSC
+        monkeypatch.setitem(sys.modules, "vllm.config.model", fake_model_mod)
+        monkeypatch.setitem(sys.modules, "vllm.config.parallel", fake_parallel_mod)
+        monkeypatch.setitem(sys.modules, "vllm.config.speculative", fake_spec_mod)
+
+    _install_fake_vllm("mtp")
+    assert resolve_specdec_algorithm_from_vllm("org/target", "org/assistant", draft_length=4) == "mtp"
+
+    _install_fake_vllm("draft_model")
+    with pytest.raises(ValueError, match="did not match draft model"):
+        resolve_specdec_algorithm_from_vllm("org/target", "org/unrecognized", draft_length=4)
+
+    _install_fake_vllm(None)
+    with pytest.raises(ValueError, match="did not match draft model"):
+        resolve_specdec_algorithm_from_vllm("org/target", "org/unrecognized", draft_length=4)
+
+
+def test_specdec_runner_autodetects_algorithm_without_flag(monkeypatch, tmp_path):
+    from unittest.mock import MagicMock
+
+    cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm=None,
+        specdec_draft_model="test/m-assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4, 5],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1],
+        specdec_dataset="random",
+        specdec_limit=2,
+        specdec_warmup=0,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    launches = []
+
+    monkeypatch.setattr(
+        "gbench.runners.specdec.resolve_specdec_algorithm_from_vllm",
+        lambda **kw: "mtp",
+    )
+
+    def fake_start(model_cfg, spec_cfg):
+        launches.append(spec_cfg)
+        return MagicMock(), "http://127.0.0.1:8000/v1", 8000
+
+    async def fake_exec(base_url, model_id, items, **kw):
+        cur = launches[-1]
+        gamma = 0 if cur is None else cur["num_speculative_tokens"]
+        return {
+            "overall": {
+                "output_tok_s": 100.0 if gamma == 0 else 185.0,
+                "tpot_p50_ms": 10.0 if gamma == 0 else 5.4,
+                "e2e_p50_ms": 1000.0 if gamma == 0 else 540.0,
+                "ttft_p50_ms": 30.0,
+                "mean_acceptance_length": None if gamma == 0 else 2.6,
+            },
+            "per_category": {},
+            "num_conversations": len(items),
+            "metrics_available": gamma > 0,
+        }
+
+    monkeypatch.setattr(runner, "_start_managed_vllm_server", fake_start)
+    monkeypatch.setattr(runner, "_stop_managed_server", lambda p: None)
+    monkeypatch.setattr(runner, "_execute_workload", fake_exec)
+    monkeypatch.setattr(
+        "gbench.runners.specdec._endpoint.resolve_served_model",
+        lambda *a, **k: "test/m",
+    )
+
+    res = runner.run(ModelConfig(name="m", short_name="m", hf_model_id="test/m"))
+    assert res["specdec_config"]["algorithm"] == "mtp"
+    assert res["specdec_config"]["draft_lengths"] == [4, 5]
+    assert len(launches) == 3
+    assert launches[0] is None
+    assert launches[1] == {"method": "mtp", "num_speculative_tokens": 4, "model": "test/m-assistant"}
+    assert launches[2] == {"method": "mtp", "num_speculative_tokens": 5, "model": "test/m-assistant"}
+
+
+def test_specdec_runner_cancels_before_server_launch_on_unmatched_draft(monkeypatch, tmp_path):
+    cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm=None,
+        specdec_draft_model="test/unknown-draft",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4, 5],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1],
+        specdec_dataset="random",
+        specdec_limit=2,
+        specdec_warmup=0,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    started = []
+
+    def fail_detect(**kw):
+        raise ValueError("vLLM did not match draft model")
+
+    monkeypatch.setattr(
+        "gbench.runners.specdec.resolve_specdec_algorithm_from_vllm",
+        fail_detect,
+    )
+    monkeypatch.setattr(
+        runner,
+        "_start_managed_vllm_server",
+        lambda *a, **k: started.append(True),
+    )
+
+    with pytest.raises(ValueError, match="did not match draft model"):
+        runner.run(ModelConfig(name="m", short_name="m", hf_model_id="test/m"))
+    assert started == []

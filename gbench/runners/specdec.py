@@ -54,7 +54,7 @@ from ..utils import endpoint as _endpoint
 
 logger = logging.getLogger(__name__)
 
-SPECDEC_ALGORITHMS = ("mtp", "eagle", "eagle3", "ngram", "draft_model")
+SPECDEC_ALGORITHMS = ("mtp", "eagle", "eagle3", "dflash", "dspark", "ngram", "draft_model")
 SPECDEC_DATASETS = ("mtbench", "speed", "random")
 SPECDEC_SPEED_SPLITS = (
     "qualitative",
@@ -65,7 +65,7 @@ SPECDEC_SPEED_SPLITS = (
     "throughput_32k",
 )
 
-_DRAFT_MODEL_REQUIRED_ALGS = frozenset({"eagle", "eagle3", "draft_model"})
+_DRAFT_MODEL_REQUIRED_ALGS = frozenset({"eagle", "eagle3", "dflash", "dspark", "draft_model"})
 
 _SYNTHETIC_VOCAB = (
     "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel",
@@ -123,6 +123,58 @@ def build_vllm_speculative_config(
     elif draft_model and draft_model.strip():
         cfg["model"] = draft_model.strip()
     return cfg
+
+
+def resolve_specdec_algorithm_from_vllm(
+    target_model: str,
+    draft_model: str,
+    draft_length: int = 1,
+    tensor_parallel_size: int = 1,
+    trust_remote_code: bool = False,
+) -> str:
+    """Resolve the speculative decoding method for a draft checkpoint using vLLM.
+
+    Instantiates vLLM's ``SpeculativeConfig`` with ``method=None`` so vLLM runs
+    its own checkpoint detector. If vLLM falls back to generic ``draft_model``
+    (or returns no method), raises ``ValueError`` so the run cancels before
+    launching a server instead of silently running an unintended fallback.
+    """
+    try:
+        from vllm.config.model import ModelConfig as VllmModelConfig
+        from vllm.config.parallel import ParallelConfig as VllmParallelConfig
+        from vllm.config.speculative import SpeculativeConfig as VllmSpeculativeConfig
+    except Exception as exc:
+        raise ValueError(
+            "Cannot auto-detect --specdec-algorithm from --draft-model because "
+            f"vLLM config classes could not be imported ({exc}). Pass "
+            "--specdec-algorithm explicitly."
+        ) from exc
+
+    target_mc = VllmModelConfig(
+        model=target_model,
+        trust_remote_code=bool(trust_remote_code),
+    )
+    target_pc = VllmParallelConfig(
+        tensor_parallel_size=max(1, int(tensor_parallel_size)),
+    )
+    spec_cfg = VllmSpeculativeConfig(
+        target_model_config=target_mc,
+        target_parallel_config=target_pc,
+        model=draft_model.strip(),
+        num_speculative_tokens=max(1, int(draft_length)),
+    )
+    detected = getattr(spec_cfg, "method", None)
+    detected_str = str(detected).strip().lower() if detected else ""
+    if not detected_str or detected_str == "draft_model":
+        raise ValueError(
+            f"vLLM did not match draft model {draft_model!r} to a specialized "
+            f"speculator (such as mtp, eagle, eagle3, dflash, or dspark); "
+            f"resolved fallback was {detected!r}. Cancelling run to avoid a "
+            "silent fallback. Pass --specdec-algorithm draft_model explicitly "
+            "if you intend standalone draft-model speculative decoding, or "
+            "pass the explicit --specdec-algorithm."
+        )
+    return detected_str
 
 
 def _metrics_url_from_base(base_url: str) -> str:
@@ -670,6 +722,31 @@ class SpecDecBenchmarkRunner:
         warmup = int(getattr(self.config, "specdec_warmup", 2) or 0)
         verify_golden = bool(getattr(self.config, "specdec_verify_golden", False))
         no_baseline = bool(getattr(self.config, "specdec_no_baseline", False))
+        remote_ep = getattr(self.config, "remote_endpoint", None)
+
+        if algorithm is None and draft_model and draft_model.strip() and not remote_ep:
+            tp = int(
+                getattr(self.config, "specdec_tp_size", None)
+                or getattr(self.config, "tensor_parallel", None)
+                or getattr(self.config, "num_gpus", 1)
+                or 1
+            )
+            trust_rc = bool(
+                getattr(self.config, "trust_remote_code", False)
+                or getattr(self.config, "tokenizer_trust_remote_code", False)
+            )
+            algorithm = resolve_specdec_algorithm_from_vllm(
+                target_model=model_config.hf_model_id or model_config.name,
+                draft_model=draft_model.strip(),
+                draft_length=draft_lengths[0],
+                tensor_parallel_size=tp,
+                trust_remote_code=trust_rc,
+            )
+            logger.info(
+                "Auto-detected speculative decoding algorithm %r from draft model %s via vLLM",
+                algorithm,
+                draft_model.strip(),
+            )
 
         # Validate all requested draft lengths upfront before launching any server.
         spec_cfgs: List[Tuple[Optional[int], Optional[Dict[str, Any]]]] = []
@@ -697,7 +774,6 @@ class SpecDecBenchmarkRunner:
         )
 
         workload_timeout = float(getattr(self.config, "timeout", 600) or 600)
-        remote_ep = getattr(self.config, "remote_endpoint", None)
 
         def _resolve_id(ep_url: str, is_local: bool) -> str:
             sid = getattr(self.config, "served_model_id", None)

@@ -778,15 +778,15 @@ raised, an unreachable endpoint): not a verdict on the model.
     )
     specdec_group.add_argument(
         "--specdec-algorithm",
-        choices=["mtp", "eagle", "eagle3", "ngram", "draft_model"],
+        choices=["mtp", "eagle", "eagle3", "dflash", "dspark", "ngram", "draft_model"],
         default=None,
-        help="Speculative decoding method for managed vLLM launch (omit for non-speculative baseline).",
+        help="Speculative decoding method for managed vLLM launch. Optional when --draft-model is provided (vLLM auto-detects the method and cancels if no speculator matches). Omit both for a non-speculative baseline.",
     )
     specdec_group.add_argument(
         "--draft-model",
         type=str,
         default=None,
-        help="Draft model Hugging Face repo or local path (required for eagle, eagle3, draft_model; optional for mtp).",
+        help="Draft model Hugging Face repo or local path (required for eagle, eagle3, dflash, dspark, draft_model; optional for mtp).",
     )
     specdec_group.add_argument(
         "--draft-length",
