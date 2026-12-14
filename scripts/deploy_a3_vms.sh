@@ -79,7 +79,7 @@ image_pin_problem() {
     tag="${last#*:}"
     lower="$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]')"
     read -ra parts <<< "${lower//[._-]/ }"
-    for part in "${parts[@]}"; do
+    for part in ${parts[@]+"${parts[@]}"}; do
         case "$part" in
             latest|nightly|main|master|edge|stable)
                 echo "--image $image is a moving tag; pin a released version tag or a digest (image@sha256:...)."
@@ -159,7 +159,7 @@ for tok in tokens:
         name = "--" + name[2:].replace("_", "-")
     hit = name if name in owned else None
     if hit is None and name.startswith("--") and len(name) > 3:
-        # vLLM's parser accepts an unambiguous prefix of a long option (--max-model 4096)
+        # The vLLM parser accepts an unambiguous prefix of a long option (--max-model 4096)
         hit = next((k for k in sorted(owned) if k.startswith(name)), None)
         if hit:
             name = f"{name} (an abbreviation of {hit})"

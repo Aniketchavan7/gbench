@@ -239,6 +239,22 @@ def test_eval_cluster_fails_when_a_tunnel_cannot_bind(fakes):
     assert not (tmp_path / "gbench_args.json").exists()
 
 
+def test_eval_cluster_scales_the_pool_to_zero_when_no_pod_comes_up(fakes):
+    """A failure after the GPU pool is chosen and before any tunnel opens (no pod ever ran)
+    still scales the deployment and the pool to 0: cleanup() must get past the empty
+    TUNNEL_PIDS under `set -u`, which bash before 4.4 (macOS /bin/bash) calls unbound."""
+    tmp_path, env = fakes
+    env["FAKE_PODS"] = ""
+    r = _run(_cluster_args(tmp_path), env)
+    assert r.returncode == 1 and "no running vllm pod found" in r.stderr, r.stdout + r.stderr
+    assert "unbound variable" not in r.stderr, r.stderr
+    assert "Cleanup complete." in r.stdout, r.stdout + r.stderr
+    calls = _calls(tmp_path)
+    assert any(t == "kubectl" and a[:3] == ["scale", "deployment/vllm-deployment",
+                                            "--replicas=0"] for t, a in calls)
+    assert any(t == "gcloud" and "resize" in a and "--num-nodes=0" in a for t, a in calls)
+
+
 def test_eval_cluster_refuses_a_busy_proxy_port(fakes):
     tmp_path, env = fakes
     with socket.socket() as s:
@@ -519,6 +535,51 @@ def test_deploy_a3_vms_validates_before_creating_vms(fakes, extra, message):
               "--vm-prefix", "vm", *extra], env)
     assert r.returncode == 1 and message in r.stderr, r.stderr
     assert not (tmp_path / "calls.log").exists()
+
+
+# -- Scripts run under the bash macOS ships (3.2) ----------------
+
+_SHELL_SCRIPTS = sorted(SCRIPTS.glob("*.sh"))
+_HEREDOC_IN_SUBST = re.compile(r"\$\(.*<<-?\s*(['\"]?)(\w+)\1\s*$")
+
+
+@pytest.mark.parametrize("script", _SHELL_SCRIPTS, ids=lambda p: p.name)
+def test_script_heredocs_in_command_substitutions_have_no_single_quote(script):
+    """bash 3.2 (macOS /bin/bash) scans the body of a heredoc inside $( ... ) for quotes even
+    when the delimiter is quoted, so one apostrophe there (a "vLLM's" in the embedded Python)
+    leaves the whole script a syntax error. Bash 4+ parses it, so this check runs everywhere."""
+    lines = script.read_text().splitlines()
+    bad = []
+    i = 0
+    while i < len(lines):
+        m = _HEREDOC_IN_SUBST.search(lines[i])
+        i += 1
+        if not m:
+            continue
+        tag = m.group(2)
+        while i < len(lines) and lines[i].strip() != tag:
+            if "'" in lines[i]:
+                bad.append(f"{script.name}:{i + 1}: {lines[i].strip()}")
+            i += 1
+    assert not bad, "single quote in a heredoc inside $( ... ):\n" + "\n".join(bad)
+
+
+@pytest.mark.parametrize("script", _SHELL_SCRIPTS, ids=lambda p: p.name)
+def test_script_parameter_defaults_have_no_single_quote(script):
+    """A single quote inside "${VAR:-...}" is a quote to bash 3.2 (macOS /bin/bash), so
+    "${IMAGE:-the manifest's image}" pairs with the next one and the script stops parsing."""
+    bad = [f"{script.name}:{n}: {line.strip()}"
+           for n, line in enumerate(script.read_text().splitlines(), 1)
+           if re.search(r"\$\{\w+:?[-+=?][^}]*'", line)]
+    assert not bad, "single quote in a ${VAR:-...} default:\n" + "\n".join(bad)
+
+
+@pytest.mark.skipif(not Path("/bin/bash").exists(), reason="no /bin/bash")
+@pytest.mark.parametrize("script", _SHELL_SCRIPTS, ids=lambda p: p.name)
+def test_script_parses_with_the_system_bash(script):
+    """`bash -n` with /bin/bash: bash 3.2 on macOS, where the cluster scripts are often run."""
+    r = subprocess.run(["/bin/bash", "-n", str(script)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
 
 
 # -- Manifest and scripts carry no model identity ----------------

@@ -96,7 +96,7 @@ image_pin_problem() {
     tag="${last#*:}"
     lower="$(printf '%s' "$tag" | tr '[:upper:]' '[:lower:]')"
     read -ra parts <<< "${lower//[._-]/ }"
-    for part in "${parts[@]}"; do
+    for part in ${parts[@]+"${parts[@]}"}; do
         case "$part" in
             latest|nightly|main|master|edge|stable)
                 echo "--image $image is a moving tag; pin a released version tag or a digest (image@sha256:...)."
@@ -241,7 +241,7 @@ SERVE_CHECK="$("$PYTHON" - "$VLLM_SERVE_ARGS" <<'PY'
 import shlex, sys
 owned = {
     "--port": "the port is fixed at 8000 in the pod",
-    "--host": "the pod binds vLLM's default",
+    "--host": "the pod binds the vLLM default",
     "--tensor-parallel-size": "--tp", "-tp": "--tp",
     "--data-parallel-size": "--dp", "-dp": "--dp",
     "--max-model-len": "--max-model-len",
@@ -266,7 +266,7 @@ for tok in tokens:
         name = "--" + name[2:].replace("_", "-")
     owner = owned.get(name)
     if owner is None and name.startswith("--") and len(name) > 3:
-        # vLLM's parser accepts an unambiguous prefix of a long option (--max-model 4096)
+        # The vLLM parser accepts an unambiguous prefix of a long option (--max-model 4096)
         prefixed = [k for k in owned if k.startswith(name)]
         if prefixed:
             owner = owned[prefixed[0]]
@@ -290,8 +290,8 @@ echo "  Model:       $MODEL"
 echo "  Evals:       ${EVAL_SUITE:-all}"
 echo "  GPU type:    $GPU_TYPE ($GPUS_PER_POD GPUs/pod, $TARGET_NODES pods)"
 echo "  TP=$TP  DP=$DP"
-echo "  Image:       ${IMAGE:-the manifest's pinned image}"
-echo "  Max len:     ${MAX_MODEL_LEN:-the model's native context}"
+echo "  Image:       ${IMAGE:-the pinned image of the manifest}"
+echo "  Max len:     ${MAX_MODEL_LEN:-the native context of the model}"
 echo "  Parsers:     tool=${TOOL_CALL_PARSER:-none} reasoning=${REASONING_PARSER:-none}"
 echo "  Serve args:  ${VLLM_SERVE_ARGS:-none}"
 echo "  Batch size:  $BATCH_SIZE"
@@ -314,7 +314,9 @@ cleanup() {
         kill "$PROXY_PID" 2>/dev/null || true
         echo "  Proxy (PID $PROXY_PID) stopped"
     fi
-    for pid in "${TUNNEL_PIDS[@]}"; do
+    # ${a[@]+...}: an empty array under set -u is "unbound" to bash < 4.4 (macOS /bin/bash),
+    # which would end cleanup here, before the pool is scaled to 0.
+    for pid in ${TUNNEL_PIDS[@]+"${TUNNEL_PIDS[@]}"}; do
         kill "$pid" 2>/dev/null || true
     done
     if [ ${#TUNNEL_PIDS[@]} -gt 0 ]; then
@@ -370,7 +372,7 @@ serves_model() {
     local body
     local auth=()
     [ -n "${VLLM_API_KEY:-}" ] && auth=(-H "Authorization: Bearer $VLLM_API_KEY")
-    body="$(curl -sf --max-time 10 "${auth[@]}" "http://127.0.0.1:$port/v1/models" 2>/dev/null)" || { echo "no answer"; return 1; }
+    body="$(curl -sf --max-time 10 ${auth[@]+"${auth[@]}"} "http://127.0.0.1:$port/v1/models" 2>/dev/null)" || { echo "no answer"; return 1; }
     "$PYTHON" - "$MODEL" "$body" <<'PY'
 import json, sys
 try:
@@ -489,7 +491,7 @@ for pod in "${PODS[@]}"; do
         log="$LOG_DIR/tunnel-$pod-$t.log"
         : > "$log"
         start_tunnel "$pod" "$port" "$log"
-        pid="${TUNNEL_PIDS[-1]}"
+        pid="${TUNNEL_PIDS[${#TUNNEL_PIDS[@]}-1]}"   # [-1] needs bash 4.3
         ready=false
         for _ in $(seq 1 60); do
             if grep -q "Forwarding from 127.0.0.1:$port" "$log"; then ready=true; break; fi
