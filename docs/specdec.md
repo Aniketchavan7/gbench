@@ -42,12 +42,13 @@ From those deltas and client-side SSE streaming timestamps, gBench reports:
 
 ## Examples
 
-Run MTP against a managed local vLLM server on MT-Bench:
+Run MTP against a managed local vLLM server on MT-Bench (single gamma or multi-gamma / multi-concurrency sweep):
 
 ```bash
-gbench --models org/model --specdec \
-  --specdec-algorithm mtp --draft-length 3 \
-  --tp-size 2 --specdec-dataset mtbench
+gbench --models org/model --num-gpus 1 --specdec-only \
+  --specdec-algorithm mtp --draft-model org/model-assistant \
+  --draft-length 4 5 --specdec-concurrency 1 4 8 \
+  --tp-size 1 --specdec-dataset mtbench
 ```
 
 Run EAGLE3 against a locally prepared SPEED-Bench directory:

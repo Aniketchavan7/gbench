@@ -635,15 +635,33 @@ class SpecDecBenchmarkRunner:
         }
 
     def run(self, model_config: ModelConfig) -> Dict[str, Any]:
-        """Run the speculative decoding benchmark for one model."""
+        """Run the speculative decoding benchmark for one model (supports multi-gamma and multi-concurrency sweeps)."""
         algorithm = getattr(self.config, "specdec_algorithm", None)
         draft_model = getattr(self.config, "specdec_draft_model", None)
-        draft_length = int(getattr(self.config, "specdec_draft_length", 3) or 3)
+        raw_dls = (
+            getattr(self.config, "specdec_draft_lengths", None)
+            or getattr(self.config, "specdec_draft_length", 3)
+            or 3
+        )
+        draft_lengths = list(
+            dict.fromkeys(
+                int(x) for x in (raw_dls if isinstance(raw_dls, (list, tuple)) else [raw_dls])
+            )
+        )
         dataset = getattr(self.config, "specdec_dataset", "mtbench") or "mtbench"
         dataset_path = getattr(self.config, "specdec_dataset_path", None)
         speed_split = getattr(self.config, "specdec_speed_split", "qualitative") or "qualitative"
         random_isl = int(getattr(self.config, "specdec_random_isl", 1024) or 1024)
-        concurrency = int(getattr(self.config, "specdec_concurrency", 1) or 1)
+        raw_cs = (
+            getattr(self.config, "specdec_concurrencies", None)
+            or getattr(self.config, "specdec_concurrency", 1)
+            or 1
+        )
+        concurrencies = list(
+            dict.fromkeys(
+                int(x) for x in (raw_cs if isinstance(raw_cs, (list, tuple)) else [raw_cs])
+            )
+        )
         max_output_tokens = int(
             getattr(self.config, "specdec_max_output_tokens", 1024) or 1024
         )
@@ -653,11 +671,22 @@ class SpecDecBenchmarkRunner:
         verify_golden = bool(getattr(self.config, "specdec_verify_golden", False))
         no_baseline = bool(getattr(self.config, "specdec_no_baseline", False))
 
-        spec_cfg = build_vllm_speculative_config(
-            algorithm=algorithm,
-            draft_model=draft_model,
-            draft_length=draft_length,
-        )
+        # Validate all requested draft lengths upfront before launching any server.
+        spec_cfgs: List[Tuple[Optional[int], Optional[Dict[str, Any]]]] = []
+        if algorithm is None:
+            spec_cfgs.append((None, None))
+        else:
+            for dl in draft_lengths:
+                spec_cfgs.append(
+                    (
+                        dl,
+                        build_vllm_speculative_config(
+                            algorithm=algorithm,
+                            draft_model=draft_model,
+                            draft_length=dl,
+                        ),
+                    )
+                )
 
         items = load_specdec_dataset(
             dataset=dataset,
@@ -685,11 +714,13 @@ class SpecDecBenchmarkRunner:
                 )
             return sid or model_config.hf_model_id or model_config.name
 
-        baseline_result: Optional[Dict[str, Any]] = None
-        if not remote_ep and spec_cfg is not None and not no_baseline:
+        # 1. Paired autoregressive baseline across all requested concurrencies (one server launch).
+        baseline_by_conc: Dict[int, Dict[str, Any]] = {}
+        if not remote_ep and algorithm is not None and not no_baseline:
             logger.info(
                 "Running paired autoregressive baseline (no speculative decoding) "
-                "before %s pass...",
+                "for concurrencies=%s before %s pass(es)...",
+                concurrencies,
                 algorithm,
             )
             base_proc: Optional[subprocess.Popen] = None
@@ -698,115 +729,141 @@ class SpecDecBenchmarkRunner:
                     model_config, None
                 )
                 base_served_id = _resolve_id(base_ep_url, True)
-                base_metrics = asyncio.run(
-                    self._execute_workload(
-                        base_url=base_ep_url,
-                        model_id=base_served_id,
-                        items=items,
-                        concurrency=concurrency,
-                        max_output_tokens=max_output_tokens,
-                        temperature=temperature,
-                        warmup_requests=warmup,
-                        timeout_s=workload_timeout,
+                for conc in concurrencies:
+                    base_metrics = asyncio.run(
+                        self._execute_workload(
+                            base_url=base_ep_url,
+                            model_id=base_served_id,
+                            items=items,
+                            concurrency=conc,
+                            max_output_tokens=max_output_tokens,
+                            temperature=temperature,
+                            warmup_requests=warmup,
+                            timeout_s=workload_timeout,
+                        )
                     )
-                )
-                baseline_result = {
-                    "overall": base_metrics["overall"],
-                    "per_category": base_metrics["per_category"],
-                    "num_conversations": base_metrics["num_conversations"],
-                }
+                    baseline_by_conc[conc] = {
+                        "overall": base_metrics["overall"],
+                        "per_category": base_metrics["per_category"],
+                        "num_conversations": base_metrics["num_conversations"],
+                    }
             finally:
                 self._stop_managed_server(base_proc)
 
-        managed_proc: Optional[subprocess.Popen] = None
-        if remote_ep:
-            base_url = normalize_endpoint(remote_ep)
-            mode = "remote"
-        else:
-            managed_proc, base_url, _ = self._start_managed_vllm_server(
-                model_config, spec_cfg
-            )
-            mode = "managed_vllm"
+        # 2. Speculative decoding sweep: one server launch per gamma, sweeping all concurrencies.
+        sweep_runs: List[Dict[str, Any]] = []
+        golden_verification: Optional[Dict[str, Any]] = None
+        last_base_url = ""
+        last_served_id = model_config.hf_model_id or model_config.name
+        mode = "remote" if remote_ep else "managed_vllm"
 
-        try:
-            served_id = _resolve_id(base_url, mode == "managed_vllm")
-            metrics = asyncio.run(
-                self._execute_workload(
-                    base_url=base_url,
-                    model_id=served_id,
-                    items=items,
-                    concurrency=concurrency,
-                    max_output_tokens=max_output_tokens,
-                    temperature=temperature,
-                    warmup_requests=warmup,
-                    timeout_s=workload_timeout,
+        target_cfgs = [spec_cfgs[0]] if remote_ep else spec_cfgs
+        for gamma_val, scfg in target_cfgs:
+            managed_proc: Optional[subprocess.Popen] = None
+            if remote_ep:
+                base_url = normalize_endpoint(remote_ep)
+            else:
+                managed_proc, base_url, _ = self._start_managed_vllm_server(
+                    model_config, scfg
                 )
-            )
+            last_base_url = base_url
+            try:
+                served_id = _resolve_id(base_url, not remote_ep)
+                last_served_id = served_id
+                for conc in concurrencies:
+                    metrics = asyncio.run(
+                        self._execute_workload(
+                            base_url=base_url,
+                            model_id=served_id,
+                            items=items,
+                            concurrency=conc,
+                            max_output_tokens=max_output_tokens,
+                            temperature=temperature,
+                            warmup_requests=warmup,
+                            timeout_s=workload_timeout,
+                        )
+                    )
+                    base_entry = baseline_by_conc.get(conc)
+                    sp = (
+                        compute_specdec_speedup(base_entry["overall"], metrics["overall"])
+                        if base_entry is not None
+                        else None
+                    )
+                    sweep_runs.append(
+                        {
+                            "draft_length": gamma_val,
+                            "concurrency": conc,
+                            "vllm_speculative_config": scfg,
+                            "overall": metrics["overall"],
+                            "per_category": metrics["per_category"],
+                            "baseline": base_entry,
+                            "speedup": sp,
+                            "num_conversations": metrics["num_conversations"],
+                            "metrics_available": metrics["metrics_available"],
+                        }
+                    )
 
-            speedup: Optional[Dict[str, Optional[float]]] = None
-            if baseline_result is not None:
-                speedup = compute_specdec_speedup(
-                    baseline_result["overall"], metrics["overall"]
-                )
+                if verify_golden and golden_verification is None:
+                    from .golden import GoldenBenchmarkRunner
 
-            golden_verification: Optional[Dict[str, Any]] = None
-            if verify_golden:
-                from .golden import GoldenBenchmarkRunner
+                    prev_local = getattr(self.config, "local_endpoint", None)
+                    self.config.local_endpoint = base_url
+                    try:
+                        golden_res = GoldenBenchmarkRunner(self.config).run(model_config)
+                        golden_verification = {
+                            "passed": golden_res.get("passed"),
+                            "total": golden_res.get("total"),
+                            "pass_rate": golden_res.get("pass_rate"),
+                            "failed": golden_res.get("failed"),
+                        }
+                    finally:
+                        self.config.local_endpoint = prev_local
+            finally:
+                self._stop_managed_server(managed_proc)
 
-                prev_local = getattr(self.config, "local_endpoint", None)
-                self.config.local_endpoint = base_url
-                try:
-                    golden_res = GoldenBenchmarkRunner(self.config).run(model_config)
-                    golden_verification = {
-                        "passed": golden_res.get("passed"),
-                        "total": golden_res.get("total"),
-                        "pass_rate": golden_res.get("pass_rate"),
-                        "failed": golden_res.get("failed"),
-                    }
-                finally:
-                    self.config.local_endpoint = prev_local
+        primary = sweep_runs[0]
+        result: Dict[str, Any] = {
+            "benchmark_type": "specdec",
+            "model": model_config.name,
+            "served_model_id": last_served_id,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "mode": mode,
+            "endpoint": last_base_url,
+            "specdec_config": {
+                "algorithm": algorithm,
+                "draft_model": draft_model,
+                "draft_length": primary["draft_length"],
+                "draft_lengths": draft_lengths if algorithm else [],
+                "vllm_speculative_config": primary["vllm_speculative_config"],
+                "dataset": dataset,
+                "speed_split": speed_split if dataset == "speed" else None,
+                "random_isl": random_isl if dataset == "random" else None,
+                "concurrency": primary["concurrency"],
+                "concurrencies": concurrencies,
+                "max_output_tokens": max_output_tokens,
+                "temperature": temperature,
+                "warmup": warmup,
+                "limit": limit,
+                "paired_baseline": bool(baseline_by_conc),
+            },
+            "overall": primary["overall"],
+            "per_category": primary["per_category"],
+            "baseline": primary["baseline"],
+            "speedup": primary["speedup"],
+            "runs": sweep_runs,
+            "num_conversations": primary["num_conversations"],
+            "metrics_available": primary["metrics_available"],
+            "golden_verification": golden_verification,
+            "failed": False,
+        }
 
-            result: Dict[str, Any] = {
-                "benchmark_type": "specdec",
-                "model": model_config.name,
-                "served_model_id": served_id,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "mode": mode,
-                "endpoint": base_url,
-                "specdec_config": {
-                    "algorithm": algorithm,
-                    "draft_model": draft_model,
-                    "draft_length": draft_length if algorithm else None,
-                    "vllm_speculative_config": spec_cfg,
-                    "dataset": dataset,
-                    "speed_split": speed_split if dataset == "speed" else None,
-                    "random_isl": random_isl if dataset == "random" else None,
-                    "concurrency": concurrency,
-                    "max_output_tokens": max_output_tokens,
-                    "temperature": temperature,
-                    "warmup": warmup,
-                    "limit": limit,
-                    "paired_baseline": baseline_result is not None,
-                },
-                "overall": metrics["overall"],
-                "per_category": metrics["per_category"],
-                "baseline": baseline_result,
-                "speedup": speedup,
-                "num_conversations": metrics["num_conversations"],
-                "metrics_available": metrics["metrics_available"],
-                "golden_verification": golden_verification,
-                "failed": False,
-            }
+        results_dir = getattr(self.config, "results_dir", None)
+        if results_dir:
+            out_dir = Path(results_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            safe_name = model_config.name.replace("/", "_")
+            out_path = out_dir / f"specdec_{safe_name}.json"
+            out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+            logger.info("Saved specdec results to %s", out_path)
 
-            results_dir = getattr(self.config, "results_dir", None)
-            if results_dir:
-                out_dir = Path(results_dir)
-                out_dir.mkdir(parents=True, exist_ok=True)
-                safe_name = model_config.name.replace("/", "_")
-                out_path = out_dir / f"specdec_{safe_name}.json"
-                out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
-                logger.info("Saved specdec results to %s", out_path)
-
-            return result
-        finally:
-            self._stop_managed_server(managed_proc)
+        return result

@@ -256,7 +256,8 @@ def test_web_specdec_schema_argv_and_validation():
     argv = build_argv(spec)
     assert "--specdec-only" in argv
     assert "--specdec-algorithm=mtp" in argv
-    assert "--draft-length=3" in argv
+    assert "--draft-length" in argv and argv[argv.index("--draft-length") + 1] == "3"
+    assert "--specdec-concurrency" in argv and argv[argv.index("--specdec-concurrency") + 1] == "4"
     assert "--specdec-verify-golden" in argv
     assert validate_job_spec(spec) == []
 
@@ -343,3 +344,69 @@ def test_paired_managed_baseline_and_specdec_run(tmp_path, monkeypatch):
     assert res["specdec_config"]["paired_baseline"] is True
     assert res["baseline"]["overall"]["output_tok_s"] == 100.0
     assert res["speedup"]["output_tok_s_speedup"] == 1.75
+
+
+def test_multi_gamma_and_multi_concurrency_sweep(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+    from gbench.core.config import BenchmarkConfig
+    from gbench.core.models import ModelConfig
+    from gbench.runners.specdec import SpecDecBenchmarkRunner
+
+    cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="test/m-assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4, 5],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1, 4],
+        specdec_dataset="random",
+        specdec_limit=2,
+        specdec_warmup=0,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    launches = []
+
+    def fake_start(model_cfg, spec_cfg):
+        launches.append(spec_cfg)
+        return MagicMock(), "http://127.0.0.1:8000/v1", 8000
+
+    async def fake_exec(base_url, model_id, items, **kw):
+        conc = kw["concurrency"]
+        cur = launches[-1]
+        gamma = 0 if cur is None else cur["num_speculative_tokens"]
+        tok_s = 100.0 * conc * (1.0 if gamma == 0 else (1.8 if gamma == 4 else 1.9))
+        return {
+            "overall": {
+                "output_tok_s": tok_s,
+                "tpot_p50_ms": 10.0 / (1.0 if gamma == 0 else 1.8),
+                "e2e_p50_ms": 1000.0 / (1.0 if gamma == 0 else 1.8),
+                "ttft_p50_ms": 30.0,
+                "mean_acceptance_length": None if gamma == 0 else (2.5 if gamma == 4 else 2.7),
+            },
+            "per_category": {},
+            "num_conversations": len(items),
+            "metrics_available": gamma > 0,
+        }
+
+    monkeypatch.setattr(runner, "_start_managed_vllm_server", fake_start)
+    monkeypatch.setattr(runner, "_stop_managed_server", lambda p: None)
+    monkeypatch.setattr(runner, "_execute_workload", fake_exec)
+    monkeypatch.setattr(
+        "gbench.runners.specdec._endpoint.resolve_served_model",
+        lambda *a, **k: "test/m",
+    )
+
+    res = runner.run(ModelConfig(name="m", short_name="m", hf_model_id="test/m"))
+    # 1 baseline server + 2 gamma servers (4 and 5), reusing each across concurrencies [1, 4]
+    assert len(launches) == 3
+    assert launches[0] is None
+    assert launches[1]["num_speculative_tokens"] == 4
+    assert launches[2]["num_speculative_tokens"] == 5
+    assert len(res["runs"]) == 4
+    pairs = [(r["draft_length"], r["concurrency"]) for r in res["runs"]]
+    assert pairs == [(4, 1), (4, 4), (5, 1), (5, 4)]
+    assert res["runs"][0]["speedup"]["output_tok_s_speedup"] == 1.8
+    assert res["runs"][2]["speedup"]["output_tok_s_speedup"] == 1.9

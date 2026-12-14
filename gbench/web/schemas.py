@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import (
     BaseModel,
@@ -177,12 +177,12 @@ class JobSpec(BaseModel):
     # Speculative Decoding / MTP options
     specdec_algorithm: Optional[SpecDecAlgorithm] = None
     draft_model: Optional[str] = None
-    draft_length: Optional[int] = Field(default=None, ge=1, le=32)
+    draft_length: Optional[Union[int, List[int]]] = Field(default=None)
     specdec_dataset: Optional[SpecDecDataset] = None
     specdec_dataset_path: Optional[str] = None
     specdec_speed_split: Optional[SpecDecSpeedSplit] = None
     specdec_random_isl: Optional[int] = Field(default=None, ge=16)
-    specdec_concurrency: Optional[int] = Field(default=None, ge=1, le=256)
+    specdec_concurrency: Optional[Union[int, List[int]]] = Field(default=None)
     specdec_max_output_tokens: Optional[int] = Field(default=None, ge=1)
     specdec_limit: Optional[int] = Field(default=None, ge=1)
     specdec_warmup: Optional[int] = Field(default=None, ge=0, le=50)

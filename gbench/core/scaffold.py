@@ -1716,10 +1716,15 @@ def build_specdec_scaffold(config: ConfigLike) -> Scaffold:
     serving["specdec_algorithm"] = getattr(config, "specdec_algorithm", None)
     serving["specdec_draft_model"] = getattr(config, "specdec_draft_model", None)
     serving["specdec_draft_length"] = int(getattr(config, "specdec_draft_length", 3))
+    draft_lengths = getattr(config, "specdec_draft_lengths", None)
+    if draft_lengths:
+        serving["specdec_draft_lengths"] = [int(x) for x in draft_lengths]
     serving["specdec_tp_size"] = getattr(config, "specdec_tp_size", None)
     serving["specdec_ep_size"] = getattr(config, "specdec_ep_size", None)
+    concurrencies = getattr(config, "specdec_concurrencies", None)
     load: Dict[str, JSONValue] = {
         "concurrency": int(getattr(config, "specdec_concurrency", 1)),
+        **({"concurrencies": [int(x) for x in concurrencies]} if concurrencies else {}),
         "max_output_tokens": int(getattr(config, "specdec_max_output_tokens", 1024)),
         "warmup": int(getattr(config, "specdec_warmup", 2)),
         "limit": getattr(config, "specdec_limit", None),

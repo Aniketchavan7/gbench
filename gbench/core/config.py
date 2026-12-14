@@ -870,11 +870,13 @@ class BenchmarkConfig:
     specdec_algorithm: Optional[str] = None
     specdec_draft_model: Optional[str] = None
     specdec_draft_length: int = 3
+    specdec_draft_lengths: Optional[list[int]] = None
     specdec_dataset: str = "mtbench"
     specdec_dataset_path: Optional[str] = None
     specdec_speed_split: str = "qualitative"
     specdec_random_isl: int = 1024
     specdec_concurrency: int = 1
+    specdec_concurrencies: Optional[list[int]] = None
     specdec_max_output_tokens: int = 1024
     specdec_limit: Optional[int] = None
     specdec_warmup: int = 2

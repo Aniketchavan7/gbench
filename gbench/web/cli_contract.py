@@ -451,7 +451,8 @@ def build_argv(
         if spec.draft_model:
             argv.append(f"--draft-model={spec.draft_model}")
         if spec.draft_length is not None:
-            argv.append(f"--draft-length={spec.draft_length}")
+            dls = spec.draft_length if isinstance(spec.draft_length, list) else [spec.draft_length]
+            argv.extend(["--draft-length", *[str(x) for x in dls]])
         if spec.specdec_dataset:
             argv.append(f"--specdec-dataset={spec.specdec_dataset}")
         if spec.specdec_dataset_path:
@@ -461,7 +462,12 @@ def build_argv(
         if spec.specdec_random_isl is not None:
             argv.append(f"--specdec-random-isl={spec.specdec_random_isl}")
         if spec.specdec_concurrency is not None:
-            argv.append(f"--specdec-concurrency={spec.specdec_concurrency}")
+            cs = (
+                spec.specdec_concurrency
+                if isinstance(spec.specdec_concurrency, list)
+                else [spec.specdec_concurrency]
+            )
+            argv.extend(["--specdec-concurrency", *[str(x) for x in cs]])
         if spec.specdec_max_output_tokens is not None:
             argv.append(
                 f"--specdec-max-output-tokens={spec.specdec_max_output_tokens}"
@@ -632,11 +638,14 @@ def validate_job_spec(spec: JobSpec) -> List[str]:
         from gbench.runners.specdec import build_vllm_speculative_config
 
         try:
-            build_vllm_speculative_config(
-                algorithm=getattr(args, "specdec_algorithm", None),
-                draft_model=getattr(args, "draft_model", None),
-                draft_length=int(getattr(args, "draft_length", 3) or 3),
-            )
+            dls_raw = getattr(args, "draft_length", [3]) or [3]
+            dls = dls_raw if isinstance(dls_raw, list) else [dls_raw]
+            for dl in dls:
+                build_vllm_speculative_config(
+                    algorithm=getattr(args, "specdec_algorithm", None),
+                    draft_model=getattr(args, "draft_model", None),
+                    draft_length=int(dl),
+                )
         except ValueError as exc:
             errors.append(str(exc))
 
