@@ -266,6 +266,13 @@ EVALS_COVERS: Tuple[ContractField, ...] = (
     ContractField.ATTEMPTS,
 )
 
+SPECDEC_COVERS: Tuple[ContractField, ...] = (
+    ContractField.SERVING_ENVIRONMENT,
+    ContractField.LOAD_SHAPE,
+    ContractField.DATASET_SNAPSHOT,
+    ContractField.DECODE,
+)
+
 
 class Pillar(str, Enum):
     """The benchmark families a run can produce results for.
@@ -395,6 +402,22 @@ class ConfigLike(Protocol):
     shard: Optional[str]
     eval_custom_jsonl: Optional[str]
     eval_plugins_dir: Optional[List[str]]
+
+    # Speculative decoding / MTP benchmark.
+    specdec_algorithm: Optional[str]
+    specdec_draft_model: Optional[str]
+    specdec_draft_length: int
+    specdec_dataset: str
+    specdec_dataset_path: Optional[str]
+    specdec_speed_split: str
+    specdec_random_isl: int
+    specdec_concurrency: int
+    specdec_max_output_tokens: int
+    specdec_limit: Optional[int]
+    specdec_warmup: int
+    specdec_verify_golden: bool
+    specdec_tp_size: Optional[int]
+    specdec_ep_size: Optional[int]
 
 
 def _format_value(serving_format: Union["ModelFormat", str]) -> str:
@@ -1687,6 +1710,50 @@ def build_evals_scaffold(config: ConfigLike) -> Scaffold:
     )
 
 
+def build_specdec_scaffold(config: ConfigLike) -> Scaffold:
+    """Build the scaffold for the speculative decoding / MTP benchmark pillar."""
+    serving = build_serving_environment(config).to_dict()
+    serving["specdec_algorithm"] = getattr(config, "specdec_algorithm", None)
+    serving["specdec_draft_model"] = getattr(config, "specdec_draft_model", None)
+    serving["specdec_draft_length"] = int(getattr(config, "specdec_draft_length", 3))
+    serving["specdec_tp_size"] = getattr(config, "specdec_tp_size", None)
+    serving["specdec_ep_size"] = getattr(config, "specdec_ep_size", None)
+    load: Dict[str, JSONValue] = {
+        "concurrency": int(getattr(config, "specdec_concurrency", 1)),
+        "max_output_tokens": int(getattr(config, "specdec_max_output_tokens", 1024)),
+        "warmup": int(getattr(config, "specdec_warmup", 2)),
+        "limit": getattr(config, "specdec_limit", None),
+        "random_isl": int(getattr(config, "specdec_random_isl", 1024)),
+    }
+    dataset_name = str(getattr(config, "specdec_dataset", "mtbench"))
+    dataset: Dict[str, JSONValue] = {
+        "dataset": dataset_name,
+        "speed_split": (
+            str(getattr(config, "specdec_speed_split", "qualitative"))
+            if dataset_name == "speed"
+            else None
+        ),
+        "dataset_path": getattr(config, "specdec_dataset_path", None),
+        "verify_golden": bool(getattr(config, "specdec_verify_golden", False)),
+        "content_hashed": False,
+    }
+    decode: Dict[str, JSONValue] = {
+        "temperature": getattr(config, "temperature", None),
+        "thinking": bool(getattr(config, "thinking", False)),
+        "max_output_tokens": int(getattr(config, "specdec_max_output_tokens", 1024)),
+    }
+    return Scaffold(
+        pillar=Pillar.SPECDEC,
+        covers=SPECDEC_COVERS,
+        pinned={
+            ContractField.SERVING_ENVIRONMENT.value: serving,
+            ContractField.LOAD_SHAPE.value: load,
+            ContractField.DATASET_SNAPSHOT.value: dataset,
+            ContractField.DECODE.value: decode,
+        },
+    )
+
+
 def build_unmodelled_scaffold(pillar: Union[Pillar, str]) -> Scaffold:
     """A pillar that ran before its scaffold was modelled.
 
@@ -1726,6 +1793,8 @@ def _scaffold_for(
         return build_quality_scaffold(config)
     if pillar is Pillar.EVALS:
         return build_evals_scaffold(config)
+    if pillar is Pillar.SPECDEC:
+        return build_specdec_scaffold(config)
 
     return build_unmodelled_scaffold(pillar)
 

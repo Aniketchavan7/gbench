@@ -170,6 +170,20 @@ class _Config:
         self.shard = None
         self.eval_custom_jsonl = None
         self.eval_plugins_dir = None
+        self.specdec_algorithm = None
+        self.specdec_draft_model = None
+        self.specdec_draft_length = 3
+        self.specdec_dataset = "mtbench"
+        self.specdec_dataset_path = None
+        self.specdec_speed_split = "qualitative"
+        self.specdec_random_isl = 1024
+        self.specdec_concurrency = 1
+        self.specdec_max_output_tokens = 1024
+        self.specdec_limit = None
+        self.specdec_warmup = 2
+        self.specdec_verify_golden = False
+        self.specdec_tp_size = None
+        self.specdec_ep_size = None
         for key, value in overrides.items():
             # Guards against a test silently configuring nothing when a
             # field is renamed, which would make it pass for the wrong
