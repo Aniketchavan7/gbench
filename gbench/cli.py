@@ -1172,8 +1172,17 @@ raised, an unreachable endpoint): not a verdict on the model.
         nargs="?",
         const="evals",
         default=None,
-        choices=["evals", "pillars", "presets", "golden", "models", "plugins", "all"],
-        help="List what gbench can run (evals, pillars, presets, golden, models, plugins, all) and exit",
+        choices=[
+            "evals",
+            "pillars",
+            "presets",
+            "golden",
+            "models",
+            "tokenizers",
+            "plugins",
+            "all",
+        ],
+        help="List what gbench can run (%(choices)s) and exit",
     )
 
     # Configuration options
@@ -1973,6 +1982,20 @@ def _handle_list(args) -> int:
             print(f"\n  Registered in this process ({len(registered)}):")
             for m in registered:
                 print(f"    {m.short_name:<40} {m.hf_model_id}  (metadata: {m.metadata_source})")
+
+    if show("tokenizers"):
+        print(
+            "\nTokenizers (--tokenizer): "
+            "gbench has no built-in tokenizer list.\n"
+            "  Pass a HuggingFace repo id or local path to --tokenizer.\n"
+            "  --remote-endpoint requires --tokenizer.\n"
+            "  Local runs default to the served model's tokenizer, including "
+            "any --tokenizer in --vllm-serve-args.\n"
+            "  --tokenizer-trust-remote-code sets `trust_remote_code=True` "
+            "for gbench's own tokenizer loads.\n"
+            "  On local runs, --trust-remote-code in --vllm-serve-args "
+            "also sets it."
+        )
 
     if show("plugins"):
         from .runners.eval_suites.loader import discover_and_register_plugins, CUSTOM_PILLARS
