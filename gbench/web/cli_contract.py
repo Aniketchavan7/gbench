@@ -472,6 +472,8 @@ def build_argv(
             argv.append(f"--specdec-warmup={spec.specdec_warmup}")
         if spec.specdec_verify_golden:
             argv.append("--specdec-verify-golden")
+        if spec.specdec_no_baseline:
+            argv.append("--specdec-no-baseline")
         if spec.tp_size is not None:
             argv.append(f"--tp-size={spec.tp_size}")
         if spec.ep_size is not None:

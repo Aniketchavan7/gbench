@@ -270,3 +270,76 @@ def test_web_specdec_schema_argv_and_validation():
     )
     errs = validate_job_spec(bad_spec)
     assert any("--draft-model is required" in e for e in errs)
+
+
+def test_compute_specdec_speedup():
+    from gbench.runners.specdec import compute_specdec_speedup
+
+    sp = compute_specdec_speedup(
+        {"output_tok_s": 100.0, "tpot_p50_ms": 10.0, "e2e_p50_ms": 2000.0, "ttft_p50_ms": 40.0},
+        {"output_tok_s": 180.0, "tpot_p50_ms": 5.0, "e2e_p50_ms": 1000.0, "ttft_p50_ms": 44.0},
+    )
+    assert sp["output_tok_s_speedup"] == 1.8
+    assert sp["tpot_p50_speedup"] == 2.0
+    assert sp["e2e_p50_speedup"] == 2.0
+    assert sp["ttft_p50_ratio"] == 1.1
+
+
+def test_paired_managed_baseline_and_specdec_run(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+    from gbench.core.config import BenchmarkConfig
+    from gbench.core.models import ModelConfig
+    from gbench.runners.specdec import SpecDecBenchmarkRunner
+
+    cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="test/m-assistant",
+        specdec_draft_length=4,
+        specdec_dataset="random",
+        specdec_limit=2,
+        specdec_warmup=0,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    seen_cfgs = []
+
+    def fake_start(model_cfg, spec_cfg):
+        seen_cfgs.append(spec_cfg)
+        return MagicMock(), "http://127.0.0.1:8000/v1", 8000
+
+    async def fake_exec(base_url, model_id, items, **kw):
+        is_base = len(seen_cfgs) == 1
+        return {
+            "overall": {
+                "output_tok_s": 100.0 if is_base else 175.0,
+                "tpot_p50_ms": 10.0 if is_base else 5.5,
+                "e2e_p50_ms": 2000.0 if is_base else 1100.0,
+                "ttft_p50_ms": 40.0,
+                "mean_acceptance_length": None if is_base else 2.2,
+            },
+            "per_category": {},
+            "num_conversations": len(items),
+            "metrics_available": not is_base,
+        }
+
+    monkeypatch.setattr(runner, "_start_managed_vllm_server", fake_start)
+    monkeypatch.setattr(runner, "_stop_managed_server", lambda p: None)
+    monkeypatch.setattr(runner, "_execute_workload", fake_exec)
+    monkeypatch.setattr(
+        "gbench.runners.specdec._endpoint.resolve_served_model",
+        lambda *a, **k: "test/m",
+    )
+
+    res = runner.run(ModelConfig(name="m", short_name="m", hf_model_id="test/m"))
+    assert len(seen_cfgs) == 2
+    assert seen_cfgs[0] is None
+    assert seen_cfgs[1] == {
+        "method": "mtp",
+        "num_speculative_tokens": 4,
+        "model": "test/m-assistant",
+    }
+    assert res["specdec_config"]["paired_baseline"] is True
+    assert res["baseline"]["overall"]["output_tok_s"] == 100.0
+    assert res["speedup"]["output_tok_s_speedup"] == 1.75

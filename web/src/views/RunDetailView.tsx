@@ -2035,6 +2035,10 @@ export function RunDetailView({
           {specdecRecords.map((rec, idx) => {
             const overall = (rec.overall ?? {}) as Record<string, unknown>;
             const cfg = (rec.specdec_config ?? {}) as Record<string, unknown>;
+            const baselineOverall = (
+              ((rec.baseline as Record<string, unknown> | null | undefined)?.overall) ?? null
+            ) as Record<string, unknown> | null;
+            const speedup = (rec.speedup ?? null) as Record<string, unknown> | null;
             const perPos = (overall.per_pos_acceptance_rate_pct ?? {}) as Record<string, number>;
             const perCat = (rec.per_category ?? {}) as Record<string, Record<string, unknown>>;
             const posEntries = Object.entries(perPos).sort((a, b) => Number(a[0]) - Number(b[0]));
@@ -2051,6 +2055,42 @@ export function RunDetailView({
                     {String(cfg.dataset ?? '-')} | concurrency: {String(cfg.concurrency ?? 1)}
                   </span>
                 </div>
+                {speedup && baselineOverall && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+                    <div className="panel-surface rounded p-2">
+                      <div className="text-[10px] text-[var(--ink-secondary)]">Paired Speedup (tok/s)</div>
+                      <div className="text-sm font-semibold text-[var(--emerald)]">
+                        {typeof speedup.output_tok_s_speedup === 'number'
+                          ? `${speedup.output_tok_s_speedup.toFixed(2)}x`
+                          : '-'}
+                      </div>
+                    </div>
+                    <div className="panel-surface rounded p-2">
+                      <div className="text-[10px] text-[var(--ink-secondary)]">Baseline Output tok/s</div>
+                      <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                        {typeof baselineOverall.output_tok_s === 'number'
+                          ? baselineOverall.output_tok_s.toFixed(2)
+                          : '-'}
+                      </div>
+                    </div>
+                    <div className="panel-surface rounded p-2">
+                      <div className="text-[10px] text-[var(--ink-secondary)]">TPOT P50 Speedup</div>
+                      <div className="text-sm font-semibold text-[var(--emerald)]">
+                        {typeof speedup.tpot_p50_speedup === 'number'
+                          ? `${speedup.tpot_p50_speedup.toFixed(2)}x`
+                          : '-'}
+                      </div>
+                    </div>
+                    <div className="panel-surface rounded p-2">
+                      <div className="text-[10px] text-[var(--ink-secondary)]">E2E P50 Speedup</div>
+                      <div className="text-sm font-semibold text-[var(--emerald)]">
+                        {typeof speedup.e2e_p50_speedup === 'number'
+                          ? `${speedup.e2e_p50_speedup.toFixed(2)}x`
+                          : '-'}
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs font-mono">
                   <div className="panel-surface rounded p-2">
                     <div className="text-[10px] text-[var(--ink-secondary)]">Output tok/s</div>

@@ -429,6 +429,32 @@ def _aggregate_turn_records(
     }
 
 
+def compute_specdec_speedup(
+    baseline_overall: Dict[str, Any],
+    specdec_overall: Dict[str, Any],
+) -> Dict[str, Optional[float]]:
+    """Compute paired speedup ratios comparing specdec against an autoregressive baseline."""
+    def _ratio(num: Any, den: Any) -> Optional[float]:
+        if isinstance(num, (int, float)) and isinstance(den, (int, float)) and den > 0:
+            return round(float(num) / float(den), 4)
+        return None
+
+    return {
+        "output_tok_s_speedup": _ratio(
+            specdec_overall.get("output_tok_s"), baseline_overall.get("output_tok_s")
+        ),
+        "tpot_p50_speedup": _ratio(
+            baseline_overall.get("tpot_p50_ms"), specdec_overall.get("tpot_p50_ms")
+        ),
+        "e2e_p50_speedup": _ratio(
+            baseline_overall.get("e2e_p50_ms"), specdec_overall.get("e2e_p50_ms")
+        ),
+        "ttft_p50_ratio": _ratio(
+            specdec_overall.get("ttft_p50_ms"), baseline_overall.get("ttft_p50_ms")
+        ),
+    }
+
+
 class SpecDecBenchmarkRunner:
     """Runner for speculative decoding and MTP latency/acceptance benchmarks."""
 
@@ -625,6 +651,7 @@ class SpecDecBenchmarkRunner:
         limit = getattr(self.config, "specdec_limit", None)
         warmup = int(getattr(self.config, "specdec_warmup", 2) or 0)
         verify_golden = bool(getattr(self.config, "specdec_verify_golden", False))
+        no_baseline = bool(getattr(self.config, "specdec_no_baseline", False))
 
         spec_cfg = build_vllm_speculative_config(
             algorithm=algorithm,
@@ -640,8 +667,58 @@ class SpecDecBenchmarkRunner:
             limit=limit,
         )
 
-        managed_proc: Optional[subprocess.Popen] = None
+        workload_timeout = float(getattr(self.config, "timeout", 600) or 600)
         remote_ep = getattr(self.config, "remote_endpoint", None)
+
+        def _resolve_id(ep_url: str, is_local: bool) -> str:
+            sid = getattr(self.config, "served_model_id", None)
+            if not sid:
+                resolved = _endpoint.resolve_served_model(
+                    ep_url,
+                    [model_config.hf_model_id, model_config.name],
+                    local=is_local,
+                )
+                sid = (
+                    resolved.id
+                    if hasattr(resolved, "id")
+                    else (resolved if isinstance(resolved, str) else None)
+                )
+            return sid or model_config.hf_model_id or model_config.name
+
+        baseline_result: Optional[Dict[str, Any]] = None
+        if not remote_ep and spec_cfg is not None and not no_baseline:
+            logger.info(
+                "Running paired autoregressive baseline (no speculative decoding) "
+                "before %s pass...",
+                algorithm,
+            )
+            base_proc: Optional[subprocess.Popen] = None
+            try:
+                base_proc, base_ep_url, _ = self._start_managed_vllm_server(
+                    model_config, None
+                )
+                base_served_id = _resolve_id(base_ep_url, True)
+                base_metrics = asyncio.run(
+                    self._execute_workload(
+                        base_url=base_ep_url,
+                        model_id=base_served_id,
+                        items=items,
+                        concurrency=concurrency,
+                        max_output_tokens=max_output_tokens,
+                        temperature=temperature,
+                        warmup_requests=warmup,
+                        timeout_s=workload_timeout,
+                    )
+                )
+                baseline_result = {
+                    "overall": base_metrics["overall"],
+                    "per_category": base_metrics["per_category"],
+                    "num_conversations": base_metrics["num_conversations"],
+                }
+            finally:
+                self._stop_managed_server(base_proc)
+
+        managed_proc: Optional[subprocess.Popen] = None
         if remote_ep:
             base_url = normalize_endpoint(remote_ep)
             mode = "remote"
@@ -652,20 +729,7 @@ class SpecDecBenchmarkRunner:
             mode = "managed_vllm"
 
         try:
-            served_id = getattr(self.config, "served_model_id", None)
-            if not served_id:
-                resolved = _endpoint.resolve_served_model(
-                    base_url,
-                    [model_config.hf_model_id, model_config.name],
-                    local=(mode == "managed_vllm"),
-                )
-                served_id = (
-                    resolved.id
-                    if hasattr(resolved, "id")
-                    else (resolved if isinstance(resolved, str) else None)
-                )
-            served_id = served_id or model_config.hf_model_id or model_config.name
-            workload_timeout = float(getattr(self.config, "timeout", 600) or 600)
+            served_id = _resolve_id(base_url, mode == "managed_vllm")
             metrics = asyncio.run(
                 self._execute_workload(
                     base_url=base_url,
@@ -678,6 +742,12 @@ class SpecDecBenchmarkRunner:
                     timeout_s=workload_timeout,
                 )
             )
+
+            speedup: Optional[Dict[str, Optional[float]]] = None
+            if baseline_result is not None:
+                speedup = compute_specdec_speedup(
+                    baseline_result["overall"], metrics["overall"]
+                )
 
             golden_verification: Optional[Dict[str, Any]] = None
             if verify_golden:
@@ -716,9 +786,12 @@ class SpecDecBenchmarkRunner:
                     "temperature": temperature,
                     "warmup": warmup,
                     "limit": limit,
+                    "paired_baseline": baseline_result is not None,
                 },
                 "overall": metrics["overall"],
                 "per_category": metrics["per_category"],
+                "baseline": baseline_result,
+                "speedup": speedup,
                 "num_conversations": metrics["num_conversations"],
                 "metrics_available": metrics["metrics_available"],
                 "golden_verification": golden_verification,

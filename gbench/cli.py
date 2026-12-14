@@ -856,6 +856,12 @@ raised, an unreachable endpoint): not a verdict on the model.
         help="Also run the Golden Set against the active specdec endpoint to check for quality regression.",
     )
     specdec_group.add_argument(
+        "--specdec-no-baseline",
+        action="store_true",
+        default=False,
+        help="Skip the paired non-speculative baseline pass in managed vLLM mode.",
+    )
+    specdec_group.add_argument(
         "--tp-size",
         type=int,
         default=None,
@@ -1720,6 +1726,7 @@ def get_config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
     config.specdec_limit = getattr(args, "specdec_limit", None)
     config.specdec_warmup = int(getattr(args, "specdec_warmup", 2) or 0)
     config.specdec_verify_golden = bool(getattr(args, "specdec_verify_golden", False))
+    config.specdec_no_baseline = bool(getattr(args, "specdec_no_baseline", False))
     config.specdec_tp_size = getattr(args, "tp_size", None)
     config.specdec_ep_size = getattr(args, "ep_size", None)
 
@@ -3131,6 +3138,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
         and not args.quality_only
         and not args.golden_only
         and not evals_only
+        and not getattr(args, "specdec_only", False)
     )
 
     # Scaffold contract: record every (pillar, model, format) condition this
@@ -3629,6 +3637,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     quality_results = [r for r in successful_results if r.get('benchmark_type') == 'quality']
     golden_results = [r for r in successful_results
                       if r.get('benchmark_type') == 'golden']
+    specdec_results = [r for r in successful_results
+                       if r.get('benchmark_type') == 'specdec']
     serving_failures = [r for r in failed_results if r.get('benchmark_type') == 'serving']
     serving_mm_failures = [r for r in failed_results if r.get('benchmark_type') == 'serving_multimodal']
     throughput_failures = [r for r in failed_results if r.get('benchmark_type') in ('throughput', 'throughput_multimodal')]
@@ -4370,6 +4380,33 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
         for r in other_failures:
             print(f"  {r.get('benchmark_type')}  {r.get('model_short', r.get('model', 'N/A'))} "
                   f"({r.get('format', 'N/A')}): {str(r.get('error') or '')[:300]}")
+        print()
+
+    if specdec_results:
+        print("SPECULATIVE DECODING & MTP")
+        print("=" * 112)
+        print(
+            f"{'Model':<22} {'Alg':<10} {'Gamma':<6} {'Out tok/s':<12} "
+            f"{'Base tok/s':<12} {'Speedup':<10} {'Tau':<8} {'Accept%':<9} {'TPOT P50'}"
+        )
+        print("=" * 112)
+        for r in specdec_results:
+            cfg = r.get("specdec_config") or {}
+            ov = r.get("overall") or {}
+            base_ov = (r.get("baseline") or {}).get("overall") or {}
+            sp = r.get("speedup") or {}
+            tok_s = f"{ov['output_tok_s']:.2f}" if isinstance(ov.get("output_tok_s"), (int, float)) else "-"
+            base_s = f"{base_ov['output_tok_s']:.2f}" if isinstance(base_ov.get("output_tok_s"), (int, float)) else "-"
+            sp_s = f"{sp['output_tok_s_speedup']:.2f}x" if isinstance(sp.get("output_tok_s_speedup"), (int, float)) else "-"
+            tau_s = f"{ov['mean_acceptance_length']:.3f}" if isinstance(ov.get("mean_acceptance_length"), (int, float)) else "-"
+            acc_s = f"{ov['draft_acceptance_rate_pct']:.1f}%" if isinstance(ov.get("draft_acceptance_rate_pct"), (int, float)) else "-"
+            tpot_s = f"{ov['tpot_p50_ms']:.2f} ms" if isinstance(ov.get("tpot_p50_ms"), (int, float)) else "-"
+            alg = str(cfg.get("algorithm") or "baseline")
+            gamma = str(cfg.get("draft_length")) if cfg.get("draft_length") is not None else "-"
+            print(
+                f"{str(r.get('model', 'N/A')):<22} {alg:<10} {gamma:<6} {tok_s:<12} "
+                f"{base_s:<12} {sp_s:<10} {tau_s:<8} {acc_s:<9} {tpot_s}"
+            )
         print()
 
     # Print file locations using LogManager

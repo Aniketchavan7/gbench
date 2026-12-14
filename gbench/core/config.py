@@ -879,6 +879,7 @@ class BenchmarkConfig:
     specdec_limit: Optional[int] = None
     specdec_warmup: int = 2
     specdec_verify_golden: bool = False
+    specdec_no_baseline: bool = False
     specdec_tp_size: Optional[int] = None
     specdec_ep_size: Optional[int] = None
 

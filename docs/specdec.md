@@ -4,7 +4,7 @@ gBench includes a native `--specdec` benchmark pillar for measuring speculative 
 
 ## Supported Modes
 
-- **Managed local vLLM**: gBench launches `vllm serve` with `--speculative-config` built from `--specdec-algorithm`, `--draft-model`, `--draft-length`, `--tp-size`, and `--ep-size`. Omit `--specdec-algorithm` to run a non-speculative autoregressive baseline with the same workload for direct speedup comparison.
+- **Managed local vLLM**: gBench launches `vllm serve` with `--speculative-config` built from `--specdec-algorithm`, `--draft-model`, `--draft-length`, `--tp-size`, and `--ep-size`. When `--specdec-algorithm` is set, gBench automatically runs a paired autoregressive baseline (no `--speculative-config`) on the exact same prompts first and reports real wall-clock speedup (`output_tok_s_speedup`, `tpot_p50_speedup`, `e2e_p50_speedup`). Pass `--specdec-no-baseline` to skip the baseline pass, or omit `--specdec-algorithm` to run a standalone autoregressive baseline.
 - **Remote endpoint (`--remote-endpoint`)**: Runs directly against an already-serving vLLM or SGLang endpoint and scrapes `<endpoint>/metrics` before and after the workload.
 
 ## Algorithms

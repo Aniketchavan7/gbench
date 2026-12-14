@@ -187,6 +187,7 @@ class JobSpec(BaseModel):
     specdec_limit: Optional[int] = Field(default=None, ge=1)
     specdec_warmup: Optional[int] = Field(default=None, ge=0, le=50)
     specdec_verify_golden: bool = False
+    specdec_no_baseline: bool = False
     tp_size: Optional[int] = Field(default=None, ge=1, le=64)
     ep_size: Optional[int] = Field(default=None, ge=1, le=64)
 
