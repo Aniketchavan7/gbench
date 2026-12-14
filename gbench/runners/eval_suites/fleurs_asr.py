@@ -20,6 +20,8 @@ across a default set of 10 languages spanning Latin, CJK, Devanagari, and
 Arabic scripts (configurable via `GBENCH_FLEURS_LANGS`). Uses CER (%) for
 CJK/Thai/Lao languages and WER (%) for space-delimited languages, reported as
 the macro average across languages (`higher_is_better=False`).
+
+Sampling: follows gbench's temperature policy (override globally with --temperature or per suite with GBENCH_FLEURS_ASR_TEMPERATURE).
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from .audio_common import (
     normalize_asr_text,
     probe_audio_capability,
 )
-from .base import OfficialSampling, apply_shard, run_eval_suite
+from .base import OfficialSampling, apply_shard, is_scored, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
 from .sampling import allocate_limit, presharded_for_base, stratified_sample
 
@@ -208,7 +210,7 @@ def run_fleurs_asr(
 
     by_lang: Dict[str, Tuple[List[str], List[str]]] = {}
     for t in res.get("sample_traces") or []:
-        if t.get("response_text") is None:
+        if not is_scored(t) or t.get("response_text") is None:
             continue
         lang = str(t.get("category") or (t.get("meta") or {}).get("lang") or "en_us")
         by_lang.setdefault(lang, ([], []))

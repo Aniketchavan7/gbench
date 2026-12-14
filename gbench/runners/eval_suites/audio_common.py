@@ -241,9 +241,9 @@ def probe_audio_capability(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    payload = {
-        "model": model_name,
-        "messages": [
+    payload = dict(
+        model=model_name,
+        messages=[
             {
                 "role": "user",
                 "content": [
@@ -255,9 +255,8 @@ def probe_audio_capability(
                 ],
             }
         ],
-        "max_tokens": 4,
-        "temperature": 0.0,
-    }
+        max_tokens=4,
+    )
     try:
         resp = requests.post(url, json=payload, headers=headers, timeout=timeout_s)
     except Exception as exc:  # noqa: BLE001

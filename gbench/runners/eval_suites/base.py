@@ -1923,6 +1923,7 @@ RUN_SHAPING_GLOBAL_ENV: Dict[str, str] = {
     "GBENCH_PRESENCE_PENALTY": "decode",
     "GBENCH_IMAGE_SOFT_TOKENS": "decode",
     "GBENCH_AUDIO_SOFT_TOKENS": "decode",
+    "GBENCH_AUDIO_MAX_DURATION_S": "prompt",
     "GBENCH_VIDEO_SOFT_TOKENS": "decode",
     "GBENCH_TOOL_LOOP_MAX_OUTPUT_TOKENS": "decode",
     "GBENCH_RETRY_DISCARDED_FINAL": "prompt",

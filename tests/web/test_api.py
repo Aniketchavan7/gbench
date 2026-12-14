@@ -158,7 +158,7 @@ def test_auth_session_cookie_csrf_cors_and_logout(tmp_path):
         # GET works with HttpOnly cookie
         cat = client.get("/api/catalog")
         assert cat.status_code == 200
-        assert cat.json()["total_suites_count"] == 138
+        assert cat.json()["total_suites_count"] == 142
 
         # POST without CSRF or wrong CSRF -> 403
         no_csrf = client.post("/api/queue/pause")

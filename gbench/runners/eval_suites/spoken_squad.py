@@ -19,6 +19,8 @@ Evaluates `AudioLLMs/spoken_squad_test` (`test` split), where the context
 passage is delivered as speech audio (`context` column) and the question is
 text (`instruction` column). Reports SQuAD Token F1 (%) as the headline metric
 alongside Exact Match (%) (`higher_is_better=True`).
+
+Sampling: follows gbench's temperature policy (override globally with --temperature or per suite with GBENCH_SPOKEN_SQUAD_TEMPERATURE).
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from .audio_common import (
     squad_exact_match,
     squad_token_f1,
 )
-from .base import OfficialSampling, apply_shard, run_eval_suite
+from .base import OfficialSampling, apply_shard, is_scored, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
 from .sampling import presharded_for_base, stratified_sample
 
@@ -182,7 +184,7 @@ def run_spoken_squad(
     f1_scores: List[float] = []
     em_scores: List[float] = []
     for t in res.get("sample_traces") or []:
-        if t.get("response_text") is None:
+        if not is_scored(t) or t.get("response_text") is None:
             continue
         gold = _normalize_gold_list(t.get("gold_answer"))
         pred = str(t.get("response_text") or "")

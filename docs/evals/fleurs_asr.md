@@ -15,5 +15,6 @@ Evaluates multilingual automatic speech recognition on `google/fleurs` (`test` s
 ```bash
 GBENCH_FLEURS_LANGS=en_us,es_419,ja_jp \
 gbench --models org/audio-model --remote-endpoint http://127.0.0.1:8000/v1 \
-  --tokenizer org/audio-model --evals fleurs_asr --eval-limit 30
+  --tokenizer org/audio-model --evals fleurs_asr --eval-limit 30 \
+  --max-output-tokens 1024
 ```

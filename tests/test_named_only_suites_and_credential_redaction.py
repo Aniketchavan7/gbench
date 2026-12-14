@@ -82,10 +82,10 @@ def test_named_only_suites_are_registered_but_not_in_evals_all():
     assert set(E.NAMED_ONLY_SUITES) == {
         "agents_last_exam", "arc_challenge", "arc_easy", "bbh", "biomysterybench",
         "boolq", "chartography", "complex_constraints", "cybergym", "deepswe",
-        "gsm8k_base", "hellaswag", "humaneval_base", "lambada_openai",
-        "long_context_ppl", "mbpp_base", "mhj", "nq_open", "officeqa_pro", "paloma",
-        "piqa", "programbench", "swe_lancer", "triviaqa", "ui_control_osworld",
-        "wikitext", "wildguard", "winogrande",
+        "fleurs_asr", "gsm8k_base", "hellaswag", "humaneval_base", "lambada_openai",
+        "librispeech_asr", "long_context_ppl", "mbpp_base", "mhj", "mmau", "nq_open",
+        "officeqa_pro", "paloma", "piqa", "programbench", "spoken_squad", "swe_lancer",
+        "triviaqa", "ui_control_osworld", "wikitext", "wildguard", "winogrande",
     }
     in_pillars = {s for _, su in E.BUILTIN_PILLARS for s in su}
     for name in E.NAMED_ONLY_SUITES:

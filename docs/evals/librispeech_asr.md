@@ -14,5 +14,6 @@ Evaluates English automatic speech recognition on `openslr/librispeech_asr` (`cl
 
 ```bash
 gbench --models org/audio-model --remote-endpoint http://127.0.0.1:8000/v1 \
-  --tokenizer org/audio-model --evals librispeech_asr --eval-limit 50
+  --tokenizer org/audio-model --evals librispeech_asr --eval-limit 50 \
+  --max-output-tokens 1024
 ```

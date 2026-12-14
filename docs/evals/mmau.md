@@ -13,5 +13,6 @@ Evaluates audio reasoning across speech, environmental sounds, and music on `lmm
 
 ```bash
 gbench --models org/audio-model --remote-endpoint http://127.0.0.1:8000/v1 \
-  --tokenizer org/audio-model --evals mmau --eval-limit 50
+  --tokenizer org/audio-model --evals mmau --eval-limit 50 \
+  --max-output-tokens 1024
 ```

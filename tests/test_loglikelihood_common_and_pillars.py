@@ -160,7 +160,7 @@ def test_score_rolling_loglikelihood_and_raw_completion():
 
 def test_pillars_7_and_8_and_meta_targets():
     titles = [t for t, _ in E.BUILTIN_PILLARS]
-    assert len(titles) == 8
+    assert len(titles) == 9
     assert titles[6] == "7. SAFETY & ALIGNMENT"
     assert titles[7] == "8. PRETRAINING & BASE-MODEL EVALS"
 

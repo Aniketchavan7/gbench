@@ -557,12 +557,12 @@ def test_validate_job_spec_catches_cli_contract_violations():
 
 def test_discover_catalog_is_dynamic_and_complete():
     cat = discover_catalog()
-    assert len(cat["pillars"]) == len(BUILTIN_PILLARS) == 8
+    assert len(cat["pillars"]) == len(BUILTIN_PILLARS) == 9
     all_suites = builtin_all_suites()
     assert cat["builtin_all_count"] == len(all_suites) == 110
-    assert cat["total_suites_count"] == 138
+    assert cat["total_suites_count"] == 142
     by_name = {s["name"]: s for s in cat["suites"]}
-    assert len(by_name) == 138
+    assert len(by_name) == 142
     for s in NAMED_ONLY_SUITES:
         assert by_name[s]["named_only"] is True
     assert by_name["bfcl"]["tool_calling"] is True

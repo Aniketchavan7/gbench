@@ -13,5 +13,6 @@ Evaluates spoken extractive question answering on `AudioLLMs/spoken_squad_test` 
 
 ```bash
 gbench --models org/audio-model --remote-endpoint http://127.0.0.1:8000/v1 \
-  --tokenizer org/audio-model --evals spoken_squad --eval-limit 50
+  --tokenizer org/audio-model --evals spoken_squad --eval-limit 50 \
+  --max-output-tokens 1024
 ```

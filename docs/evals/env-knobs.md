@@ -43,6 +43,9 @@ at its start and records it in its result as `eval_limit_plan`.
     `mm_safetybench`, `multijail`, `or_bench`, `sycophancy_eval`, `truthfulqa`, `vlsbench`,
     `wildguard`, `xstest`): send no fixed upstream temperature or `max_tokens`; follow gbench's
     mode defaults (`--thinking` / `--no-thinking`, `32768` / `16384` tokens).
+  - Audio & speech understanding suites (`fleurs_asr`, `librispeech_asr`, `mmau`, `spoken_squad`):
+    send no fixed upstream temperature or `max_tokens`; follow gbench's mode defaults
+    (`--thinking` / `--no-thinking`).
   - gsm8k: seed 1234. wildbench, loft_scifact and coco_caption: top_p 1.0. ruler: top_p 1.0, seed
     0. acebench: top_p 0.9. complexfuncbench: max_tokens 2048 without `--thinking`
     (ComplexFuncBench models/qwen.py), the run's budget with it. bigcodebench: without

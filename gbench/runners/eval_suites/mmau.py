@@ -18,6 +18,8 @@
 Evaluates `lmms-lab/MMAU` (`test_mini` split, 1,000 audio multiple-choice
 reasoning questions across `speech`, `sound`, and `music` tasks). Reports
 overall accuracy (%) and per-task breakdowns (`higher_is_better=True`).
+
+Sampling: follows gbench's temperature policy (override globally with --temperature or per suite with GBENCH_MMAU_TEMPERATURE).
 """
 
 from __future__ import annotations

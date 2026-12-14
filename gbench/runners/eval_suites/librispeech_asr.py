@@ -18,6 +18,8 @@
 Evaluates automatic speech recognition on `openslr/librispeech_asr` (`clean`
 and `other` configs, `test` split) using standard normalized corpus WER (%).
 Lower is better (`higher_is_better=False`).
+
+Sampling: follows gbench's temperature policy (override globally with --temperature or per suite with GBENCH_LIBRISPEECH_ASR_TEMPERATURE).
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from .audio_common import (
     normalize_asr_text,
     probe_audio_capability,
 )
-from .base import OfficialSampling, apply_shard, run_eval_suite
+from .base import OfficialSampling, apply_shard, is_scored, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
 from .sampling import allocate_limit, presharded_for_base, stratified_sample
 
@@ -191,7 +193,7 @@ def run_librispeech_asr(
         "other": ([], []),
     }
     for t in traces:
-        if t.get("response_text") is None:
+        if not is_scored(t) or t.get("response_text") is None:
             continue
         cat = str(t.get("category") or (t.get("meta") or {}).get("split") or "test_clean")
         sp = cat.removeprefix("test_")
