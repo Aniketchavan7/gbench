@@ -206,6 +206,11 @@ SUITE_LICENSES: Dict[str, SuiteLicenseInfo] = {
     "triviaqa": _lic("undeclared", "undeclared"),
     "wikitext": _lic("cc-by-sa-3.0", "share-alike"),
     "winogrande": _lic("undeclared", "undeclared"),
+    # 9. AUDIO & SPEECH UNDERSTANDING
+    "fleurs_asr": _lic("cc-by-4.0", "permissive"),
+    "librispeech_asr": _lic("cc-by-4.0", "permissive"),
+    "mmau": _lic("undeclared", "undeclared"),
+    "spoken_squad": _lic("undeclared", "undeclared"),
 }
 
 _DEFAULT_UNKNOWN = SuiteLicenseInfo(

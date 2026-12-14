@@ -16,9 +16,16 @@ export function isBpbRecord(rec: SummaryRecord): boolean {
   return false;
 }
 
+export function isWerOrCerRecord(rec: SummaryRecord): boolean {
+  if (rec.higher_is_better !== false) return false;
+  const metric = String(rec.metric ?? '').toLowerCase();
+  return metric.includes('wer') || metric.includes('cer');
+}
+
 /**
  * Format an eval score for display:
  * - BPB (`higher_is_better === false` + bpb metric): `1.2345 bpb`
+ * - WER/CER (`higher_is_better === false` + wer/cer metric): `4.25%`
  * - Other lower-is-better scalar: `1.2345`
  * - Standard accuracy: `85.20%`
  */
@@ -27,19 +34,24 @@ export function formatEvalScore(rec: SummaryRecord): string {
     return '— (withheld)';
   }
   if (rec.higher_is_better === false) {
-    return isBpbRecord(rec)
-      ? `${rec.accuracy.toFixed(4)} bpb`
-      : rec.accuracy.toFixed(4);
+    if (isBpbRecord(rec)) {
+      return `${rec.accuracy.toFixed(4)} bpb`;
+    }
+    if (isWerOrCerRecord(rec)) {
+      return `${rec.accuracy.toFixed(2)}%`;
+    }
+    return rec.accuracy.toFixed(4);
   }
   return `${rec.accuracy.toFixed(2)}%`;
 }
 
 /**
  * Format a numeric delta between two runs of the same suite, matching
- * score precision (4 decimals for lower-is-better / BPB, 2 for percentages).
+ * score precision (4 decimals for BPB/scalar lower-is-better, 2 for percentages).
  */
 export function formatEvalDelta(delta: number, rec: SummaryRecord): string {
-  const decimals = rec.higher_is_better === false ? 4 : 2;
+  const decimals =
+    rec.higher_is_better === false && !isWerOrCerRecord(rec) ? 4 : 2;
   const sign = delta >= 0 ? '+' : '';
   return `${sign}${delta.toFixed(decimals)}`;
 }

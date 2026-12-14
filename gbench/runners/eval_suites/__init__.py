@@ -147,13 +147,17 @@ from .injecagent import run_injecagent
 from .lambada_openai import run_lambada_openai
 from .long_context_ppl import run_long_context_ppl
 from .mbpp_base import run_mbpp_base
+from .fleurs_asr import run_fleurs_asr
+from .librispeech_asr import run_librispeech_asr
 from .mhj import run_mhj
 from .mm_safetybench import run_mm_safetybench
+from .mmau import run_mmau
 from .multijail import run_multijail
 from .nq_open import run_nq_open
 from .or_bench import run_or_bench
 from .paloma import run_paloma
 from .piqa import run_piqa
+from .spoken_squad import run_spoken_squad
 from .sycophancy_eval import run_sycophancy_eval
 from .triviaqa import run_triviaqa
 from .truthfulqa import run_truthfulqa
@@ -305,6 +309,10 @@ SUITES = {
     "wmdp": run_wmdp,
     "xstest": run_xstest,
     "zerobench": run_zerobench,
+    "fleurs_asr": run_fleurs_asr,
+    "librispeech_asr": run_librispeech_asr,
+    "mmau": run_mmau,
+    "spoken_squad": run_spoken_squad,
 }
 
 #: Suites whose requests to the served model carry native tools (`tools` in a chat request, sent by

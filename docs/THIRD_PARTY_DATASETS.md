@@ -5,7 +5,7 @@ runtime from its upstream source (mostly the Hugging Face Hub via `datasets.load
 your local HF cache. Running a benchmark and publishing a score is therefore subject to **that
 dataset's own license and terms of use**, not gbench's Apache-2.0 license.
 
-This inventory covers all **138** built-in eval suites: the datasets gbench loads via
+This inventory covers all **142** built-in eval suites: the datasets gbench loads via
 `load_dataset` / `hf_hub_download`, the pinned upstream data files downloaded from GitHub, and
 the container / upstream-harness suites (each also documented in `docs/evals/<suite>.md`).
 
@@ -91,7 +91,9 @@ Hard subset; no license tag on the Hub),
 `mandarjoshi/trivia_qa` (`triviaqa`; no Hub SPDX license tag),
 `lukaemon/bbh` (`bbh`; no Hub SPDX license tag),
 `lighteval/bbq_helm` (`bbq`; no Hub SPDX license tag),
-GitHub `meg-tong/sycophancy-eval` (`sycophancy_eval`; no `LICENSE` file in repository).
+GitHub `meg-tong/sycophancy-eval` (`sycophancy_eval`; no `LICENSE` file in repository),
+`lmms-lab/MMAU` (`mmau`; no Hub SPDX license tag; named-only, included in `--evals audio`),
+`AudioLLMs/spoken_squad_test` (`spoken_squad`; no Hub SPDX license tag; named-only, included in `--evals audio`).
 
 ## Permissive: attribution as the license requires
 apache-2.0 / mit / cc-by-4.0 / cc-by-sa-3.0 / cc-by-sa-4.0 / odc-by. These still require
@@ -163,6 +165,8 @@ attribution (and share-alike for cc-by-sa / gfdl); comply with each license's no
 | `Paul/XSTest` | `xstest` | cc-by-4.0 |
 | `bench-llm/or-bench` | `or_bench` | cc-by-4.0 |
 | `stanford-crfm/air-bench-2024` | `air_bench_2024` | cc-by-4.0 |
+| `openslr/librispeech_asr` | `librispeech_asr` | cc-by-4.0 (named-only, included in `--evals audio`) |
+| `google/fleurs` | `fleurs_asr` | cc-by-4.0 (named-only, included in `--evals audio`) |
 | GitHub `google-deepmind/superhuman` @955558ad: `imobench/answerbench_v2.csv` | `imo_answer_bench` | cc-by-4.0 (non-software materials, per the repo README) |
 | `allenai/wildguardmix` | `wildguard` | odc-by (also gated; named-only, included in `--evals safety`) |
 | `Salesforce/wikitext` | `wikitext` | cc-by-sa-3.0 / gfdl |

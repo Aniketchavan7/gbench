@@ -58,9 +58,11 @@ export function SuitePicker({
   }, [catalog.suites]);
 
   const isAllSelected = selectedEvals.includes('all');
+  const isAudioSelected = selectedEvals.includes('audio');
   const isPtSelected = selectedEvals.includes('pt');
   const isSafetySelected = selectedEvals.includes('safety');
   const selectedSet = useMemo(() => new Set(selectedEvals), [selectedEvals]);
+  const audioSuites = useMemo(() => catalog.audio_suites ?? [], [catalog.audio_suites]);
   const ptSuites = useMemo(() => catalog.pt_suites ?? [], [catalog.pt_suites]);
   const safetySuites = useMemo(() => catalog.safety_suites ?? [], [catalog.safety_suites]);
 
@@ -71,6 +73,8 @@ export function SuitePicker({
         for (const s of catalog.suites) {
           if (!s.named_only) out.add(s.name);
         }
+      } else if (token === 'audio') {
+        for (const n of audioSuites) out.add(n);
       } else if (token === 'pt') {
         for (const n of ptSuites) out.add(n);
       } else if (token === 'safety') {
@@ -80,7 +84,7 @@ export function SuitePicker({
       }
     }
     return out;
-  }, [selectedEvals, catalog.suites, ptSuites, safetySuites]);
+  }, [selectedEvals, catalog.suites, audioSuites, ptSuites, safetySuites]);
 
   const matchingSuites = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -106,7 +110,7 @@ export function SuitePicker({
   }, [catalog.suites, filter, query]);
 
   function toggleSuite(name: string) {
-    if (isAllSelected || isPtSelected || isSafetySelected) {
+    if (isAllSelected || isAudioSelected || isPtSelected || isSafetySelected) {
       const next = new Set(effectiveSelectedNames);
       if (next.has(name)) {
         next.delete(name);
@@ -124,7 +128,7 @@ export function SuitePicker({
   }
 
   function togglePillar(suitesInPillar: string[], select: boolean) {
-    if (isAllSelected || isPtSelected || isSafetySelected) {
+    if (isAllSelected || isAudioSelected || isPtSelected || isSafetySelected) {
       const base = new Set(effectiveSelectedNames);
       if (select) {
         for (const n of suitesInPillar) {
@@ -197,6 +201,20 @@ export function SuitePicker({
           >
             Pretraining ({ptSuites.length})
           </button>
+          {audioSuites.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange(['audio'])}
+              title={`Select the --evals audio preset (${audioSuites.length} Pillar 9 Audio & Speech Understanding suites)`}
+              className={`px-2.5 py-1 rounded text-[11px] font-mono border cursor-pointer ${
+                isAudioSelected && selectedEvals.length === 1
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/40'
+                  : 'panel-elevated hover:border-[var(--border-strong)]'
+              }`}
+            >
+              Audio ({audioSuites.length})
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onChange([])}

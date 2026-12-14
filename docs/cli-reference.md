@@ -68,7 +68,7 @@ See [docs/specdec.md](specdec.md) for usage examples and metric definitions.
 ### Academic and custom evaluations
 | Argument | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `--evals` | `str [str ...]` | None | Select evals (`mmlu_pro`, `gpqa_diamond`, `gsm8k`, `aime`, `putnam`, `lcb`, `codeforces`, `mrcr`, `ruler`, `bfcl`, `mmmu_pro`, `screenspot`, `textvqa`, `terminal_bench`, `copilot_bench_swe`, `all`, `safety`, `pt`, `plugins`, or custom names). `all` runs every non-named-only built-in suite; `safety` runs Pillar 7 safety suites (excluding `cybergym`); `pt` runs Pillar 8 pretraining suites plus `mmlu` and `wmdp`. |
+| `--evals` | `str [str ...]` | None | Select evals (`mmlu_pro`, `gpqa_diamond`, `gsm8k`, `aime`, `putnam`, `lcb`, `codeforces`, `mrcr`, `ruler`, `bfcl`, `mmmu_pro`, `screenspot`, `textvqa`, `terminal_bench`, `copilot_bench_swe`, `all`, `audio`, `safety`, `pt`, `plugins`, or custom names). `all` runs every non-named-only built-in suite; `audio` runs Pillar 9 audio and speech suites; `safety` runs Pillar 7 safety suites (excluding `cybergym`); `pt` runs Pillar 8 pretraining suites plus `mmlu` and `wmdp`. |
 | `--exclude-nc` | flag | `False` | Exclude eval suites whose upstream datasets carry a non-commercial license (`cc-by-nc-*`). |
 | `--exclude-gated` | flag | `False` | Exclude eval suites whose upstream datasets require gated Hugging Face approval or private access. |
 | `--exclude-undeclared` | flag | `False` | Exclude eval suites whose upstream datasets have no declared SPDX license. |

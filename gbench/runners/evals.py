@@ -65,12 +65,17 @@ def _is_bpb_result(res: Optional[dict]) -> bool:
 
 def _fmt_eval_score(v, res: Optional[dict] = None) -> str:
     """Format an eval score for logging: `NN.NN%` for accuracy suites, `N.NNNN bpb` for
-    lower-is-better bits-per-byte suites, `N.NNNN` for other lower-is-better scalar metrics,
-    and `-` for None/non-numeric values."""
+    lower-is-better bits-per-byte suites, `NN.NN%` for lower-is-better WER/CER suites,
+    `N.NNNN` for other lower-is-better scalar metrics, and `-` for None/non-numeric values."""
     if not isinstance(v, (int, float)) or isinstance(v, bool):
         return "-"
     if isinstance(res, dict) and res.get("higher_is_better") is False:
-        return f"{v:.4f} bpb" if _is_bpb_result(res) else f"{v:.4f}"
+        if _is_bpb_result(res):
+            return f"{v:.4f} bpb"
+        metric = str(res.get("metric") or "").lower()
+        if "wer" in metric or "cer" in metric:
+            return f"{v:.2f}%"
+        return f"{v:.4f}"
     return f"{v:.2f}%"
 
 
@@ -286,9 +291,18 @@ BUILTIN_PILLARS = [
             "winogrande",
         ],
     ),
+    (
+        "9. AUDIO & SPEECH UNDERSTANDING",
+        [
+            "fleurs_asr",
+            "librispeech_asr",
+            "mmau",
+            "spoken_squad",
+        ],
+    ),
 ]
 
-EVAL_META_TARGETS = frozenset({"all", "plugins", "pt", "safety"})
+EVAL_META_TARGETS = frozenset({"all", "audio", "plugins", "pt", "safety"})
 SAFETY_META_EXCLUDED = frozenset({"cybergym"})
 PT_CROSS_PILLAR_SUITES = ("mmlu", "wmdp")
 
@@ -302,10 +316,10 @@ PT_CROSS_PILLAR_SUITES = ("mmlu", "wmdp")
 NAMED_ONLY_SUITES = (
     "agents_last_exam", "arc_challenge", "arc_easy", "bbh", "biomysterybench",
     "boolq", "chartography", "complex_constraints", "cybergym", "deepswe",
-    "gsm8k_base", "hellaswag", "humaneval_base", "lambada_openai",
-    "long_context_ppl", "mbpp_base", "mhj", "nq_open", "officeqa_pro", "paloma",
-    "piqa", "programbench", "swe_lancer", "triviaqa", "ui_control_osworld",
-    "wikitext", "wildguard", "winogrande",
+    "fleurs_asr", "gsm8k_base", "hellaswag", "humaneval_base", "lambada_openai",
+    "librispeech_asr", "long_context_ppl", "mbpp_base", "mhj", "mmau", "nq_open",
+    "officeqa_pro", "paloma", "piqa", "programbench", "spoken_squad", "swe_lancer",
+    "triviaqa", "ui_control_osworld", "wikitext", "wildguard", "winogrande",
 )
 
 
@@ -344,6 +358,17 @@ def builtin_pt_suites() -> List[str]:
     return names
 
 
+def builtin_audio_suites() -> List[str]:
+    """The suites `--evals audio` runs: Pillar 9 (AUDIO & SPEECH UNDERSTANDING)."""
+    names: List[str] = []
+    for title, suites in BUILTIN_PILLARS:
+        if title.startswith("9."):
+            for s in suites:
+                if s not in names:
+                    names.append(s)
+    return names
+
+
 def resolve_eval_names(config: Any, discover: bool = True) -> List[str]:
     """The suites `config` runs, in order, each once (the first occurrence wins).
 
@@ -375,6 +400,8 @@ def resolve_eval_names(config: Any, discover: bool = True) -> List[str]:
             expansion = builtin_pt_suites()
         elif entry == "safety":
             expansion = builtin_safety_suites()
+        elif entry == "audio":
+            expansion = builtin_audio_suites()
         else:
             expansion = [entry]
         for name in expansion:

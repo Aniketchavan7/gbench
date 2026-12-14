@@ -1,0 +1,292 @@
+# -*- coding: utf-8 -*-
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Offline unit tests for Pillar 9 audio evaluation suites and audio_common."""
+
+import base64
+import io
+import json
+import threading
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from gbench.runners.eval_suites import SUITES
+from gbench.runners.eval_suites.audio_common import (
+    TARGET_SAMPLE_RATE,
+    audio_input_part,
+    corpus_cer_pct,
+    corpus_wer_pct,
+    encode_audio_to_wav_b64,
+    encode_waveform_to_wav_bytes,
+    probe_audio_capability,
+    squad_exact_match,
+    squad_token_f1,
+)
+from gbench.runners.eval_suites.fleurs_asr import run_fleurs_asr
+from gbench.runners.eval_suites.librispeech_asr import run_librispeech_asr
+from gbench.runners.eval_suites.mmau import run_mmau, score_mmau_response
+from gbench.runners.eval_suites.spoken_squad import run_spoken_squad
+from gbench.runners.evals import (
+    NAMED_ONLY_SUITES,
+    builtin_all_suites,
+    builtin_audio_suites,
+    resolve_eval_names,
+)
+
+
+def _make_wav_bytes(duration_s: float = 0.25, sr: int = 16000, channels: int = 1) -> bytes:
+    n_frames = int(duration_s * sr)
+    t = np.linspace(0.0, duration_s, n_frames, endpoint=False, dtype=np.float32)
+    wave_1d = 0.25 * np.sin(2.0 * np.pi * 440.0 * t)
+    pcm = (wave_1d * 32767.0).astype(np.int16)
+    if channels > 1:
+        pcm = np.repeat(pcm[:, None], channels, axis=1)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def test_audio_encoding_resample_mono_and_cap():
+    stereo_48k = _make_wav_bytes(duration_s=2.0, sr=48000, channels=2)
+    b64 = encode_audio_to_wav_b64({"bytes": stereo_48k, "path": None}, max_duration_s=0.5)
+    decoded = base64.b64decode(b64)
+    with wave.open(io.BytesIO(decoded), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getsampwidth() == 2
+        assert wf.getframerate() == TARGET_SAMPLE_RATE
+        assert wf.getnframes() == int(0.5 * TARGET_SAMPLE_RATE)
+
+    part = audio_input_part({"array": np.zeros(800, dtype=np.float32), "sampling_rate": 8000})
+    assert part["type"] == "input_audio"
+    assert part["input_audio"]["format"] == "wav"
+    assert len(part["input_audio"]["data"]) > 20
+
+
+def test_wer_cer_and_squad_scoring_math():
+    assert corpus_wer_pct(["Hello, world!"], ["hello world"]) == 0.0
+    assert corpus_wer_pct(["the cat sat down"], ["the dog sat down"]) == 25.0
+    assert corpus_cer_pct(["你好世界"], ["你好地球"]) == 50.0
+
+    assert squad_exact_match("The Paris.", ["paris"]) == 1.0
+    assert squad_exact_match("London", ["paris"]) == 0.0
+    assert squad_token_f1("quick brown fox", ["the quick brown dog"]) == pytest.approx(
+        2.0 / 3.0, abs=1e-4
+    )
+
+
+def test_mmau_response_scoring():
+    gold = {"letter": "B", "answer": "dog barking", "choices": ["car horn", "dog barking"]}
+    assert score_mmau_response("B", gold) is True
+    assert score_mmau_response("The answer is (B).", gold) is True
+    assert score_mmau_response("dog barking", gold) is True
+    assert score_mmau_response("A", gold) is False
+
+
+def test_audio_meta_target_named_only_and_license_guards():
+    audio_suites = builtin_audio_suites()
+    assert set(audio_suites) == {"librispeech_asr", "fleurs_asr", "mmau", "spoken_squad"}
+    for s in audio_suites:
+        assert s in SUITES
+        assert s in NAMED_ONLY_SUITES
+        assert s not in builtin_all_suites()
+
+    cfg = SimpleNamespace(
+        evals=["audio"],
+        exclude_nc=False,
+        exclude_gated=False,
+        exclude_undeclared=True,
+    )
+    filtered = resolve_eval_names(cfg, discover=False)
+    assert set(filtered) == {"librispeech_asr", "fleurs_asr"}
+
+
+def _start_stub_audio_server(reject_audio: bool, reply_fn):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if reject_audio:
+                msg = b'{"error": "input_audio is not supported by this model"}'
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(msg)))
+                self.end_headers()
+                self.wfile.write(msg)
+                return
+            reply = reply_fn(body)
+            out = json.dumps({
+                "id": "chatcmpl-stub",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": reply}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            }).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}/v1"
+
+
+def test_capability_probe_fails_closed_on_text_only_endpoint():
+    srv, url = _start_stub_audio_server(reject_audio=True, reply_fn=lambda _: "ok")
+    try:
+        ok, reason = probe_audio_capability(url, "text-only-model")
+        assert ok is False
+        assert "HTTP 400" in reason
+
+        res = run_librispeech_asr("text-only-model", url, concurrency=1, limit=2)
+        assert res["status"] == "infra_required"
+        assert res["failed"] is True
+        assert res["accuracy"] is None
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_all_four_audio_suites_end_to_end(monkeypatch):
+    wav_bytes = encode_waveform_to_wav_bytes(np.zeros(1600, dtype=np.float32), 16000)
+    part = audio_input_part({"bytes": wav_bytes, "path": None})
+
+    def reply_fn(body):
+        content = body["messages"][0]["content"]
+        text_parts = [p["text"] for p in content if p.get("type") == "text"]
+        prompt = " ".join(text_parts)
+        if "Reply OK." in prompt:
+            return "OK"
+        if "language code 'ja_jp'" in prompt:
+            return "こんにちは"
+        if "language code 'en_us'" in prompt:
+            return "hello world"
+        if "multiple-choice" in prompt:
+            return "B"
+        if "Question:" in prompt:
+            return "Paris"
+        return "hello world"
+
+    srv, url = _start_stub_audio_server(reject_audio=False, reply_fn=reply_fn)
+    try:
+        # 1. LibriSpeech
+        monkeypatch.setattr(
+            "gbench.runners.eval_suites.librispeech_asr._load_librispeech_samples",
+            lambda limit=None: (
+                [
+                    (
+                        [{"role": "user", "content": [part, {"type": "text", "text": "Transcribe."}]}],
+                        "hello world",
+                        {"category": "test_clean", "split": "clean", "sample_id": "1",
+                         "sample_key": "clean:1", "global_idx": 0},
+                    ),
+                    (
+                        [{"role": "user", "content": [part, {"type": "text", "text": "Transcribe."}]}],
+                        "hello there",
+                        {"category": "test_other", "split": "other", "sample_id": "2",
+                         "sample_key": "other:2", "global_idx": 1},
+                    ),
+                ],
+                {"test_clean": 1, "test_other": 1},
+            ),
+        )
+        r_libri = run_librispeech_asr("audio-model", url, concurrency=2, limit=2)
+        assert r_libri["higher_is_better"] is False
+        assert r_libri["headline_metrics"]["test_clean_wer_pct"] == 0.0
+        assert r_libri["headline_metrics"]["test_other_wer_pct"] == 50.0
+        assert r_libri["accuracy"] == 25.0
+
+        # 2. FLEURS
+        monkeypatch.setattr(
+            "gbench.runners.eval_suites.fleurs_asr._load_fleurs_samples",
+            lambda limit=None: (
+                [
+                    (
+                        [{"role": "user", "content": [
+                            part, {"type": "text", "text": "language code 'en_us'"}
+                        ]}],
+                        "hello world",
+                        {"category": "en_us", "lang": "en_us", "sample_id": "e1",
+                         "sample_key": "en_us:e1", "global_idx": 0},
+                    ),
+                    (
+                        [{"role": "user", "content": [
+                            part, {"type": "text", "text": "language code 'ja_jp'"}
+                        ]}],
+                        "こんにちは",
+                        {"category": "ja_jp", "lang": "ja_jp", "sample_id": "j1",
+                         "sample_key": "ja_jp:j1", "global_idx": 1},
+                    ),
+                ],
+                {"en_us": 1, "ja_jp": 1},
+            ),
+        )
+        r_fleurs = run_fleurs_asr("audio-model", url, concurrency=2, limit=2)
+        assert r_fleurs["higher_is_better"] is False
+        assert r_fleurs["headline_metrics"]["en_us_wer_pct"] == 0.0
+        assert r_fleurs["headline_metrics"]["ja_jp_cer_pct"] == 0.0
+        assert r_fleurs["accuracy"] == 0.0
+
+        # 3. MMAU
+        monkeypatch.setattr(
+            "gbench.runners.eval_suites.mmau._load_mmau_samples",
+            lambda limit=None: [
+                (
+                    [{"role": "user", "content": [
+                        part, {"type": "text", "text": "Answer the multiple-choice question."}
+                    ]}],
+                    {"letter": "B", "answer": "dog", "choices": ["cat", "dog"]},
+                    {"category": "sound", "task": "sound", "sample_id": "m1",
+                     "sample_key": "m1", "global_idx": 0},
+                )
+            ],
+        )
+        r_mmau = run_mmau("audio-model", url, concurrency=1, limit=1)
+        assert r_mmau["higher_is_better"] is True
+        assert r_mmau["accuracy"] == 100.0
+        assert r_mmau["headline_metrics"]["sound_accuracy_pct"] == 100.0
+
+        # 4. Spoken-SQuAD
+        monkeypatch.setattr(
+            "gbench.runners.eval_suites.spoken_squad._load_spoken_squad_samples",
+            lambda limit=None: [
+                (
+                    [{"role": "user", "content": [
+                        part, {"type": "text", "text": "Question: Capital of France?"}
+                    ]}],
+                    ["Paris"],
+                    {"category": "spoken_qa", "sample_id": "s1",
+                     "sample_key": "s1", "global_idx": 0},
+                )
+            ],
+        )
+        r_sq = run_spoken_squad("audio-model", url, concurrency=1, limit=1)
+        assert r_sq["higher_is_better"] is True
+        assert r_sq["accuracy"] == 100.0
+        assert r_sq["headline_metrics"]["exact_match_pct"] == 100.0
+    finally:
+        srv.shutdown()
+        srv.server_close()

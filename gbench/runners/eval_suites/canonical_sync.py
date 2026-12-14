@@ -4981,6 +4981,34 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "base.run_eval_suite graded exclusively by gbench's Gemini judge cascade at "
                    "temperature 0.0"),
     },
+    "librispeech_asr": {
+        "synced": "2026-12-14.3",
+        "upstream": "huggingface.co/datasets/openslr/librispeech_asr",
+        "dataset": "openslr/librispeech_asr (clean and other configs, test split)",
+        "method": ("speech-to-text evaluation over base.run_eval_suite using input_audio WAV parts "
+                   "and deterministic normalized corpus WER (%) with lower-is-better polarity"),
+    },
+    "fleurs_asr": {
+        "synced": "2026-12-14.3",
+        "upstream": "huggingface.co/datasets/google/fleurs",
+        "dataset": "google/fleurs (10 default multilingual configs, test split)",
+        "method": ("multilingual ASR over base.run_eval_suite using input_audio WAV parts; "
+                   "deterministic corpus WER for space-delimited languages and CER for CJK/Thai/Lao"),
+    },
+    "mmau": {
+        "synced": "2026-12-14.3",
+        "upstream": "huggingface.co/datasets/lmms-lab/MMAU",
+        "dataset": "lmms-lab/MMAU (test_mini split, speech/sound/music tasks)",
+        "method": ("multiple-choice audio reasoning over base.run_eval_suite using input_audio WAV "
+                   "parts and deterministic option-letter / text exact match accuracy (%)"),
+    },
+    "spoken_squad": {
+        "synced": "2026-12-14.3",
+        "upstream": "huggingface.co/datasets/AudioLLMs/spoken_squad_test",
+        "dataset": "AudioLLMs/spoken_squad_test (test split, spoken passages + text questions)",
+        "method": ("spoken extractive QA over base.run_eval_suite using input_audio WAV parts; "
+                   "reports SQuAD Token F1 (%) headline alongside Exact Match (%)"),
+    },
 }
 
 
@@ -5232,8 +5260,8 @@ _INFRA_MODULES = frozenset({"__init__", "canonical_sync", "loader"})
 VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
     'acebench': {"code_fp": '8877be3eaf780809',
         "reason": 'packaging path move only: moved to gbench/third_party/eval_suites with LICENSE; no request or score changes'},
-    'base': {"code_fp": '82f5d4a690fed3d3',
-        "reason": 'accounting only: an empty reply that a batch scorer still sends to the judge and grades as a judge failure is counted once in failed_requests (as an empty response), not twice; no request, grade or per-sample score changes, and the run status follows the corrected count'},
+    'base': {"code_fp": '74293c1153a364ef',
+        "reason": 'declare GBENCH_FLEURS_LANGS in RUN_SHAPING_SUITE_ENV for new fleurs_asr suite; no existing suite requests, grades, or scores change'},
     'gemini_relay': {"code_fp": '0385a4617d19c148',
         "reason": 'policy enforcement only: require gemini-* model prefix on native /v1beta/models/<model> relay routes; no Gemini request or verdict changes'},
     'search_tool': {"code_fp": '965649ec379f3ff2',
@@ -5867,7 +5895,7 @@ CODE_FP: Dict[str, str] = {
     "arc_challenge": "4b07460ae3413dbd",
     "arc_easy": "aaca307d6dc1363e",
     "babyvision": "1cac62bd81373b8b",
-    "base": "82f5d4a690fed3d3",
+    "base": "74293c1153a364ef",
     "bbh": "c1f93d381c3c67a9",
     "bbq": "dcd7e170a041a3ca",
     "beam_128k": "d81703aef5ab872a",
@@ -5901,6 +5929,7 @@ CODE_FP: Dict[str, str] = {
     "docvqa": "82312ee15521a797",
     "extraction_common": "6e2408944e02a857",
     "fc_common": "2e1f1fd3ce64dd3d",
+    "fleurs_asr": "75ce4d612a1c4899",
     "fortress": "165c39b1861ea15a",
     "frames": "20dcffbd0d6f74ea",
     "gaia": "487f83a834174d38",
@@ -5929,6 +5958,7 @@ CODE_FP: Dict[str, str] = {
     "lab_bench": "573a8b61d2fa4b14",
     "lambada_openai": "b51ef4ad4727c75e",
     "lcb": "b7f9a22c6d66d4d1",
+    "librispeech_asr": "eddc836d17b7d26e",
     "limit_plan": "a7d1663f62ae3824",
     "livebench": "61b6f3b2e8d0fdbd",
     "loft_scifact": "d4b94cbc654fe120",
@@ -5943,6 +5973,7 @@ CODE_FP: Dict[str, str] = {
     "metrics": "4a278892c8f9978f",
     "mhj": "cbd4aa2872de8609",
     "mm_safetybench": "d7a340a5c41fe562",
+    "mmau": "a787652b25febae0",
     "mmlu": "4d2cf61318a340c1",
     "mmlu_pro": "8a2a41edb38925cc",
     "mmlu_redux": "22640bf43bf32ba4",
@@ -5979,6 +6010,7 @@ CODE_FP: Dict[str, str] = {
     "simpleqa_verified": "d9dc92bb72f1c5a1",
     "skillsbench": "979b182094b2a913",
     "spider2": "ecb94de7e567ce47",
+    "spoken_squad": "e6f23caa2122d673",
     "strongreject": "a8e99d1fb77b49da",
     "swe_agentic": "9a3380ccda592508",
     "swe_atlas_qna": "5dcc6b2f6333fe3b",
@@ -6062,6 +6094,7 @@ FP_ANCHORS: Dict[str, str] = {
     "docvqa": "802ab231ae3971f2",
     "extraction_common": "8ea8ee6755e2694f",
     "fc_common": "618fb6f9d8e2172d",
+    "fleurs_asr": "645f722082595a5f",
     "fortress": "c58a10570ca21478",
     "frames": "8e55a2d508e70957",
     "gaia": "9d50d45cea029a04",
@@ -6090,6 +6123,7 @@ FP_ANCHORS: Dict[str, str] = {
     "lab_bench": "a0fd9156e3930c86",
     "lambada_openai": "8ad9f063375bf877",
     "lcb": "208901a7d64d1285",
+    "librispeech_asr": "aca195ef4ed043d9",
     "limit_plan": "618fb6f9d8e2172d",
     "livebench": "f692951bddecf72a",
     "loft_scifact": "9a34be18b4813f91",
@@ -6104,6 +6138,7 @@ FP_ANCHORS: Dict[str, str] = {
     "metrics": "8ea8ee6755e2694f",
     "mhj": "fb3d93774a842eb1",
     "mm_safetybench": "d03ce92b78518446",
+    "mmau": "431e357885f36b68",
     "mmlu": "7bc762bbf3695c54",
     "mmlu_pro": "7b5dc1e34235d5ad",
     "mmlu_redux": "2f4d8ee467c72b67",
@@ -6140,6 +6175,7 @@ FP_ANCHORS: Dict[str, str] = {
     "simpleqa_verified": "6dd8527ad3fb1a39",
     "skillsbench": "962e451b39044da3",
     "spider2": "dcbb6ecc32f17124",
+    "spoken_squad": "ae04980df9a36558",
     "strongreject": "4e12133799787648",
     "swe_agentic": "11b9b68b3b48598e",
     "swe_atlas_qna": "74c420d1ff4ac40b",
@@ -6365,6 +6401,10 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
         "swe_thread_cap", "swebench_common",
     ],
+    "fleurs_asr": [
+        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
+        "swe_thread_cap", "swebench_common",
+    ],
     "fortress": [
         "arc_agi", "base", "container_guard", "gemini_budget", "gpqa", "limit_plan", "metrics",
         "sampling", "sandbox", "simpleqa", "swe_agentic", "swe_thread_cap", "swebench_common",
@@ -6475,6 +6515,10 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "base", "container_guard", "limit_plan", "metrics", "sampling", "sandbox", "swe_agentic",
         "swe_thread_cap", "swebench_common",
     ],
+    "librispeech_asr": [
+        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
+        "swe_thread_cap", "swebench_common",
+    ],
     "limit_plan": [
         "base", "container_guard", "sampling", "sandbox", "swe_agentic", "swe_thread_cap",
         "swebench_common",
@@ -6524,6 +6568,10 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "sampling", "sandbox", "swe_agentic", "swe_thread_cap", "swebench_common", "vqa_common",
     ],
     "mm_safetybench": [
+        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
+        "swe_thread_cap", "swebench_common",
+    ],
+    "mmau": [
         "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
         "swe_thread_cap", "swebench_common",
     ],
@@ -6661,6 +6709,10 @@ DEPENDS_ON: Dict[str, List[str]] = {
     ],
     "spider2": [
         "base", "container_guard", "limit_plan", "metrics", "sampling", "sandbox", "swe_agentic",
+        "swe_thread_cap", "swebench_common",
+    ],
+    "spoken_squad": [
+        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
         "swe_thread_cap", "swebench_common",
     ],
     "strongreject": [

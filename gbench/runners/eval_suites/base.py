@@ -1943,6 +1943,7 @@ RUN_SHAPING_GLOBAL_ENV: Dict[str, str] = {
 RUN_SHAPING_SUITE_ENV: Dict[str, Dict[str, str]] = {
     "copilot_bench_swe": {"GBENCH_COPILOT_BENCH_SWE_MODE": "prompt"},
     "deepswe": {"GBENCH_DEEPSWE_DATASET_DIR": "dataset", "GBENCH_DEEPSWE_ALLOW_SAMPLE": "dataset"},
+    "fleurs_asr": {"GBENCH_FLEURS_LANGS": "dataset"},
     "programbench": {"GBENCH_PROGRAMBENCH_STEP_LIMIT": "prompt",
                      "GBENCH_PROGRAMBENCH_EVAL_TIMEOUT": "scoring"},
     "agents_last_exam": {"GBENCH_ALE_DATA_DIR": "dataset", "GBENCH_ALE_TASK_SET": "dataset"},

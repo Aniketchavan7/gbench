@@ -880,7 +880,7 @@ raised, an unreachable endpoint): not a verdict on the model.
     eval_group.add_argument(
         "--evals",
         nargs="+",
-        help="Select evaluation benchmark suites to run (space or comma-separated, or 'all', 'plugins', 'pt', 'safety')",
+        help="Select evaluation benchmark suites to run (space or comma-separated, or 'all', 'audio', 'plugins', 'pt', 'safety')",
     )
     eval_group.add_argument(
         "--exclude-nc",
@@ -2056,7 +2056,12 @@ def _expand_selected_suites(
     """Expand meta-targets ('all', 'plugins', 'pt', 'safety') to deduplicated suite names."""
     from .runners.eval_suites import discover_and_register_plugins
     from .runners.eval_suites.licenses import filter_suites_by_license
-    from .runners.evals import builtin_all_suites, builtin_pt_suites, builtin_safety_suites
+    from .runners.evals import (
+        builtin_all_suites,
+        builtin_audio_suites,
+        builtin_pt_suites,
+        builtin_safety_suites,
+    )
     names: List[str] = []
     for e in evals_selected or []:
         if e == "all":
@@ -2068,6 +2073,8 @@ def _expand_selected_suites(
             names += builtin_pt_suites()
         elif e == "safety":
             names += builtin_safety_suites()
+        elif e == "audio":
+            names += builtin_audio_suites()
         else:
             names.append(e)
     deduped = list(dict.fromkeys(names))

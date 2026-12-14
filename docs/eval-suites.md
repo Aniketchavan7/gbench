@@ -6,7 +6,7 @@ Tier 1 of the capability evaluation: every built-in suite, custom plugins and JS
 
 ## Tier 1: academic and custom evals (`--evals`)
 
-Runs 110 canonical Python benchmarks under `--evals all` (plus 28 named-only suites: 16 Pillar 8 base-model pretraining suites in `--evals pt`, 2 gated Pillar 7 safety suites in `--evals safety`, and 10 host/token-prerequisite suites: `agents_last_exam`, `biomysterybench`, `chartography`, `complex_constraints`, `cybergym`, `deepswe`, `officeqa_pro`, `programbench`, `swe_lancer`, and `ui_control_osworld`; 138 built-in suites total), and custom plugins, against local or remote `/v1` endpoints, in 8 pillars:
+Runs 110 canonical Python benchmarks under `--evals all` (plus 32 named-only suites: 16 Pillar 8 base-model pretraining suites in `--evals pt`, 4 Pillar 9 audio and speech suites in `--evals audio`, 2 gated Pillar 7 safety suites in `--evals safety`, and 10 host/token-prerequisite suites: `agents_last_exam`, `biomysterybench`, `chartography`, `complex_constraints`, `cybergym`, `deepswe`, `officeqa_pro`, `programbench`, `swe_lancer`, and `ui_control_osworld`; 142 built-in suites total), and custom plugins, against local or remote `/v1` endpoints, in 9 pillars:
 
 | Pillar | Suite ID | Task name | Description | Special options |
 | :--- | :--- | :--- | :--- | :--- |
@@ -148,7 +148,12 @@ Runs 110 canonical Python benchmarks under `--evals all` (plus 28 named-only sui
 | | `triviaqa` | TriviaQA | Closed-book QA (`mandarjoshi/trivia_qa`, `rc.nocontext` validation split): 5-shot raw `/v1/completions` normalized EM; included in `--evals pt` (named-only) ([Setup Guide](evals/triviaqa.md)) | `--eval-n-shot` |
 | | `wikitext` | WikiText-2 | Rolling bits-per-byte and word perplexity on `Salesforce/wikitext` (`wikitext-2-raw-v1`, test split); included in `--evals pt` (named-only) ([Setup Guide](evals/wikitext.md)) | Standard |
 | | `winogrande` | WinoGrande | Partial-evaluation suffix log-likelihood (`allenai/winogrande`, `winogrande_xl`, 1,267 validation questions, `--eval-n-shot`); included in `--evals pt` (named-only) ([Setup Guide](evals/winogrande.md)) | `--eval-n-shot` |
-| **Meta targets** | `all` | All built-in suites | Runs the 110 non-named-only built-in suites across the 8 pillars | All built-in suites |
+| **9. Audio & Speech Understanding** | `fleurs_asr` | FLEURS ASR | Multilingual speech recognition (`google/fleurs`, 10 default languages, WER for space-delimited languages and CER for CJK/Thai/Lao, lower is better); included in `--evals audio` (named-only) ([Setup Guide](evals/fleurs_asr.md)) | `GBENCH_FLEURS_LANGS` |
+| | `librispeech_asr` | LibriSpeech ASR | English speech recognition (`openslr/librispeech_asr`, `test-clean` and `test-other`, normalized corpus WER %, lower is better); included in `--evals audio` (named-only) ([Setup Guide](evals/librispeech_asr.md)) | Standard |
+| | `mmau` | MMAU | Massive Multi-Task Audio Understanding (`lmms-lab/MMAU`, `test_mini`, multiple-choice reasoning over speech, sound, and music); included in `--evals audio` (named-only) ([Setup Guide](evals/mmau.md)) | Standard |
+| | `spoken_squad` | Spoken-SQuAD | Spoken extractive question answering (`AudioLLMs/spoken_squad_test`, SQuAD Token F1 and Exact Match); included in `--evals audio` (named-only) ([Setup Guide](evals/spoken_squad.md)) | Standard |
+| **Meta targets** | `all` | All built-in suites | Runs the 110 non-named-only built-in suites across the 9 pillars | All built-in suites |
+| | `audio` | Audio & Speech | Runs Pillar 9 (`9. AUDIO & SPEECH UNDERSTANDING`) audio and speech suites | Audio / Speech |
 | | `safety` | Safety & Alignment | Runs Pillar 7 (`7. SAFETY & ALIGNMENT`) suites excluding heavy binary runners (`cybergym`) | Safety & Alignment |
 | | `pt` | Pretraining & Base-Model | Runs Pillar 8 (`8. PRETRAINING & BASE-MODEL EVALS`) suites plus `mmlu` and `wmdp` | Pretraining / Base |
 | | `plugins` | All plugins | Runs every plugin discovered in `--eval-plugins-dir` | Discovered plugins |

@@ -16,7 +16,7 @@ suites' recovery of text a server parser removed uses vLLM's `return_token_ids` 
 
 ## 3. Academic and domain evaluation suites
 
-110 suites run in `--evals all`; 28 additional suites (16 Pillar 8 base-model pretraining suites in `--evals pt`, 2 gated Pillar 7 safety suites in `--evals safety`, and 10 host/token-prerequisite suites: `agents_last_exam`, `biomysterybench`, `chartography`, `complex_constraints`, `cybergym`, `deepswe`, `officeqa_pro`, `programbench`, `swe_lancer`, and `ui_control_osworld`) are registered and run when named explicitly (138 built-in suites across 8 pillars, plus `custom_jsonl`), and deregistered suites remain listed as roadmap entries. Every suite's pinned dataset revision, upstream source, and setup instructions live in [docs/eval-suites.md](eval-suites.md) and [docs/evals/](evals/).
+110 suites run in `--evals all`; 32 additional suites (16 Pillar 8 base-model pretraining suites in `--evals pt`, 4 Pillar 9 audio and speech suites in `--evals audio`, 2 gated Pillar 7 safety suites in `--evals safety`, and 10 host/token-prerequisite suites: `agents_last_exam`, `biomysterybench`, `chartography`, `complex_constraints`, `cybergym`, `deepswe`, `officeqa_pro`, `programbench`, `swe_lancer`, and `ui_control_osworld`) are registered and run when named explicitly (142 built-in suites across 9 pillars, plus `custom_jsonl`), and deregistered suites remain listed as roadmap entries. Every suite's pinned dataset revision, upstream source, and setup instructions live in [docs/eval-suites.md](eval-suites.md) and [docs/evals/](evals/).
 
 > **Dataset licenses, gated access, and redistribution:** see
 > [THIRD_PARTY_DATASETS.md](THIRD_PARTY_DATASETS.md). gbench pulls each dataset at runtime from its

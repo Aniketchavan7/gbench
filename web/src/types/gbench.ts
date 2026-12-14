@@ -206,6 +206,7 @@ export interface CatalogResponse {
   pillars: PillarCatalog[];
   suites: SuiteCatalogItem[];
   builtin_all_count: number;
+  audio_suites?: string[];
   pt_suites?: string[];
   safety_suites?: string[];
   total_suites_count: number;

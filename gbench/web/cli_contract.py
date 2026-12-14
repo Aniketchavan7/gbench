@@ -64,6 +64,7 @@ from gbench.runners.evals import (
     EVAL_META_TARGETS,
     NAMED_ONLY_SUITES,
     builtin_all_suites,
+    builtin_audio_suites,
     builtin_pt_suites,
     builtin_safety_suites,
     eval_category_names,
@@ -169,12 +170,14 @@ def discover_catalog() -> Dict[str, Any]:
             )
 
     all_builtin = builtin_all_suites()
+    audio_builtin = builtin_audio_suites()
     pt_builtin = builtin_pt_suites()
     safety_builtin = builtin_safety_suites()
     return {
         "pillars": pillars,
         "suites": suites,
         "builtin_all_count": len(all_builtin),
+        "audio_suites": audio_builtin,
         "pt_suites": pt_builtin,
         "safety_suites": safety_builtin,
         "total_suites_count": len(suites),

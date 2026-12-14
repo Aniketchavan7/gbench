@@ -1,0 +1,17 @@
+# Spoken-SQuAD (`spoken_squad`)
+
+Evaluates spoken extractive question answering on `AudioLLMs/spoken_squad_test` (`test` split), where the passage is audio and the question is text.
+
+## Details
+
+- **Pillar**: `9. AUDIO & SPEECH UNDERSTANDING` (named-only; included in `--evals audio`)
+- **Dataset**: `AudioLLMs/spoken_squad_test` (ungated; no SPDX license declared on Hub)
+- **Metric**: SQuAD Token F1 (%, higher is better) as the headline score, plus Exact Match (`exact_match_pct`) in `headline_metrics`.
+- **Prerequisites**: An audio-capable endpoint (checked with a 0.1 s silent WAV probe; fails closed with `infra_required` if unsupported).
+
+## Example
+
+```bash
+gbench --models org/audio-model --remote-endpoint http://127.0.0.1:8000/v1 \
+  --tokenizer org/audio-model --evals spoken_squad --eval-limit 50
+```
