@@ -17,7 +17,7 @@
 
 import types
 
-from gbench.cli import _handle_list
+from gbench.cli import _handle_list, create_parser
 
 
 def _run(capsys, what):
@@ -58,6 +58,27 @@ def test_list_flags_suites_missing_from_evals_all(capsys):
 def test_list_presets_does_not_crash(capsys):
     rc, out = _run(capsys, "presets")
     assert rc == 0 and "quick" in out and "default" in out
+
+
+def test_list_tokenizers_explains_selection(capsys):
+    args = create_parser().parse_args(["--list", "tokenizers"])
+    assert _handle_list(args) == 0
+    out = capsys.readouterr().out
+    assert "no built-in tokenizer list" in out
+    assert "HuggingFace repo id or local path" in out
+    assert "--remote-endpoint requires --tokenizer" in out
+    assert "Local runs default to the served model's tokenizer" in out
+    assert "--tokenizer in --vllm-serve-args" in out
+    assert "--tokenizer-trust-remote-code" in out
+    assert "trust_remote_code=True" in out
+    assert "--trust-remote-code in --vllm-serve-args" in out
+    assert "no built-in model list" not in out
+
+
+def test_list_all_includes_tokenizers(capsys):
+    rc, out = _run(capsys, "all")
+    assert rc == 0
+    assert out.count("Tokenizers (--tokenizer)") == 1
 
 
 def test_save_eval_summary_csv_includes_effective_n(tmp_path):
