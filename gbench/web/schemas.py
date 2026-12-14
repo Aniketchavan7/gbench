@@ -148,6 +148,9 @@ class JobSpec(BaseModel):
     shard: Optional[str] = None
     preflight: bool = False
     smoke: bool = False
+    exclude_nc: bool = False
+    exclude_gated: bool = False
+    exclude_undeclared: bool = False
 
     # Golden Set options
     golden: bool = False

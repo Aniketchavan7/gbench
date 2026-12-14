@@ -1635,6 +1635,10 @@ export function SubmitView({
                     catalog={catalog}
                     selectedEvals={spec.evals}
                     onChange={(next) => onChange({ ...spec, evals: next })}
+                    excludeNc={spec.exclude_nc}
+                    excludeGated={spec.exclude_gated}
+                    excludeUndeclared={spec.exclude_undeclared}
+                    onExcludeChange={(patch) => onChange({ ...spec, ...patch })}
                   />
                 ) : (
                   <div className="text-xs font-mono text-[var(--ink-secondary)]">

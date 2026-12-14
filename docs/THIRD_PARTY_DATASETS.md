@@ -9,6 +9,13 @@ This inventory covers all **138** built-in eval suites: the datasets gbench load
 `load_dataset` / `hf_hub_download`, the pinned upstream data files downloaded from GitHub, and
 the container / upstream-harness suites (each also documented in `docs/evals/<suite>.md`).
 
+You can enforce license and access policies directly at run time with CLI flags (or the matching
+toggles in the Web UI suite picker):
+
+- `--exclude-nc`: skip suites backed by non-commercial (`cc-by-nc-*`) datasets.
+- `--exclude-gated`: skip suites backed by gated or restricted upstream datasets.
+- `--exclude-undeclared`: skip suites whose datasets have no declared SPDX license.
+
 > Snapshot updated 2026-12-13 (incorporating PRs `#48`-`#53` Pillar 7 Safety & Alignment and
 > Pillar 8 Pretraining & Base-Model suites; original Hub query 2026-09-14 and `openai/gdpval` /
 > `bigcode/bigcodebench*` on 2026-09-28). **License tags and gated status can change upstream** -

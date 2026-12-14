@@ -403,10 +403,20 @@ def test_a_signal_in_the_suite_thread_while_a_tab_scores_names_the_completed_and
     sched = LV.tab_schedule(["lite", "verified", "ccpp"], {"lite": 1, "verified": 1, "ccpp": 1},
                             2)
 
+    stop_handed = threading.Event()
+    orig_request_stop = process_groups.request_stop
+
+    def _track_request_stop(signum, thread=None):
+        orig_request_stop(signum, thread=thread)
+        if thread is not None:
+            stop_handed.set()
+
+    monkeypatch.setattr(process_groups, "request_stop", _track_request_stop)
+
     def kill():
         at_scoring.wait()
         os.kill(os.getpid(), signal.SIGTERM)
-        time.sleep(0.3)
+        assert stop_handed.wait(timeout=10), "timed out waiting for _hand_stop"
         release.set()
 
     process_groups.clear_stop()

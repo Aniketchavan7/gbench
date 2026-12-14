@@ -380,6 +380,24 @@ def resolve_eval_names(config: Any, discover: bool = True) -> List[str]:
         for name in expansion:
             if name not in names:
                 names.append(name)
+    exclude_nc = bool(getattr(config, "exclude_nc", False))
+    exclude_gated = bool(getattr(config, "exclude_gated", False))
+    exclude_undeclared = bool(getattr(config, "exclude_undeclared", False))
+    if exclude_nc or exclude_gated or exclude_undeclared:
+        from .eval_suites.licenses import filter_suites_by_license
+        names, excluded = filter_suites_by_license(
+            names,
+            exclude_nc=exclude_nc,
+            exclude_gated=exclude_gated,
+            exclude_undeclared=exclude_undeclared,
+        )
+        if excluded:
+            summary = ", ".join(f"{n} ({'; '.join(r)})" for n, r in excluded)
+            logger.info(
+                "License/gating guards excluded %d suite(s): %s",
+                len(excluded),
+                summary,
+            )
     return names
 
 

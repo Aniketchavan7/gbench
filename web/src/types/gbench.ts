@@ -1,5 +1,11 @@
 export type BenchmarkMode = 'performance' | 'evals' | 'golden' | 'quality';
 export type GoldenTrack = 'all' | 'capability' | 'api_contract';
+export type LicenseTier =
+  | 'permissive'
+  | 'share-alike'
+  | 'non-commercial'
+  | 'copyleft'
+  | 'undeclared';
 
 export type CampaignName =
   | 'chat-like'
@@ -82,6 +88,9 @@ export interface JobSpec {
   shard?: string | null;
   preflight: boolean;
   smoke: boolean;
+  exclude_nc: boolean;
+  exclude_gated: boolean;
+  exclude_undeclared: boolean;
 
   // Golden Set options
   golden: boolean;
@@ -121,6 +130,9 @@ export interface SuiteCatalogItem {
   per_task_network: boolean;
   categories: string[];
   canonical_sync: Record<string, unknown>;
+  license_id?: string;
+  license_tier?: LicenseTier;
+  gated?: boolean;
 }
 
 export interface GoldenTaskMessage {

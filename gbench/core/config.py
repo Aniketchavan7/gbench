@@ -860,6 +860,9 @@ class BenchmarkConfig:
     attempt_count: int = 1
     eval_plugins_dir: Optional[list[str]] = None
     eval_custom_jsonl: Optional[str] = None
+    exclude_nc: bool = False
+    exclude_gated: bool = False
+    exclude_undeclared: bool = False
 
     # Run metadata tracking
     tags: Optional[list[str]] = None

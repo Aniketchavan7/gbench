@@ -759,6 +759,24 @@ raised, an unreachable endpoint): not a verdict on the model.
         help="Select evaluation benchmark suites to run (space or comma-separated, or 'all', 'plugins', 'pt', 'safety')",
     )
     eval_group.add_argument(
+        "--exclude-nc",
+        action="store_true",
+        default=False,
+        help="Exclude eval suites whose upstream datasets carry a non-commercial license (e.g. cc-by-nc-4.0).",
+    )
+    eval_group.add_argument(
+        "--exclude-gated",
+        action="store_true",
+        default=False,
+        help="Exclude eval suites whose upstream datasets require gated Hugging Face approval or private access.",
+    )
+    eval_group.add_argument(
+        "--exclude-undeclared",
+        action="store_true",
+        default=False,
+        help="Exclude eval suites whose upstream datasets have no declared SPDX license.",
+    )
+    eval_group.add_argument(
         "--eval-thinking",
         "--enable-thinking",
         "--thinking",
@@ -1567,6 +1585,9 @@ def get_config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
     config.attempt_count = getattr(args, "attempt_count", 1)
     config.eval_plugins_dir = getattr(args, "eval_plugins_dir", None)
     config.eval_custom_jsonl = getattr(args, "eval_custom_jsonl", None)
+    config.exclude_nc = bool(getattr(args, "exclude_nc", False))
+    config.exclude_gated = bool(getattr(args, "exclude_gated", False))
+    config.exclude_undeclared = bool(getattr(args, "exclude_undeclared", False))
 
     # Golden Set parameters
     config.golden = args.golden or args.golden_only
@@ -1858,9 +1879,34 @@ def _flag_range_errors(args) -> List[str]:
     return errors
 
 
-def _expand_selected_suites(evals_selected, plugin_dirs=None) -> List[str]:
+VISION_SOFT_TOKEN_SUITES = frozenset({
+    "babyvision",
+    "bundled_detection",
+    "chartography",
+    "infographicvqa",
+    "mm_safetybench",
+    "mmmu_pro",
+    "screenspot",
+    "screenspot_pointing",
+    "screenspot_pro",
+    "textvqa",
+    "vlsbench",
+    "zerobench",
+    "all",
+})
+
+
+def _expand_selected_suites(
+    evals_selected,
+    plugin_dirs=None,
+    *,
+    exclude_nc: bool = False,
+    exclude_gated: bool = False,
+    exclude_undeclared: bool = False,
+) -> List[str]:
     """Expand meta-targets ('all', 'plugins', 'pt', 'safety') to deduplicated suite names."""
     from .runners.eval_suites import discover_and_register_plugins
+    from .runners.eval_suites.licenses import filter_suites_by_license
     from .runners.evals import builtin_all_suites, builtin_pt_suites, builtin_safety_suites
     names: List[str] = []
     for e in evals_selected or []:
@@ -1875,7 +1921,15 @@ def _expand_selected_suites(evals_selected, plugin_dirs=None) -> List[str]:
             names += builtin_safety_suites()
         else:
             names.append(e)
-    return list(dict.fromkeys(names))
+    deduped = list(dict.fromkeys(names))
+    if exclude_nc or exclude_gated or exclude_undeclared:
+        deduped, _ = filter_suites_by_license(
+            deduped,
+            exclude_nc=exclude_nc,
+            exclude_gated=exclude_gated,
+            exclude_undeclared=exclude_undeclared,
+        )
+    return deduped
 
 
 def _golden_tasks_send_tools(
@@ -2306,8 +2360,9 @@ def main(argv: Optional[list[str]] = None):
     if getattr(args, "eval_max_soft_tokens", None) is not None:
         if remote:
             parser.error("--eval-max-soft-tokens cannot be used with --remote-endpoint (soft tokens are configured server-side).")
-        if not evals_selected or any(e not in {"mmmu_pro", "screenspot", "screenspot_pointing", "textvqa", "infographicvqa", "bundled_detection", "all"} for e in evals_selected):
-            parser.error("--eval-max-soft-tokens is only supported by vision evals ('mmmu_pro', 'screenspot', 'screenspot_pointing', 'textvqa', 'infographicvqa', 'bundled_detection').")
+        if not evals_selected or any(e not in VISION_SOFT_TOKEN_SUITES for e in evals_selected):
+            supported = ", ".join(repr(s) for s in sorted(VISION_SOFT_TOKEN_SUITES - {"all"}))
+            parser.error(f"--eval-max-soft-tokens is only supported by vision evals ({supported}).")
     if getattr(args, "eval_n_shot", None) is not None:
         if not evals_selected or any(
             e not in {"mmlu", "mmlu_pro", "gsm8k", "gsm8k_base", "hellaswag", "arc_challenge",
@@ -2353,8 +2408,32 @@ def main(argv: Optional[list[str]] = None):
         _default_evals = ["custom_jsonl"]
     elif getattr(args, "evals_only", False):
         _default_evals = ["plugins"] if getattr(args, "eval_plugins_dir", None) else ["all"]
-    _planned_suites = _expand_selected_suites(flat_evals or _default_evals,
-                                              getattr(args, "eval_plugins_dir", None))
+    _exclude_nc = bool(getattr(args, "exclude_nc", False))
+    _exclude_gated = bool(getattr(args, "exclude_gated", False))
+    _exclude_undeclared = bool(getattr(args, "exclude_undeclared", False))
+    _unfiltered_suites = _expand_selected_suites(
+        flat_evals or _default_evals,
+        getattr(args, "eval_plugins_dir", None),
+    )
+    _planned_suites = _expand_selected_suites(
+        flat_evals or _default_evals,
+        getattr(args, "eval_plugins_dir", None),
+        exclude_nc=_exclude_nc,
+        exclude_gated=_exclude_gated,
+        exclude_undeclared=_exclude_undeclared,
+    )
+    if _unfiltered_suites and not _planned_suites:
+        active_guards = [
+            flag for flag, on in (
+                ("--exclude-nc", _exclude_nc),
+                ("--exclude-gated", _exclude_gated),
+                ("--exclude-undeclared", _exclude_undeclared),
+            ) if on
+        ]
+        parser.error(
+            f"All {len(_unfiltered_suites)} selected suite(s) were excluded by "
+            f"{', '.join(active_guards)}."
+        )
     if flat_evals and getattr(args, "eval_custom_jsonl", None) and "custom_jsonl" not in _planned_suites:
         _planned_suites.append("custom_jsonl")
     if not remote and not getattr(args, "stage_to_gcs", None) \

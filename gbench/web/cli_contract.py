@@ -31,6 +31,9 @@ from typing import Any, Dict, List, Optional
 
 import gbench
 from gbench.cli import (
+    VISION_SOFT_TOKEN_SUITES as _VISION_SOFT_TOKEN_SUITES,
+)
+from gbench.cli import (
     _expand_selected_suites,
     _flag_range_errors,
     _golden_tasks_send_tools,
@@ -54,6 +57,7 @@ from gbench.runners.eval_suites.base import (
     THINKING_MIN_OUTPUT_TOKENS,
 )
 from gbench.runners.eval_suites.canonical_sync import canonical_sync_for
+from gbench.runners.eval_suites.licenses import suite_license_info
 from gbench.runners.eval_suites.sampling import parse_shard
 from gbench.runners.evals import (
     BUILTIN_PILLARS,
@@ -69,17 +73,6 @@ from gbench.utils.calibrate import PER_TASK_NETWORK_SUITES
 from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
-_VISION_SOFT_TOKEN_SUITES = frozenset(
-    {
-        "mmmu_pro",
-        "screenspot",
-        "screenspot_pointing",
-        "textvqa",
-        "infographicvqa",
-        "bundled_detection",
-        "all",
-    }
-)
 _N_SHOT_SUITES = frozenset({
     "mmlu", "mmlu_pro", "gsm8k", "gsm8k_base", "hellaswag", "arc_challenge", "arc_easy",
     "winogrande", "piqa", "boolq", "triviaqa", "nq_open", "bbh", "all", "pt",
@@ -157,6 +150,7 @@ def discover_catalog() -> Dict[str, Any]:
                 continue
             seen.add(name)
             cs = canonical_sync_for(name)
+            lic = suite_license_info(name)
             suites.append(
                 {
                     "name": name,
@@ -168,6 +162,9 @@ def discover_catalog() -> Dict[str, Any]:
                     "per_task_network": name in PER_TASK_NETWORK_SUITES,
                     "categories": sorted(categories_map.get(name, set())),
                     "canonical_sync": cs,
+                    "license_id": lic.license_id,
+                    "license_tier": lic.license_tier,
+                    "gated": lic.gated,
                 }
             )
 
@@ -424,6 +421,12 @@ def build_argv(
             argv.append("--preflight")
         if spec.smoke:
             argv.append("--smoke")
+        if spec.exclude_nc:
+            argv.append("--exclude-nc")
+        if spec.exclude_gated:
+            argv.append("--exclude-gated")
+        if spec.exclude_undeclared:
+            argv.append("--exclude-undeclared")
 
     elif spec.mode == "golden":
         argv.append("--golden-only")
@@ -536,7 +539,28 @@ def _validate_eval_options(args: Any, errors: List[str]) -> List[str]:
             )
 
     default_evals = ["all"] if getattr(args, "evals_only", False) else []
-    planned_suites = _expand_selected_suites(flat_evals or default_evals)
+    unfiltered_suites = _expand_selected_suites(flat_evals or default_evals)
+    exclude_nc = bool(getattr(args, "exclude_nc", False))
+    exclude_gated = bool(getattr(args, "exclude_gated", False))
+    exclude_undeclared = bool(getattr(args, "exclude_undeclared", False))
+    planned_suites = _expand_selected_suites(
+        flat_evals or default_evals,
+        exclude_nc=exclude_nc,
+        exclude_gated=exclude_gated,
+        exclude_undeclared=exclude_undeclared,
+    )
+    if unfiltered_suites and not planned_suites:
+        active_guards = [
+            flag for flag, on in (
+                ("--exclude-nc", exclude_nc),
+                ("--exclude-gated", exclude_gated),
+                ("--exclude-undeclared", exclude_undeclared),
+            ) if on
+        ]
+        errors.append(
+            f"All {len(unfiltered_suites)} selected suite(s) were excluded by "
+            f"{', '.join(active_guards)}."
+        )
     return planned_suites
 
 

@@ -80,6 +80,9 @@ export function createDefaultJobSpec(
     shard: null,
     preflight: false,
     smoke: false,
+    exclude_nc: false,
+    exclude_gated: false,
+    exclude_undeclared: false,
 
     golden: false,
     golden_only: mode === 'golden',
@@ -212,6 +215,9 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
     shard: null,
     preflight: false,
     smoke: false,
+    exclude_nc: false,
+    exclude_gated: false,
+    exclude_undeclared: false,
   };
 
   const clearedGolden = {
@@ -423,6 +429,9 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     if (spec.shard) groups.push([`--shard=${spec.shard}`]);
     if (spec.preflight) groups.push(['--preflight']);
     if (spec.smoke) groups.push(['--smoke']);
+    if (spec.exclude_nc) groups.push(['--exclude-nc']);
+    if (spec.exclude_gated) groups.push(['--exclude-gated']);
+    if (spec.exclude_undeclared) groups.push(['--exclude-undeclared']);
   } else if (spec.mode === 'golden') {
     groups.push(['--golden-only']);
     if (spec.golden_track && spec.golden_track !== 'all') {

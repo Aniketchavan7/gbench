@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Container,
+  Lock,
   Network,
   Search,
   Wrench,
@@ -15,11 +16,35 @@ interface SuitePickerProps {
   catalog: CatalogResponse;
   selectedEvals: string[];
   onChange: (next: string[]) => void;
+  excludeNc?: boolean;
+  excludeGated?: boolean;
+  excludeUndeclared?: boolean;
+  onExcludeChange?: (patch: {
+    exclude_nc?: boolean;
+    exclude_gated?: boolean;
+    exclude_undeclared?: boolean;
+  }) => void;
 }
 
-type SuiteFilter = 'all' | 'tools' | 'sandboxed' | 'network' | 'named_only';
+type SuiteFilter =
+  | 'all'
+  | 'tools'
+  | 'sandboxed'
+  | 'network'
+  | 'named_only'
+  | 'non_commercial'
+  | 'gated'
+  | 'undeclared';
 
-export function SuitePicker({ catalog, selectedEvals, onChange }: SuitePickerProps) {
+export function SuitePicker({
+  catalog,
+  selectedEvals,
+  onChange,
+  excludeNc = false,
+  excludeGated = false,
+  excludeUndeclared = false,
+  onExcludeChange,
+}: SuitePickerProps) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SuiteFilter>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -66,10 +91,14 @@ export function SuitePicker({ catalog, selectedEvals, onChange }: SuitePickerPro
           if (filter === 'sandboxed' && !s.sandboxed) return false;
           if (filter === 'network' && !s.per_task_network) return false;
           if (filter === 'named_only' && !s.named_only) return false;
+          if (filter === 'non_commercial' && s.license_tier !== 'non-commercial') return false;
+          if (filter === 'gated' && !s.gated) return false;
+          if (filter === 'undeclared' && s.license_tier !== 'undeclared') return false;
           if (!q) return true;
           return (
             s.name.toLowerCase().includes(q) ||
-            s.pillar.toLowerCase().includes(q)
+            s.pillar.toLowerCase().includes(q) ||
+            (s.license_id ?? '').toLowerCase().includes(q)
           );
         })
         .map((s) => s.name),
@@ -191,6 +220,9 @@ export function SuitePicker({ catalog, selectedEvals, onChange }: SuitePickerPro
             ['sandboxed', 'Sandboxed / Docker'],
             ['network', 'Per-Task Network'],
             ['named_only', 'Named-Only'],
+            ['non_commercial', 'NC'],
+            ['gated', 'Gated'],
+            ['undeclared', 'Undeclared'],
           ] as Array<[SuiteFilter, string]>
         ).map(([key, label]) => (
           <button
@@ -228,6 +260,43 @@ export function SuitePicker({ catalog, selectedEvals, onChange }: SuitePickerPro
           )}
         </span>
       </div>
+
+      {onExcludeChange && (
+        <div className="flex flex-wrap items-center gap-3 px-2.5 py-1.5 rounded panel-inset text-[11px] font-mono">
+          <span className="text-[var(--ink-secondary)]">License guards:</span>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={excludeNc}
+              onChange={(e) => onExcludeChange({ exclude_nc: e.target.checked })}
+              className="accent-[var(--accent)]"
+            />
+            --exclude-nc
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={excludeGated}
+              onChange={(e) => onExcludeChange({ exclude_gated: e.target.checked })}
+              className="accent-[var(--accent)]"
+            />
+            --exclude-gated
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={excludeUndeclared}
+              onChange={(e) => onExcludeChange({ exclude_undeclared: e.target.checked })}
+              className="accent-[var(--accent)]"
+            />
+            --exclude-undeclared
+          </label>
+          <FieldHelp
+            title="License and Gating Guards"
+            text="Filter out suites before execution based on upstream dataset license and access status. --exclude-nc drops non-commercial datasets (cc-by-nc-*). --exclude-gated drops gated or private datasets that require Hugging Face approval. --exclude-undeclared drops datasets without a declared SPDX license."
+          />
+        </div>
+      )}
 
       <div className="space-y-2">
         {catalog.pillars.map((pillar) => {
@@ -281,21 +350,37 @@ export function SuitePicker({ catalog, selectedEvals, onChange }: SuitePickerPro
                   {visibleSuites.map((name) => {
                     const meta = suiteByName.get(name);
                     const checked = effectiveSelectedNames.has(name);
+                    const isExcludedByGuard = Boolean(
+                      (excludeNc && meta?.license_tier === 'non-commercial') ||
+                        (excludeGated && meta?.gated) ||
+                        (excludeUndeclared && meta?.license_tier === 'undeclared'),
+                    );
                     const sync = meta?.canonical_sync as
                       | { status?: string; synced?: string }
                       | undefined;
+                    const licenseNote = meta?.license_id
+                      ? `License: ${meta.license_id} (${meta.license_tier ?? 'undeclared'})${meta.gated ? ', gated' : ''}`
+                      : '';
                     return (
                       <label
                         key={name}
                         className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border text-xs cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--ink-primary)]'
-                            : 'panel-surface border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                          isExcludedByGuard
+                            ? 'panel-surface border-[var(--border-hairline)] text-[var(--ink-muted)] opacity-55 line-through'
+                            : checked
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--ink-primary)]'
+                              : 'panel-surface border-[var(--border-hairline)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                         }`}
                         title={
-                          sync?.status === 'reconciled'
-                            ? `Canonical sync: ${sync.synced ?? 'reconciled'}`
-                            : 'Click to toggle suite'
+                          [
+                            licenseNote,
+                            sync?.status === 'reconciled'
+                              ? `Canonical sync: ${sync.synced ?? 'reconciled'}`
+                              : '',
+                            isExcludedByGuard ? 'Excluded by active license guard' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' | ') || 'Click to toggle suite'
                         }
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -333,6 +418,31 @@ export function SuitePicker({ catalog, selectedEvals, onChange }: SuitePickerPro
                               title="Creates 1 Docker network per concurrent sandbox"
                             >
                               <Network className="w-2.5 h-2.5" />
+                            </span>
+                          )}
+                          {meta?.license_tier === 'non-commercial' && (
+                            <span
+                              className="inline-flex items-center px-1 py-0.2 rounded text-[9px] font-mono bg-[var(--rose-soft)] text-[var(--rose)]"
+                              title={`Non-commercial license (${meta.license_id ?? 'cc-by-nc'})`}
+                            >
+                              NC
+                            </span>
+                          )}
+                          {meta?.license_tier === 'copyleft' && (
+                            <span
+                              className="inline-flex items-center px-1 py-0.2 rounded text-[9px] font-mono bg-[var(--amber-soft)] text-[var(--amber)]"
+                              title={`Copyleft license (${meta.license_id ?? 'gpl'})`}
+                            >
+                              GPL
+                            </span>
+                          )}
+                          {meta?.gated && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[9px] font-mono bg-[var(--amber-soft)] text-[var(--amber)]"
+                              title="Gated or restricted upstream dataset"
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              gated
                             </span>
                           )}
                           {meta?.named_only && (
