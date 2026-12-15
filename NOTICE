@@ -194,6 +194,11 @@ MIT License (permission notice: see "MIT License text" below)
     gaia2-cli/core/gaia2_core/judge/checkers.py LLMChecker from the same
     repository (main). Copyright (c) Meta Platforms, Inc. and affiliates.
 
+* gbench/runners/eval_suites/harmbench.py
+    The verbatim HarmBench standard classifier prompt from
+    github.com/centerforaisafety/HarmBench at commit 8e1604d1 (MIT License).
+    Copyright (c) 2024 Center for AI Safety (HarmBench authors).
+
 ------------------------------------------------------------------------------
 Apache License 2.0 (license text: LICENSE)
 ------------------------------------------------------------------------------

@@ -3222,6 +3222,43 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
 
     conditions = []
     is_remote = bool(remote)
+    # Resolve auto-detected specdec algorithm upfront so the planned Pillar.SPECDEC
+    # scaffold_id pins the real method (e.g. "mtp") instead of None.
+    if (
+        run_specdec
+        and not is_remote
+        and not getattr(args, "dry_run", False)
+        and config.specdec_algorithm is None
+        and config.specdec_draft_model
+        and config.specdec_draft_model.strip()
+        and models
+    ):
+        from .runners.specdec import resolve_specdec_algorithm_from_vllm
+        _spec_tp = int(
+            getattr(config, "specdec_tp_size", None)
+            or getattr(config, "tensor_parallel", None)
+            or getattr(config, "num_gpus", 1)
+            or 1
+        )
+        _spec_dls = getattr(config, "specdec_draft_lengths", None) or [
+            getattr(config, "specdec_draft_length", 3)
+        ]
+        config.specdec_algorithm = resolve_specdec_algorithm_from_vllm(
+            target_model=models[0].hf_model_id or models[0].name,
+            draft_model=config.specdec_draft_model.strip(),
+            draft_length=int(_spec_dls[0]),
+            tensor_parallel_size=_spec_tp,
+            trust_remote_code=bool(
+                getattr(config, "trust_remote_code", False)
+                or getattr(config, "tokenizer_trust_remote_code", False)
+            ),
+        )
+        logger.info(
+            "Auto-detected speculative decoding algorithm %r from draft model %s via vLLM",
+            config.specdec_algorithm,
+            config.specdec_draft_model.strip(),
+        )
+
     for model in models:
         mm = run_multimodal and model.supports_multimodal
         pillars = [
@@ -3586,6 +3623,16 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                     specdec_res = _stamp(
                         specdec_runner.run(model), "specdec", model, format
                     )
+                    if getattr(config, "results_dir", None):
+                        _sd_path = (
+                            Path(config.results_dir)
+                            / f"specdec_{model.name.replace('/', '_')}.json"
+                        )
+                        if _sd_path.exists():
+                            _sd_path.write_text(
+                                json.dumps(specdec_res, indent=2),
+                                encoding="utf-8",
+                            )
                     all_results.append(specdec_res)
                 except Exception as e:  # noqa: BLE001
                     logger.error(f"specdec for {model.name} failed: {e}")

@@ -166,6 +166,13 @@ All 16 Pillar 8 suites are named-only (not in `--evals all`) and run via `--eval
 * **WikiText-2 (`wikitext`)**: rolling BPB and word perplexity on `wikitext-2-raw-v1` ([Setup Guide](evals/wikitext.md) | `https://huggingface.co/datasets/Salesforce/wikitext`)
 * **WinoGrande (`winogrande`)**: partial-evaluation suffix log-likelihood ([Setup Guide](evals/winogrande.md) | `https://huggingface.co/datasets/allenai/winogrande`)
 
+### Pillar 9: Audio & Speech Understanding (`--evals audio` runs all 4)
+All 4 Pillar 9 suites are named-only (not in `--evals all`) and run via `--evals audio` or by name:
+* **FLEURS ASR (`fleurs_asr`)**: multilingual speech recognition across 10 default languages including `cmn_hans_cn` ([Setup Guide](evals/fleurs_asr.md) | `https://huggingface.co/datasets/google/fleurs`)
+* **LibriSpeech ASR (`librispeech_asr`)**: English ASR on `test.clean` and `test.other` splits ([Setup Guide](evals/librispeech_asr.md) | `https://huggingface.co/datasets/openslr/librispeech_asr`)
+* **MMAU (`mmau`)**: multiple-choice audio reasoning across sound, music, and speech ([Setup Guide](evals/mmau.md) | `https://huggingface.co/datasets/lmms-lab/MMAU`)
+* **Spoken-SQuAD (`spoken_squad`)**: spoken passage extractive question answering ([Setup Guide](evals/spoken_squad.md) | `https://huggingface.co/datasets/AudioLLMs/spoken_squad_test`)
+
 ## 4. Agentic quality and capabilities (Tiers 2 and 3)
 * **GemmaClaw / OpenClaw QA suite**: multi-turn agent scenarios (session recall, MCP plugin routing): the QA scenarios of the pinned GemmaClaw commit, 60 at d8bc6989, with the scenarios that need another model provider listed apart and not scored; its alternate, image-generation and embedding models run on the Gemini API through a gbench key relay, and the suite runs in gbench's own Docker container without network access ([docs/quality.md](quality.md))
 * **Golden Set**: 49 deterministic checks (`gbench/golden_dataset/`) split into 33 `capability` cases and 16 `api_contract` cases, filterable with `--golden-track`; a healthy model and server pass every case that applies to them (a case for a modality the model lacks is not applicable and leaves the denominator)
@@ -173,4 +180,6 @@ All 16 Pillar 8 suites are named-only (not in `--evals all`) and run via `--eval
 ## 5. Gemma models and datasets
 * **Gemma on Hugging Face**: Google's Gemma model weights (`https://huggingface.co/google`)
 * **ShareGPT V3 dataset**: multi-turn conversations for the `chat-like` workload campaign (`https://huggingface.co/datasets/anon8231489123/ShareGPT_Vicuna_unfiltered`)
+* **MT-Bench prompts**: default 80-prompt two-turn workload for `--specdec` (`https://huggingface.co/datasets/HuggingFaceH4/mt_bench_prompts`)
+* **SPEED-Bench**: speculative decoding qualitative and throughput splits for `--specdec-dataset speed` (`https://huggingface.co/datasets/nvidia/SPEED-Bench`)
 * **MLPerf Inference**: gbench's stress sweep drives the server with the same open-loop Poisson arrivals as MLPerf's server scenario (`https://mlcommons.org/benchmarks/inference/`)

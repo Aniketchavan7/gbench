@@ -173,15 +173,18 @@ class _Config:
         self.specdec_algorithm = None
         self.specdec_draft_model = None
         self.specdec_draft_length = 3
+        self.specdec_draft_lengths = [3]
         self.specdec_dataset = "mtbench"
         self.specdec_dataset_path = None
         self.specdec_speed_split = "qualitative"
         self.specdec_random_isl = 1024
         self.specdec_concurrency = 1
+        self.specdec_concurrencies = [1]
         self.specdec_max_output_tokens = 1024
         self.specdec_limit = None
         self.specdec_warmup = 2
         self.specdec_verify_golden = False
+        self.specdec_no_baseline = False
         self.specdec_tp_size = None
         self.specdec_ep_size = None
         for key, value in overrides.items():
@@ -1364,3 +1367,71 @@ def test_rendering_fits_the_eighty_column_banner_the_cli_uses():
 def test_nothing_planned_renders_nothing():
     """An empty matrix must not print an empty banner with no rows under it."""
     assert render_conditions([]) == ""
+
+
+def test_specdec_scaffold_pins_no_baseline_and_sweeps():
+    """Pillar.SPECDEC scaffold_id moves on algorithm, draft_lengths, concurrencies, and no_baseline."""
+    base = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="org/assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1],
+        specdec_no_baseline=False,
+    )
+    base_id = build_condition(Pillar.SPECDEC, _Model(), ModelFormat.HF, config=base).scaffold.scaffold_id
+
+    no_base = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="org/assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1],
+        specdec_no_baseline=True,
+    )
+    assert build_condition(Pillar.SPECDEC, _Model(), ModelFormat.HF, config=no_base).scaffold.scaffold_id != base_id
+
+    multi_gamma = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="org/assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4, 5],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1],
+        specdec_no_baseline=False,
+    )
+    assert build_condition(Pillar.SPECDEC, _Model(), ModelFormat.HF, config=multi_gamma).scaffold.scaffold_id != base_id
+
+    multi_conc = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="org/assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1, 4],
+        specdec_no_baseline=False,
+    )
+    assert build_condition(Pillar.SPECDEC, _Model(), ModelFormat.HF, config=multi_conc).scaffold.scaffold_id != base_id
+
+    diff_alg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="eagle3",
+        specdec_draft_model="org/assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1],
+        specdec_no_baseline=False,
+    )
+    assert build_condition(Pillar.SPECDEC, _Model(), ModelFormat.HF, config=diff_alg).scaffold.scaffold_id != base_id

@@ -4,7 +4,7 @@ gBench includes a native `--specdec` benchmark pillar for measuring speculative 
 
 ## Supported Modes
 
-- **Managed local vLLM**: gBench launches `vllm serve` with `--speculative-config` built from `--specdec-algorithm`, `--draft-model`, `--draft-length`, `--tp-size`, and `--ep-size`. When `--specdec-algorithm` is set, gBench automatically runs a paired autoregressive baseline (no `--speculative-config`) on the exact same prompts first and reports real wall-clock speedup (`output_tok_s_speedup`, `tpot_p50_speedup`, `e2e_p50_speedup`). Pass `--specdec-no-baseline` to skip the baseline pass, or omit `--specdec-algorithm` to run a standalone autoregressive baseline.
+- **Managed local vLLM**: gBench launches `vllm serve` with `--speculative-config` built from `--specdec-algorithm`, `--draft-model`, `--draft-length`, `--tp-size`, and `--ep-size`. When `--draft-model` is provided without `--specdec-algorithm`, gBench queries vLLM's `SpeculativeConfig` detector upfront to resolve the exact speculator method (such as `mtp`, `eagle`, `eagle3`, `dflash`, or `dspark`), and cancels before starting a server if vLLM falls back to generic `draft_model` (pass `--specdec-algorithm draft_model` explicitly for standalone small draft models). Whenever speculative decoding is active, gBench runs a paired autoregressive baseline (no `--speculative-config`) on the same prompts first and reports real wall-clock speedup (`output_tok_s_speedup`, `tpot_p50_speedup`, `e2e_p50_speedup`). Pass `--specdec-no-baseline` to skip the baseline pass, or omit both `--specdec-algorithm` and `--draft-model` to run a standalone autoregressive baseline.
 - **Remote endpoint (`--remote-endpoint`)**: Runs directly against an already-serving vLLM or SGLang endpoint and scrapes `<endpoint>/metrics` before and after the workload.
 
 ## Algorithms
@@ -14,6 +14,8 @@ gBench includes a native `--specdec` benchmark pillar for measuring speculative 
 | `mtp` | Optional | `mtp` |
 | `eagle` | Yes (`--draft-model`) | `eagle` |
 | `eagle3` | Yes (`--draft-model`) | `eagle3` |
+| `dflash` | Yes (`--draft-model`) | `dflash` |
+| `dspark` | Yes (`--draft-model`) | `dspark` |
 | `draft_model` | Yes (`--draft-model`) | `draft_model` |
 | `ngram` | No | `ngram` |
 
@@ -42,11 +44,11 @@ From those deltas and client-side SSE streaming timestamps, gBench reports:
 
 ## Examples
 
-Run MTP against a managed local vLLM server on MT-Bench (single gamma or multi-gamma / multi-concurrency sweep):
+Run MTP against a managed local vLLM server on MT-Bench (vLLM auto-detects `mtp` from `--draft-model`; sweeps multiple gammas and concurrencies with a paired baseline):
 
 ```bash
 gbench --models org/model --num-gpus 1 --specdec-only \
-  --specdec-algorithm mtp --draft-model org/model-assistant \
+  --draft-model org/model-assistant \
   --draft-length 4 5 --specdec-concurrency 1 4 8 \
   --tp-size 1 --specdec-dataset mtbench
 ```

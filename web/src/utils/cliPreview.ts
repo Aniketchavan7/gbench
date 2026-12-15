@@ -106,6 +106,7 @@ export function createDefaultJobSpec(
     specdec_limit: null,
     specdec_warmup: 2,
     specdec_verify_golden: false,
+    specdec_no_baseline: false,
     tp_size: null,
     ep_size: null,
 
@@ -469,7 +470,10 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     }
     if (spec.draft_model) groups.push([`--draft-model=${spec.draft_model}`]);
     if (spec.draft_length != null) {
-      groups.push([`--draft-length=${spec.draft_length}`]);
+      const dls = Array.isArray(spec.draft_length) ? spec.draft_length : [spec.draft_length];
+      if (dls.length > 0) {
+        groups.push(['--draft-length', ...dls.map(String)]);
+      }
     }
     if (spec.specdec_dataset) {
       groups.push([`--specdec-dataset=${spec.specdec_dataset}`]);
@@ -484,7 +488,12 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
       groups.push([`--specdec-random-isl=${spec.specdec_random_isl}`]);
     }
     if (spec.specdec_concurrency != null) {
-      groups.push([`--specdec-concurrency=${spec.specdec_concurrency}`]);
+      const cs = Array.isArray(spec.specdec_concurrency)
+        ? spec.specdec_concurrency
+        : [spec.specdec_concurrency];
+      if (cs.length > 0) {
+        groups.push(['--specdec-concurrency', ...cs.map(String)]);
+      }
     }
     if (spec.specdec_max_output_tokens != null) {
       groups.push([`--specdec-max-output-tokens=${spec.specdec_max_output_tokens}`]);
@@ -497,6 +506,9 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     }
     if (spec.specdec_verify_golden) {
       groups.push(['--specdec-verify-golden']);
+    }
+    if (spec.specdec_no_baseline) {
+      groups.push(['--specdec-no-baseline']);
     }
     if (spec.tp_size != null) groups.push([`--tp-size=${spec.tp_size}`]);
     if (spec.ep_size != null) groups.push([`--ep-size=${spec.ep_size}`]);
@@ -615,11 +627,20 @@ export function clientSideSpecWarnings(
     if (!isRemote && !spec.tool_call_parser && catalog) {
       const selected = new Set(spec.evals);
       const selectedAll = selected.has('all') || selected.size === 0;
-      const needsTools = catalog.suites.some(
-        (s) =>
-          s.tool_calling &&
-          (selectedAll ? !s.named_only : selected.has(s.name)),
-      );
+      const selectedSafety = selected.has('safety');
+      const selectedPt = selected.has('pt');
+      const selectedAudio = selected.has('audio');
+      const needsTools = catalog.suites.some((s) => {
+        if (!s.tool_calling) return false;
+        if (selectedAll && !s.named_only) return true;
+        if (selected.has(s.name)) return true;
+        if (selectedSafety && s.pillar === 'safety' && s.name !== 'cybergym') return true;
+        if (selectedPt && (s.pillar === 'pretraining' || s.name === 'mmlu' || s.name === 'wmdp')) {
+          return true;
+        }
+        if (selectedAudio && s.pillar === 'audio') return true;
+        return false;
+      });
       if (needsTools) {
         issues.push(
           '--tool-call-parser is required locally for tool-calling suites (e.g. gemma4, hermes).',

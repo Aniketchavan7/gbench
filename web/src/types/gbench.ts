@@ -121,16 +121,17 @@ export interface JobSpec {
   // Speculative Decoding / MTP options
   specdec_algorithm?: SpecDecAlgorithm | null;
   draft_model?: string | null;
-  draft_length?: number | null;
+  draft_length?: number | number[] | null;
   specdec_dataset?: SpecDecDataset | null;
   specdec_dataset_path?: string | null;
   specdec_speed_split?: SpecDecSpeedSplit | null;
   specdec_random_isl?: number | null;
-  specdec_concurrency?: number | null;
+  specdec_concurrency?: number | number[] | null;
   specdec_max_output_tokens?: number | null;
   specdec_limit?: number | null;
   specdec_warmup?: number | null;
   specdec_verify_golden?: boolean;
+  specdec_no_baseline?: boolean;
   tp_size?: number | null;
   ep_size?: number | null;
 

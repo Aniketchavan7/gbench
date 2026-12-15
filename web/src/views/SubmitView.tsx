@@ -55,7 +55,7 @@ const MODE_CARDS: Array<{
   {
     id: 'evals',
     title: 'Public Evals',
-    subtitle: '8-pillar accuracy, coding, agentic, safety & pretraining suites',
+    subtitle: '9-pillar accuracy, coding, agentic, safety, pretraining & audio suites',
     icon: FlaskConical,
   },
   {
@@ -129,6 +129,20 @@ export function SubmitView({
     spec.output_lengths ? spec.output_lengths.join(', ') : '',
   );
   const [scenariosText, setScenariosText] = useState(() => spec.scenarios.join(', '));
+  const [draftLengthText, setDraftLengthText] = useState(() =>
+    Array.isArray(spec.draft_length)
+      ? spec.draft_length.join(' ')
+      : spec.draft_length != null
+        ? String(spec.draft_length)
+        : '3',
+  );
+  const [specdecConcText, setSpecdecConcText] = useState(() =>
+    Array.isArray(spec.specdec_concurrency)
+      ? spec.specdec_concurrency.join(' ')
+      : spec.specdec_concurrency != null
+        ? String(spec.specdec_concurrency)
+        : '1',
+  );
 
   const hw = hardwareData?.hardware;
   const leasedGpuUuids = new Set(
@@ -356,7 +370,7 @@ export function SubmitView({
   return (
     <div className="space-y-5">
       {/* Intent-first Mode Switcher */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
         {MODE_CARDS.map((card) => {
           const Icon = card.icon;
           const active = spec.mode === card.id;
@@ -1848,9 +1862,15 @@ export function SubmitView({
               <div className="space-y-3">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --specdec-algorithm
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --specdec-algorithm
+                      </label>
+                      <FieldHelp
+                        title="--specdec-algorithm"
+                        text="Speculative decoding method for a managed local vLLM server. Leave empty with --draft-model set to auto-detect the speculator method from vLLM (cancels if no specialized speculator matches). Leave both empty to run a non-speculative baseline."
+                      />
+                    </div>
                     <select
                       value={spec.specdec_algorithm ?? ''}
                       onChange={(e) =>
@@ -1861,43 +1881,60 @@ export function SubmitView({
                       }
                       className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
                     >
-                      <option value="">Baseline (no specdec)</option>
+                      <option value="">
+                        {spec.draft_model ? 'Auto-detect from draft model (vLLM)' : 'Baseline (no specdec)'}
+                      </option>
                       <option value="mtp">mtp</option>
                       <option value="eagle">eagle</option>
                       <option value="eagle3">eagle3</option>
+                      <option value="dflash">dflash</option>
+                      <option value="dspark">dspark</option>
                       <option value="ngram">ngram</option>
                       <option value="draft_model">draft_model</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --draft-model
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --draft-model
+                      </label>
+                      <FieldHelp
+                        title="--draft-model"
+                        text="Hugging Face repo or local path for the draft or assistant checkpoint (required for eagle, eagle3, dflash, dspark, and draft_model; optional for mtp). When provided without --specdec-algorithm, vLLM auto-detects the speculator type."
+                      />
+                    </div>
                     <input
                       type="text"
                       value={spec.draft_model ?? ''}
                       onChange={(e) =>
                         onChange({ ...spec, draft_model: e.target.value.trim() || null })
                       }
-                      placeholder="org/draft-model (required for eagle/draft_model)"
+                      placeholder="org/draft-model (e.g. assistant checkpoint)"
                       className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --draft-length
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --draft-length
+                      </label>
+                      <FieldHelp
+                        title="--draft-length"
+                        text="Number of speculative draft tokens (gamma) proposed per step. Enter a single integer (e.g. 4) or a space/comma-separated list (e.g. 4 5) to sweep multiple gammas."
+                      />
+                    </div>
                     <input
-                      type="number"
-                      min={1}
-                      max={32}
-                      value={spec.draft_length ?? 3}
-                      onChange={(e) =>
+                      type="text"
+                      value={draftLengthText}
+                      onChange={(e) => {
+                        setDraftLengthText(e.target.value);
+                        const parsed = parseIntList(e.target.value);
                         onChange({
                           ...spec,
-                          draft_length: e.target.value ? Number(e.target.value) : null,
-                        })
-                      }
+                          draft_length: parsed ? (parsed.length === 1 ? parsed[0] : parsed) : null,
+                        });
+                      }}
+                      placeholder="3 (or e.g. 4 5)"
                       className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
                     />
                   </div>
@@ -1905,9 +1942,15 @@ export function SubmitView({
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --specdec-dataset
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --specdec-dataset
+                      </label>
+                      <FieldHelp
+                        title="--specdec-dataset"
+                        text="Workload prompt set: mtbench (default, 80 two-turn prompts across 8 categories), speed (nvidia/SPEED-Bench), or random (synthetic prompts at --specdec-random-isl)."
+                      />
+                    </div>
                     <select
                       value={spec.specdec_dataset ?? 'mtbench'}
                       onChange={(e) =>
@@ -1925,9 +1968,15 @@ export function SubmitView({
                   </div>
                   {spec.specdec_dataset === 'speed' && (
                     <div>
-                      <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                        --specdec-speed-split
-                      </label>
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                          --specdec-speed-split
+                        </label>
+                        <FieldHelp
+                          title="--specdec-speed-split"
+                          text="Split of nvidia/SPEED-Bench to run when --specdec-dataset is set to speed (default: qualitative)."
+                        />
+                      </div>
                       <select
                         value={spec.specdec_speed_split ?? 'qualitative'}
                         onChange={(e) =>
@@ -1949,9 +1998,15 @@ export function SubmitView({
                   )}
                   {spec.specdec_dataset === 'random' && (
                     <div>
-                      <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                        --specdec-random-isl
-                      </label>
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                          --specdec-random-isl
+                        </label>
+                        <FieldHelp
+                          title="--specdec-random-isl"
+                          text="Approximate input token length per synthetic prompt when --specdec-dataset is random (default: 1024)."
+                        />
+                      </div>
                       <input
                         type="number"
                         min={16}
@@ -1967,30 +2022,47 @@ export function SubmitView({
                     </div>
                   )}
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --specdec-concurrency
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --specdec-concurrency
+                      </label>
+                      <FieldHelp
+                        title="--specdec-concurrency"
+                        text="Concurrent conversation streams (batch size). Enter a single integer (default: 1) or a space/comma-separated list (e.g. 1 4 8) to sweep batch sizes against the same running server."
+                      />
+                    </div>
                     <input
-                      type="number"
-                      min={1}
-                      max={256}
-                      value={spec.specdec_concurrency ?? 1}
-                      onChange={(e) =>
+                      type="text"
+                      value={specdecConcText}
+                      onChange={(e) => {
+                        setSpecdecConcText(e.target.value);
+                        const parsed = parseIntList(e.target.value);
                         onChange({
                           ...spec,
-                          specdec_concurrency: e.target.value ? Number(e.target.value) : null,
-                        })
-                      }
+                          specdec_concurrency: parsed
+                            ? parsed.length === 1
+                              ? parsed[0]
+                              : parsed
+                            : null,
+                        });
+                      }}
+                      placeholder="1 (or e.g. 1 4 8)"
                       className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --specdec-max-output-tokens
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --specdec-max-output-tokens
+                      </label>
+                      <FieldHelp
+                        title="--specdec-max-output-tokens"
+                        text="Maximum output tokens generated per turn during specdec benchmarking (default: 1024)."
+                      />
+                    </div>
                     <input
                       type="number"
                       min={1}
@@ -2005,9 +2077,15 @@ export function SubmitView({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --specdec-limit
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --specdec-limit
+                      </label>
+                      <FieldHelp
+                        title="--specdec-limit"
+                        text="Optional cap on the number of conversations to run. Leave empty to run the full dataset."
+                      />
+                    </div>
                     <input
                       type="number"
                       min={1}
@@ -2023,9 +2101,39 @@ export function SubmitView({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono text-[var(--ink-secondary)] mb-1">
-                      --specdec-dataset-path
-                    </label>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --specdec-warmup
+                      </label>
+                      <FieldHelp
+                        title="--specdec-warmup"
+                        text="Number of warmup requests sent before scraping vLLM /metrics and starting the timed run (default: 2)."
+                      />
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={64}
+                      value={spec.specdec_warmup ?? 2}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          specdec_warmup: e.target.value !== '' ? Number(e.target.value) : null,
+                        })
+                      }
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --specdec-dataset-path
+                      </label>
+                      <FieldHelp
+                        title="--specdec-dataset-path"
+                        text="Optional local file or directory path for mtbench or prepared SPEED-Bench .parquet or .jsonl splits."
+                      />
+                    </div>
                     <input
                       type="text"
                       value={spec.specdec_dataset_path ?? ''}
@@ -2042,17 +2150,40 @@ export function SubmitView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(spec.specdec_verify_golden)}
-                      onChange={(e) =>
-                        onChange({ ...spec, specdec_verify_golden: e.target.checked })
-                      }
-                      className="accent-[var(--accent)]"
+                  <div className="flex items-center gap-1.5">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(spec.specdec_verify_golden)}
+                        onChange={(e) =>
+                          onChange({ ...spec, specdec_verify_golden: e.target.checked })
+                        }
+                        className="accent-[var(--accent)]"
+                      />
+                      --specdec-verify-golden
+                    </label>
+                    <FieldHelp
+                      title="--specdec-verify-golden"
+                      text="Run the Golden Set against the active speculative decoding server to verify zero output quality regression."
                     />
-                    --specdec-verify-golden
-                  </label>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(spec.specdec_no_baseline)}
+                        onChange={(e) =>
+                          onChange({ ...spec, specdec_no_baseline: e.target.checked })
+                        }
+                        className="accent-[var(--accent)]"
+                      />
+                      --specdec-no-baseline
+                    </label>
+                    <FieldHelp
+                      title="--specdec-no-baseline"
+                      text="Skip the paired non-speculative autoregressive baseline pass in managed vLLM mode. By default gBench runs the baseline first so wall-clock speedup is measured directly."
+                    />
+                  </div>
                 </div>
               </div>
             )}

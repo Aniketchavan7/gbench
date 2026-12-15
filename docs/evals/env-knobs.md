@@ -1450,6 +1450,15 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
 - omnidocbench: `GBENCH_OMNIDOCBENCH_IMAGE` (default `gbench-omnidocbench:193627ae`, built locally,
   never pulled).
 
+### Pillar 9: audio and speech understanding
+- Shared audio knob (`audio_common`): `GBENCH_AUDIO_MAX_DURATION_S` (default `60.0` seconds):
+  maximum audio clip duration accepted before truncation/clipping when encoding WAV inputs.
+- fleurs_asr: `GBENCH_FLEURS_LANGS` (default `en_us,es_419,fr_fr,de_de,pt_br,cmn_hans_cn,ja_jp,ko_kr,hi_in,ar_eg`):
+  comma-separated `google/fleurs` language config names to run.
+- Per-suite temperature overrides: `GBENCH_FLEURS_ASR_TEMPERATURE`, `GBENCH_LIBRISPEECH_ASR_TEMPERATURE`,
+  `GBENCH_MMAU_TEMPERATURE`, and `GBENCH_SPOKEN_SQUAD_TEMPERATURE` (all default to 0.0 without
+  `--thinking` and 1.0 with `--thinking`).
+
 ### Cross pillar
 - gaia2: `GBENCH_GAIA2_IMAGE` (default `gbench-gaia2:are-1.2.0`, built locally, never pulled),
   `GBENCH_GAIA2_MODE` (default `run`), `GBENCH_GAIA2_CONFIG`, `GBENCH_GAIA2_LIMIT`

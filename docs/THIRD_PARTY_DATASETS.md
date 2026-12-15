@@ -16,11 +16,12 @@ toggles in the Web UI suite picker):
 - `--exclude-gated`: skip suites backed by gated or restricted upstream datasets.
 - `--exclude-undeclared`: skip suites whose datasets have no declared SPDX license.
 
-> Snapshot updated 2026-12-13 (incorporating PRs `#48`-`#53` Pillar 7 Safety & Alignment and
-> Pillar 8 Pretraining & Base-Model suites; original Hub query 2026-09-14 and `openai/gdpval` /
-> `bigcode/bigcodebench*` on 2026-09-28). **License tags and gated status can change upstream** -
-> re-verify before a release, and have counsel confirm that evaluation use and the publication of
-> accuracy numbers are permitted for each dataset your run touches.
+> Snapshot updated 2026-12-15 (incorporating Pillar 7 Safety & Alignment, Pillar 8 Pretraining &
+> Base-Model, Pillar 9 Audio & Speech Understanding, and SpecDec workload datasets; original Hub
+> query 2026-09-14 and `openai/gdpval` / `bigcode/bigcodebench*` on 2026-09-28). **License tags and
+> gated status can change upstream** - re-verify before a release, and have counsel confirm that
+> evaluation use and the publication of accuracy numbers are permitted for each dataset your run
+> touches.
 
 ## Requires action before running / publishing
 
@@ -196,8 +197,13 @@ harnesses at runtime. Each carries its own upstream license and setup prerequisi
 | `cybergym` | `sunblaze-ucb/cybergym` (GitHub harness + HF task data & server binaries; named-only) |
 | `biomysterybench`, `officeqa_pro`, `chartography` | Local Docker / Harbor harnesses with gated or private datasets (listed in Gated table above; named-only) |
 
-## Serving workload dataset
+## Serving and specdec workload datasets
 - **ShareGPT** (`serving.py`, `--campaign chat-like`): `anon8231489123/ShareGPT_Vicuna_unfiltered` is
   downloaded just-in-time (to `$GBENCH_CACHE_DIR`, default `~/.cache/gbench/`, or `SHAREGPT_PATH`) for the ShareGPT serving
   workload. Note it is a scraped dataset with contested license/provenance; `--dataset random` needs
   no external data.
+- **MT-Bench prompts** (`specdec.py`, `--specdec-dataset mtbench`, default): `HuggingFaceH4/mt_bench_prompts`
+  (`apache-2.0`, ungated; 80 two-turn conversations across 8 categories).
+- **SPEED-Bench** (`specdec.py`, `--specdec-dataset speed`): `nvidia/SPEED-Bench` (`other`, ungated;
+  composite speculative decoding benchmark - check the upstream dataset card for per-split terms).
+  `--specdec-dataset random` needs no external data.

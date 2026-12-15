@@ -225,7 +225,7 @@ export function SuitePicker({
           </button>
           <FieldHelp
             title="--evals Suite Selection"
-            text={`Select individual suites, whole pillars, or quick presets: all ${catalog.builtin_all_count} built-in suites (--evals all), Safety (${safetySuites.length} Pillar 7 suites via --evals safety), or Pretraining (${ptSuites.length} base-model suites via --evals pt). Leaving 0 explicitly selected also defaults to all ${catalog.builtin_all_count} built-in suites. Named-only suites (${catalog.named_only_suites.length} suites with host/token prerequisites or Pillar 8 base-model PT suites) run only when explicitly selected or included in a preset.`}
+            text={`Select individual suites, whole pillars, or quick presets: all ${catalog.builtin_all_count} built-in suites (--evals all), Safety (${safetySuites.length} Pillar 7 suites via --evals safety), Pretraining (${ptSuites.length} base-model suites via --evals pt), or Audio (${audioSuites.length} Pillar 9 speech and audio suites via --evals audio). Leaving 0 explicitly selected defaults to all ${catalog.builtin_all_count} built-in suites. Named-only suites (${catalog.named_only_suites.length} suites including host/token prerequisites, Pillar 8 base-model PT suites, and Pillar 9 audio suites) run only when explicitly selected or included in a preset.`}
           />
         </div>
       </div>

@@ -407,15 +407,18 @@ class ConfigLike(Protocol):
     specdec_algorithm: Optional[str]
     specdec_draft_model: Optional[str]
     specdec_draft_length: int
+    specdec_draft_lengths: List[int]
     specdec_dataset: str
     specdec_dataset_path: Optional[str]
     specdec_speed_split: str
     specdec_random_isl: int
     specdec_concurrency: int
+    specdec_concurrencies: List[int]
     specdec_max_output_tokens: int
     specdec_limit: Optional[int]
     specdec_warmup: int
     specdec_verify_golden: bool
+    specdec_no_baseline: bool
     specdec_tp_size: Optional[int]
     specdec_ep_size: Optional[int]
 
@@ -1729,6 +1732,7 @@ def build_specdec_scaffold(config: ConfigLike) -> Scaffold:
         "warmup": int(getattr(config, "specdec_warmup", 2)),
         "limit": getattr(config, "specdec_limit", None),
         "random_isl": int(getattr(config, "specdec_random_isl", 1024)),
+        "no_baseline": bool(getattr(config, "specdec_no_baseline", False)),
     }
     dataset_name = str(getattr(config, "specdec_dataset", "mtbench"))
     dataset: Dict[str, JSONValue] = {
