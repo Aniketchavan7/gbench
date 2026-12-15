@@ -920,11 +920,14 @@ class ServingBenchmarkRunner:
                         delta_keys = set()
                         async for raw_line in resp.content:
                             line = raw_line.decode("utf-8", errors="ignore").strip()
-                            if not line.startswith("data:") or "[DONE]" in line:
+                            if not line.startswith("data:"):
+                                continue
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
                                 continue
                             n_data_chunks += 1
                             try:
-                                data = json.loads(line[5:].strip())
+                                data = json.loads(data_str)
                                 choices = data.get("choices") or []
                                 if choices:
                                     choice_keys.update(choices[0].keys())

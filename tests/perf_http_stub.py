@@ -42,10 +42,12 @@ ITL_EDGES = (0.001, 0.005, 0.01, 0.02, 0.04, 0.06, 0.08, 0.1, 0.25, 0.5, 1.0, 2.
 class StubServer:
     def __init__(self, prefill_ms: float = 5.0, per_token_ms: float = 2.0,
                  chunk_tokens: int = 1, slots: Optional[int] = None, vllm: bool = True,
-                 honor_ignore_eos: bool = True, spec_decode: bool = False):
+                 honor_ignore_eos: bool = True, spec_decode: bool = False,
+                 token_text: str = "tok "):
         self.prefill_ms, self.per_token_ms = prefill_ms, per_token_ms
         self.chunk_tokens, self.slots, self.vllm = max(1, chunk_tokens), slots, vllm
         self.honor_ignore_eos, self.spec_decode = honor_ignore_eos, spec_decode
+        self.token_text = token_text
         self.tokens_per_step = self.chunk_tokens if spec_decode else 1
         self.c = {"generation_tokens": 0.0, "prompt_tokens": 0.0, "spec_draft_tokens": 0.0}
         self.success = {"length": 0.0, "stop": 0.0}
@@ -123,7 +125,7 @@ class StubServer:
                 self.c["generation_tokens"] += take
                 if self.spec_decode and sent > 1:
                     self.c["spec_draft_tokens"] += take
-                text = "tok " * take
+                text = self.token_text * take
                 choice = ({"index": 0, "delta": {"content": text}} if chat
                           else {"index": 0, "text": text})
                 finished = sent >= n_out

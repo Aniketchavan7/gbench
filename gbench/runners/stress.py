@@ -145,10 +145,13 @@ def _stress_client_worker(task: dict) -> dict:
                         return
                     async for raw in resp.content:
                         line = raw.decode("utf-8", errors="ignore").strip()
-                        if not line.startswith("data:") or "[DONE]" in line:
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
                             continue
                         try:
-                            obj = json.loads(line[5:].strip())
+                            obj = json.loads(data_str)
                             usage = obj.get("usage") or {}
                             if usage.get("prompt_tokens") is not None:
                                 rec["prompt_tokens"] = int(usage["prompt_tokens"])

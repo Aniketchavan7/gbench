@@ -272,3 +272,27 @@ def test_remote_text_serving_reaches_batch_64(monkeypatch):
     assert m["completed"] == 64
     assert m["peak_in_flight"] == 64
     assert m["client_loop_lag_max_ms"] < 1000
+
+
+def test_stress_worker_keeps_chunks_whose_text_contains_done():
+    """A content chunk whose text contains the literal "[DONE]" is a token, not the
+    end-of-stream marker; only a payload that is exactly [DONE] ends the stream."""
+    from gbench.runners.stress import _stress_client_worker
+    stub = StubServer(prefill_ms=2, per_token_ms=1, token_text="[DONE] ")
+    base = stub.start()
+    try:
+        out = _stress_client_worker({
+            "payloads": [{"model": "stub", "messages": [{"role": "user", "content": "x"}],
+                          "max_tokens": 8, "ignore_eos": True, "stream": True,
+                          "stream_options": {"include_usage": True}}],
+            "api_url": base + "/chat/completions", "content_field": "delta",
+            "request_timeout": 30, "max_point_s": 30, "itl_cap": 64,
+        })
+    finally:
+        stub.stop()
+    (rec,) = out["records"]
+    assert rec["ok"]
+    assert rec["finish_reason"] == "length"
+    assert rec["completion_tokens"] == 8
+    assert rec["ttft"] is not None
+    assert len(rec["itls"]) == 7          # 8 one-token chunks -> 7 inter-chunk gaps
