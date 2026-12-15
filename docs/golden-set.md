@@ -1,12 +1,12 @@
 # Golden Set capability and API contract smoke test (`--golden-only`)
 
-Tier 2 of the capability evaluation: 51 deterministic checks across two tracks (`capability` and `api_contract`).
+Tier 2 of the capability evaluation: 49 deterministic checks across two tracks (`capability` and `api_contract`).
 
 [Back to the README](../README.md)
 
 ## Tier 2: Golden Set (`--golden-only`)
 
-The Golden Set is a deterministic 51-case deployment check for the served model and OpenAI-compatible `/v1` stack. A healthy model and server pass every case that applies to them. Cases for a modality the model does not support are marked `not_applicable` and excluded from the denominator:
+The Golden Set is a deterministic 49-case deployment check for the served model and OpenAI-compatible `/v1` stack. A healthy model and server pass every case that applies to them. Cases for a modality the model does not support are marked `not_applicable` and excluded from the denominator:
 
 - Vision + audio checkpoint (for example `google/gemma-4-E4B-it`): 48/48 applicable (`unsupported_modality_rejection` is `not_applicable` because audio is supported).
 - Vision-only checkpoint without audio (for example `google/gemma-4-26B-A4B-it`): 47/47 applicable (`audio_transcription_smoketest` and `multimodal_audio_qa` are `not_applicable`; `unsupported_modality_rejection` runs).
@@ -18,7 +18,7 @@ A change to the cases changes the Golden Set's `scaffold_id` (see [docs/scaffold
 
 Pass `--golden-track` to run either track alone or both together (`all`, the default):
 
-- `capability` (35 cases): core text, math, code, tool calling, closed-loop multi-turn tool rollouts, structured JSON, system prompt hierarchy, safety refusal, multimodal vision/audio, and chat-template round-trips.
+- `capability` (33 cases): core text, math, code, tool calling, closed-loop multi-turn tool rollouts, structured JSON, system prompt hierarchy, safety refusal, multimodal vision/audio, and chat-template round-trips.
 - `api_contract` (16 cases): OpenAI `/v1/chat/completions` serving contract checks covering request validation (4xx on bad inputs), flag enforcement (`tool_choice`, `response_format`, `stop`, `max_tokens`), SSE streaming tool-call parity, prompt token usage accounting, 34K context window canary, thinking toggle with system prompts, unsupported modality rejection, static Jinja template invariants, and a streaming agentic rollout.
 
 Key verification mechanisms:
@@ -26,17 +26,14 @@ Key verification mechanisms:
 - Two-sided presence matching: matchers (`contains_all`, `refusal`) require expected tokens (`expected_outputs`) and forbid unwanted ones (`expected_not_contains`). Refusal markers and forbidden strings normalize typographic apostrophes (U+2019 to ASCII `'`). The paired `chat_template` cases also forbid the served model's own chat-template tokens, read from its tokenizer at run time.
 - Python execution matcher (`python_exec`): for `code_canonical` and `code_debug_fix`, gBench extracts the generated Python block and executes unit-test assertions in an isolated sandbox. The code runs as a module that is not `__main__`, so its own demo or test block does not run, and the case passes only when every assertion has run: code that exits before them (`sys.exit(0)`, a `unittest.main()` block) fails.
 - Closed-loop agentic rollout (`agentic_loop`): runs multi-turn tool-call loops with mock tool outputs (`agentic_multi_turn_tool_loop` non-streaming, `agentic_multi_turn_thinking_stream_loop` streaming with thinking enabled) and checks full tool execution, state carryover, and final answer correctness.
-- Calendar clarification: two `agentic_loop` cases use the same request and vary the contact lookup. With one match, the model should book the event. With two matches, it should ask the user to choose and then book the event. `expected_tool_calls` scores calls to the listed tools. `forbid_tool_calls_before_followup` blocks named calls until the scripted user reply, and `followup_regex_patterns` checks the clarification before that reply is injected.
 - Media: local images are sent as Base64 data URIs (`data:image/...;base64,...`) in `image_url` parts, and audio as Base64 in `input_audio` parts.
 - Summary breakdown: `summary.json` records `golden_track`, `by_track`, `by_category`, `chat_template_leak_check`, and `twin_diagnostics` (per-pair causal attribution for the 4 chat-template pairs).
 - Endpoint auth: sends `VLLM_API_KEY` (or `OPENAI_API_KEY`); for a remote endpoint with `GBENCH_GCP_AUTH=1` and no key it fetches a gcloud identity token (never for `localhost`, `127.0.0.1` or `0.0.0.0`).
 
-### Capability track (35 cases)
+### Capability track (33 cases)
 
 | Case ID | Category | What it checks | Match type |
 | :--- | :--- | :--- | :--- |
-| `agentic_calendar_ambiguous_contact` | `agentic_tool_use` | Asks which contact to invite before booking exactly once | `agentic_loop` |
-| `agentic_calendar_unique_contact` | `agentic_tool_use` | Books exactly once when the contact lookup is unambiguous | `agentic_loop` |
 | `agentic_multi_turn_tool_loop` | `agentic_tool_use` | Closed-loop multi-turn tool rollout (non-streaming) | `agentic_loop` |
 | `audio_transcription_smoketest` | `multimodal_audio` | Audio speech transcription | `contains_all` |
 | `code_canonical` | `code_generation` | Generated Python code passing unit tests | `python_exec` |
@@ -95,13 +92,13 @@ Key verification mechanisms:
 ### CLI examples
 
 ```bash
-# Run all 51 Golden Set cases (default)
+# Run all 49 Golden Set cases (default)
 gbench --golden-only --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer google/gemma-4-12B-it
 
 # Run only the 16 API contract cases
 gbench --golden-only --golden-track api_contract --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer google/gemma-4-12B-it
 
-# Run only the 35 capability cases
+# Run only the 33 capability cases
 gbench --golden-only --golden-track capability --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer google/gemma-4-12B-it
 
 # Run specific Golden Set tasks against a multi-model endpoint

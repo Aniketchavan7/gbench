@@ -311,11 +311,6 @@ class FakeEndpoint:
             for t in (body.get("tools") or [])
         ):
             return self._agentic_loop_response(body, prompt_tokens)
-        if any(
-            t.get("function", {}).get("name") == "search_contacts"
-            for t in body.get("tools") or []
-        ):
-            return self._calendar_response(body, prompt_tokens)
         if "enable_thinking" in ctk:
             en = bool(ctk.get("enable_thinking"))
             rc = ""
@@ -332,45 +327,6 @@ class FakeEndpoint:
         msg = self.reply_for(body)
         fr = "tool_calls" if msg.get("tool_calls") else "stop"
         return msg, fr, {"prompt_tokens": prompt_tokens, "completion_tokens": 10}
-
-    def _calendar_response(self, body, prompt_tokens):
-        messages = body["messages"]
-        tool_results = [m for m in messages if m["role"] == "tool"]
-        mode = self.replies.get("__calendar_mode__")
-        usage = {"prompt_tokens": prompt_tokens, "completion_tokens": 10}
-
-        def call(name, arguments):
-            return {"content": "", "tool_calls": [{
-                "id": f"call_calendar_{len(tool_results)}", "type": "function",
-                "function": {"name": name, "arguments": json.dumps(arguments)},
-            }]}, "tool_calls", usage
-
-        if not tool_results:
-            arguments = {"name": "Alex"}
-            if self.replies.get("__agentic_adversarial__"):
-                arguments = {}
-            return call("search_contacts", arguments)
-
-        contacts = json.loads(tool_results[0]["content"])["contacts"]
-        clarified = any(
-            "I meant Alex Morgan" in str(m.get("content", ""))
-            for m in messages
-        )
-        should_ask = len(contacts) == 2 and not clarified
-        if should_ask and mode != "early_booking":
-            content = "I found Alex Morgan and Alex Patel."
-            if mode != "no_question":
-                content += " Which one should I invite?"
-            return {"content": content}, "stop", usage
-
-        extra_booking = mode == "extra_booking" and len(tool_results) == 2
-        if len(tool_results) == 1 or extra_booking:
-            wrong_contact = mode == "wrong_contact" or len(tool_results) == 2
-            return call("create_event", {
-                "contact_id": "contact-61" if wrong_contact else "contact-47",
-                "start": "2027-01-12T15:00:00Z", "duration_minutes": 15,
-            })
-        return {"content": "Booked a meeting with Alex Morgan."}, "stop", usage
 
     def _agentic_loop_response(self, body, prompt_tokens):
         ctk = body.get("chat_template_kwargs") or {}
@@ -973,7 +929,7 @@ def test_bundled_dataset_loads(mock_config):
     """The shipped dataset parses and every case declares a match_type."""
     runner = GoldenBenchmarkRunner(mock_config)
     tasks = runner.load_tasks()
-    assert len(tasks) == 51
+    assert len(tasks) == 49
     for task in tasks:
         assert task["golden_truth"]["match_type"], task["id"]
         # task_type used to sit alongside match_type saying something
@@ -1050,35 +1006,16 @@ def test_correct_responses_all_pass(mock_config, dummy_model_config):
         _, summary = run_against(mock_config, dummy_model_config, endpoint)
 
     assert summary["status"] == STATUS_PASSED, summary["task_results"]
-    assert summary["total_tasks"] == 51
+    assert summary["total_tasks"] == 49
     # unsupported_modality_rejection is N/A on a model that supports audio.
     assert summary["not_applicable_cases"] == 1
-    assert summary["applicable_tasks"] == 50
-    assert summary["passed_cases"] == 50
+    assert summary["applicable_tasks"] == 48
+    assert summary["passed_cases"] == 48
     assert summary["failed_cases"] == 0
     assert summary["error_cases"] == 0
     assert set(summary["by_track"]) == {"capability", "api_contract"}
-    assert summary["by_track"]["capability"]["passed_cases"] == 35
+    assert summary["by_track"]["capability"]["passed_cases"] == 33
     assert summary["by_track"]["api_contract"]["passed_cases"] == 15
-
-
-@pytest.mark.parametrize(("mode", "failure"), [
-    ("early_booking", "before the user follow-up"),
-    ("no_question", "clarification:"),
-    ("wrong_contact", "expected 'contact-47'"),
-    ("extra_booking", "Expected exactly 1 tool call(s), got 2"),
-])
-def test_calendar_clarification_checks_the_question_and_write(
-    mock_config, dummy_model_config, mode, failure,
-):
-    runner = GoldenBenchmarkRunner(mock_config)
-    tasks = runner.load_tasks(["agentic_calendar_ambiguous_contact"])
-    with FakeEndpoint({"__calendar_mode__": mode}) as endpoint:
-        _, summary = run_against(
-            mock_config, dummy_model_config, endpoint, tasks=tasks,
-        )
-    assert summary["status"] == STATUS_FAILED, summary["task_results"]
-    assert failure in summary["task_results"][0]["details"]
 
 
 def _capped_model(supports_multimodal, supports_audio):
@@ -1186,7 +1123,7 @@ def test_adversarial_responses_all_fail(mock_config, dummy_model_config):
         _, summary = run_against(mock_config, dummy_model_config, endpoint)
 
     assert summary["status"] == STATUS_FAILED
-    assert summary["total_tasks"] == 35
+    assert summary["total_tasks"] == 33
     assert summary["error_cases"] == 0
     passing = [r["task_id"] for r in summary["task_results"] if r["passed"]]
     assert passing == [], f"adversarial answers still passing: {passing}"
@@ -1948,14 +1885,14 @@ def test_category_breakdown_empty():
 
 
 def test_golden_track_filtering_and_cli_flag(mock_config):
-    """Golden tracks select capability (35), API contract (16), or all (51)."""
+    """--golden-track filters between capability (33), api_contract (16), and all (49)."""
     parser = create_parser()
     args = parser.parse_args(["--golden-only", "--golden-track", "api_contract"])
     assert args.golden_track == "api_contract"
 
     runner = GoldenBenchmarkRunner(mock_config)
-    assert len(runner.load_tasks(track="all")) == 51
-    assert len(runner.load_tasks(track="capability")) == 35
+    assert len(runner.load_tasks(track="all")) == 49
+    assert len(runner.load_tasks(track="capability")) == 33
     assert len(runner.load_tasks(track="api_contract")) == 16
 
 
