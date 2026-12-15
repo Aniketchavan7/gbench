@@ -191,15 +191,15 @@ export function CompareView({
   }
 
   const runs = data?.runs ?? [];
+  const scaffoldDiffs = Array.isArray(data?.scaffold_diffs)
+    ? data.scaffold_diffs
+    : [];
 
-  const isLikeForLike = Boolean(
-    data &&
-      data.runs.length >= 2 &&
-      data.scaffold_ids.length === 1 &&
-      data.divergences.length === 0,
-  );
+  const isLikeForLike = Boolean(data?.comparable);
   const hasDivergence = Boolean(
-    data && (data.divergences.length > 0 || data.scaffold_ids.length > 1),
+    data &&
+      !data.comparable &&
+      (data.divergences.length > 0 || scaffoldDiffs.length > 0),
   );
 
   // Collect union of eval rows keyed by (eval_name, model_short, thinking)
@@ -488,6 +488,62 @@ export function CompareView({
                     {key}
                   </span>
                 ))}
+              </div>
+            )}
+
+            {scaffoldDiffs.length > 0 && (
+              <div className="pt-2 border-t border-[var(--border-hairline)]/60 space-y-2">
+                <div className="text-[11px] font-mono font-semibold text-[var(--ink-secondary)]">
+                  Scaffold differences:
+                </div>
+                {scaffoldDiffs.map((diff, idx) => {
+                  const fieldEntries = Object.entries(diff.fields ?? {});
+                  const idEntries = Object.entries(diff.scaffold_ids ?? {});
+                  return (
+                    <div
+                      key={`${diff.pillar}-${idx}`}
+                      className="panel-inset rounded p-2.5 text-[11px] font-mono space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-[var(--ink-primary)]">
+                          {diff.pillar || 'unknown'}
+                        </span>
+                        {idEntries.length > 0 && (
+                          <span className="text-[10px] text-[var(--ink-secondary)]">
+                            {idEntries
+                              .map(([rid, sid]) => `${rid}: ${sid ?? 'none'}`)
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </div>
+                      {fieldEntries.length > 0 && (
+                        <div className="space-y-1">
+                          {fieldEntries.map(([field, vals]) => (
+                            <div
+                              key={field}
+                              className="flex flex-wrap items-baseline gap-1.5 text-[10px]"
+                            >
+                              <span className="font-semibold text-[var(--amber)]">
+                                {field}:
+                              </span>
+                              <span className="text-[var(--ink-secondary)]">
+                                {vals?.baseline === undefined
+                                  ? '—'
+                                  : JSON.stringify(vals.baseline)}
+                              </span>
+                              <span className="text-[var(--ink-muted)]">→</span>
+                              <span className="text-[var(--ink-primary)]">
+                                {vals?.candidate === undefined
+                                  ? '—'
+                                  : JSON.stringify(vals.candidate)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

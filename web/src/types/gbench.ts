@@ -615,11 +615,23 @@ export interface TracesResponse {
   traces: Array<Record<string, unknown>>;
 }
 
+export interface ScaffoldFieldDiff {
+  baseline: unknown;
+  candidate: unknown;
+}
+
+export interface ScaffoldDiffEntry {
+  pillar: string;
+  scaffold_ids: Record<string, string | null>;
+  fields: Record<string, ScaffoldFieldDiff>;
+}
+
 export interface CompareResponse {
   runs: RunDetail[];
   comparable: boolean;
   scaffold_ids: string[];
   divergences: string[];
+  scaffold_diffs?: ScaffoldDiffEntry[];
 }
 
 export interface SyncResponse {
