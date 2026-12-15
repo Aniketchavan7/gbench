@@ -20,4 +20,4 @@ __all__ = ["__version__"]
 try:
     from gbench import __version__
 except ImportError:  # pragma: no cover
-    __version__ = "0.6.0"
+    __version__ = "0.7.0"
