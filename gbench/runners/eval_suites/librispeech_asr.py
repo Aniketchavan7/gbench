@@ -84,7 +84,7 @@ def _load_librispeech_samples(
 
     if limit is not None and limit > 0:
         counts = {k: len(v) for k, v in by_split.items()}
-        shares = allocate_limit(counts, limit, seed="librispeech_asr")
+        shares = allocate_limit(limit, list(SPLITS), available=counts, seed="librispeech_asr")
     else:
         shares = {k: len(v) for k, v in by_split.items()}
 
@@ -92,10 +92,10 @@ def _load_librispeech_samples(
     per_setting: Dict[str, int] = {}
     for cfg_name in SPLITS:
         rows = by_split[cfg_name]
-        rows = apply_shard(rows, suite_name=f"librispeech_asr:{cfg_name}")
-        take = shares.get(cfg_name, 0)
-        if limit is not None and take < len(rows):
-            rows = stratified_sample(rows, take, key=lambda r: r["split"], seed=f"libri_{cfg_name}")
+        rows, _ = apply_shard(rows, eval_name=f"librispeech_asr:{cfg_name}")
+        take = shares.get(cfg_name)
+        if limit is not None and take is not None and take < len(rows):
+            rows = stratified_sample(rows, take, key_fn=lambda r: r["split"], seed=f"libri_{cfg_name}")
         per_setting[f"test_{cfg_name}"] = len(rows)
         for row in rows:
             part = audio_input_part(row["audio"])

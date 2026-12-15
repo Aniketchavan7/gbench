@@ -86,9 +86,9 @@ def _load_spoken_squad_samples(
             "audio": item[audio_col],
         })
 
-    rows = apply_shard(rows, suite_name="spoken_squad")
+    rows, _ = apply_shard(rows, eval_name="spoken_squad")
     if limit is not None and limit > 0 and limit < len(rows):
-        rows = stratified_sample(rows, limit, key=lambda _: "spoken_squad", seed="spoken_squad")
+        rows = stratified_sample(rows, limit, key_fn=lambda _: "spoken_squad", seed="spoken_squad")
 
     samples: List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]] = []
     for row in rows:

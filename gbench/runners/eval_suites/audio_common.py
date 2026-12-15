@@ -46,6 +46,8 @@ DEFAULT_MAX_AUDIO_DURATION_S = 60.0
 
 #: Languages scored with character error rate (CER) rather than space-delimited WER.
 CER_LANGUAGES = frozenset({
+    "cmn_hans_cn",
+    "yue_hant_hk",
     "zh_cn",
     "zh_tw",
     "ja_jp",

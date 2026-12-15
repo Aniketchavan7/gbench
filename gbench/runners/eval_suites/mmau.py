@@ -99,9 +99,9 @@ def _load_mmau_samples(
             "audio": item["audio"],
         })
 
-    rows = apply_shard(rows, suite_name="mmau")
+    rows, _ = apply_shard(rows, eval_name="mmau")
     if limit is not None and limit > 0 and limit < len(rows):
-        rows = stratified_sample(rows, limit, key=lambda r: r["task"], seed="mmau")
+        rows = stratified_sample(rows, limit, key_fn=lambda r: r["task"], seed="mmau")
 
     samples: List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]] = []
     for row in rows:

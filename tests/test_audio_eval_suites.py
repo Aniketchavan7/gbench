@@ -290,3 +290,84 @@ def test_all_four_audio_suites_end_to_end(monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_audio_loaders_sampling_sharding_and_fleurs_cmn(monkeypatch):
+    """Exercise the real _load_*_samples paths (allocate_limit, apply_shard, stratified_sample, cmn_hans_cn)."""
+    import sys
+    import types
+    from gbench.runners.eval_suites.audio_common import CER_LANGUAGES
+    from gbench.runners.eval_suites.fleurs_asr import DEFAULT_FLEURS_LANGS, _load_fleurs_samples
+    from gbench.runners.eval_suites.librispeech_asr import _load_librispeech_samples
+    from gbench.runners.eval_suites.mmau import _load_mmau_samples
+    from gbench.runners.eval_suites.spoken_squad import _load_spoken_squad_samples
+
+    assert "cmn_hans_cn" in DEFAULT_FLEURS_LANGS
+    assert "zh_cn" not in DEFAULT_FLEURS_LANGS
+    assert "cmn_hans_cn" in CER_LANGUAGES
+
+    wav_bytes = encode_waveform_to_wav_bytes(np.zeros(800, dtype=np.float32), 16000)
+    fake_audio = {"bytes": wav_bytes, "path": None}
+
+    class FakeDS(list):
+        def __init__(self, rows, cols):
+            super().__init__(rows)
+            self.column_names = cols
+
+        def cast_column(self, col, feat):
+            return self
+
+    def fake_load_dataset(dataset_id, config_name=None, split=None):
+        if dataset_id == "openslr/librispeech_asr":
+            return FakeDS(
+                [{"id": f"{config_name}_{i}", "text": f"sample text {i}", "audio": fake_audio} for i in range(4)],
+                ["id", "text", "audio"],
+            )
+        if dataset_id == "google/fleurs":
+            return FakeDS(
+                [{"id": f"{config_name}_{i}", "raw_transcription": f"hello {i}", "audio": fake_audio} for i in range(3)],
+                ["id", "raw_transcription", "audio"],
+            )
+        if dataset_id == "lmms-lab/MMAU":
+            return FakeDS(
+                [
+                    {
+                        "id": f"m_{i}",
+                        "task": ["sound", "music", "speech"][i % 3],
+                        "question": f"What is {i}?",
+                        "choices": ["A1", "B2"],
+                        "answer": "A1",
+                        "audio": fake_audio,
+                    }
+                    for i in range(6)
+                ],
+                ["id", "task", "question", "choices", "answer", "audio"],
+            )
+        if dataset_id == "AudioLLMs/spoken_squad_test":
+            return FakeDS(
+                [
+                    {"id": f"s_{i}", "question": f"Q {i}?", "answers": {"text": ["Paris"]}, "audio": fake_audio}
+                    for i in range(5)
+                ],
+                ["id", "question", "answers", "audio"],
+            )
+        raise AssertionError(f"Unexpected dataset: {dataset_id}")
+
+    fake_datasets = types.ModuleType("datasets")
+    fake_datasets.load_dataset = fake_load_dataset
+    fake_datasets.Audio = lambda decode=False: None
+    monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+
+    libri_samples, libri_plan = _load_librispeech_samples(limit=4)
+    assert len(libri_samples) == 4
+    assert libri_plan == {"test_clean": 2, "test_other": 2}
+
+    fleurs_samples, fleurs_plan = _load_fleurs_samples(limit=10)
+    assert len(fleurs_samples) == 10
+    assert fleurs_plan["cmn_hans_cn"] == 1
+
+    mmau_samples = _load_mmau_samples(limit=3)
+    assert len(mmau_samples) == 3
+
+    sq_samples = _load_spoken_squad_samples(limit=3)
+    assert len(sq_samples) == 3

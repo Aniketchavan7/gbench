@@ -56,7 +56,7 @@ DEFAULT_FLEURS_LANGS = (
     "fr_fr",
     "de_de",
     "pt_br",
-    "zh_cn",
+    "cmn_hans_cn",
     "ja_jp",
     "ko_kr",
     "hi_in",
@@ -103,17 +103,22 @@ def _load_fleurs_samples(
         by_lang[lang] = rows
 
     if limit is not None and limit > 0:
-        shares = allocate_limit({k: len(v) for k, v in by_lang.items()}, limit, seed="fleurs_asr")
+        shares = allocate_limit(
+            limit,
+            langs,
+            available={k: len(v) for k, v in by_lang.items()},
+            seed="fleurs_asr",
+        )
     else:
         shares = {k: len(v) for k, v in by_lang.items()}
 
     samples: List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]] = []
     per_setting: Dict[str, int] = {}
     for lang in langs:
-        rows = apply_shard(by_lang[lang], suite_name=f"fleurs_asr:{lang}")
-        take = shares.get(lang, 0)
-        if limit is not None and take < len(rows):
-            rows = stratified_sample(rows, take, key=lambda r: r["lang"], seed=f"fleurs_{lang}")
+        rows, _ = apply_shard(by_lang[lang], eval_name=f"fleurs_asr:{lang}")
+        take = shares.get(lang)
+        if limit is not None and take is not None and take < len(rows):
+            rows = stratified_sample(rows, take, key_fn=lambda r: r["lang"], seed=f"fleurs_{lang}")
         per_setting[lang] = len(rows)
         prompt_text = (
             f"Transcribe the spoken audio in language code '{lang}' verbatim. "
