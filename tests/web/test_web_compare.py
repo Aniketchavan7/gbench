@@ -868,7 +868,7 @@ def test_summary_failures_distinguished_from_missing_and_completed(tmp_path):
     assert "failed_record" in res_mm["divergences"]
     assert "missing_record" not in res_mm["divergences"]
     assert len(res_mm["failure_diffs"]) == 1
-    assert res_mm["failure_diffs"][0]["model"] == m2
+    assert res_mm["failure_diffs"][0]["model"] == "26B"
     assert res_mm["failure_diffs"][0]["statuses"] == {
         "04-12-040000": "completed",
         "04-12-050000": "failed",
