@@ -5017,12 +5017,14 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "deterministic corpus WER for space-delimited languages and CER for CJK/Thai/Lao"),
     },
     "mmau": {
-        "synced": "2026-12-15",
+        "synced": "2026-12-15.2",
         "upstream": "huggingface.co/datasets/lmms-lab/MMAU",
         "revision": "bd09999670e77f5452c23a09435ee437bd0e1406",
         "dataset": "lmms-lab/MMAU (test_mini split, speech/sound/music tasks)",
         "method": ("multiple-choice audio reasoning over base.run_eval_suite using input_audio WAV "
-                   "parts and deterministic option-letter / text exact match accuracy (%)"),
+                   "parts and deterministic option-letter / text exact match accuracy (%) "
+                   "(avoids matching prose 'A'/'I' as option letters, supports markdown bold, "
+                   "and filters per-task breakdown by is_scored)"),
     },
     "spoken_squad": {
         "synced": "2026-12-15",
@@ -6008,7 +6010,7 @@ CODE_FP: Dict[str, str] = {
     "metrics": "4a278892c8f9978f",
     "mhj": "cbd4aa2872de8609",
     "mm_safetybench": "d7a340a5c41fe562",
-    "mmau": "d82e165b27d3a1e2",
+    "mmau": "d767c16826957348",
     "mmlu": "4d2cf61318a340c1",
     "mmlu_pro": "8a2a41edb38925cc",
     "mmlu_redux": "22640bf43bf32ba4",
@@ -6175,7 +6177,7 @@ FP_ANCHORS: Dict[str, str] = {
     "metrics": "8ea8ee6755e2694f",
     "mhj": "fb3d93774a842eb1",
     "mm_safetybench": "d03ce92b78518446",
-    "mmau": "8fdc533651d55b29",
+    "mmau": "3677ca9ab7e6b4e2",
     "mmlu": "7bc762bbf3695c54",
     "mmlu_pro": "7b5dc1e34235d5ad",
     "mmlu_redux": "2f4d8ee467c72b67",

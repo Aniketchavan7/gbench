@@ -124,8 +124,20 @@ def test_mmau_response_scoring():
     gold = {"letter": "B", "answer": "dog barking", "choices": ["car horn", "dog barking"]}
     assert score_mmau_response("B", gold) is True
     assert score_mmau_response("The answer is (B).", gold) is True
+    assert score_mmau_response("The answer is **B**.", gold) is True
+    assert score_mmau_response("**B**", gold) is True
+    assert score_mmau_response("B. dog barking", gold) is True
+    assert score_mmau_response("Option: B", gold) is True
+    assert score_mmau_response("I hear a dog, so the answer is B.", gold) is True
     assert score_mmau_response("dog barking", gold) is True
     assert score_mmau_response("A", gold) is False
+
+    # Prose answers starting with "A" must not be misparsed as option letter A.
+    gold_b = {"letter": "B", "answer": "A dog barking", "choices": ["Silence", "A dog barking"]}
+    gold_a = {"letter": "A", "answer": "Silence", "choices": ["Silence", "A dog barking"]}
+    assert score_mmau_response("A dog barking", gold_b) is True
+    assert score_mmau_response("A dog barking", gold_a) is False
+    assert score_mmau_response("The answer is A dog barking", gold_a) is False
 
 
 def test_audio_meta_target_named_only_and_license_guards():

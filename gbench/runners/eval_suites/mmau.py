@@ -36,7 +36,7 @@ from .audio_common import (
     normalize_asr_text,
     probe_audio_capability,
 )
-from .base import OfficialSampling, apply_shard, run_eval_suite
+from .base import OfficialSampling, apply_shard, is_scored, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
 from .sampling import presharded_for_base, stratified_sample
 
@@ -54,10 +54,41 @@ OFFICIAL_SAMPLING = OfficialSampling(
 )
 
 _CHOICE_LETTERS = "ABCDEFGHIJ"
-_ANSWER_LETTER_RE = re.compile(
-    r"(?:answer\s*(?:is|:)\s*|^\s*)\(?([A-J])\)?(?:\b|$)",
-    re.IGNORECASE | re.MULTILINE,
+_STANDALONE_LETTER_RE = re.compile(
+    r"^\s*[\*_]*\(?([A-J])\)?[\*_]*[\.\)]?\s*$",
+    re.IGNORECASE,
 )
+_LEADING_LABEL_RE = re.compile(
+    r"^\s*[\*_]*(?:\(([A-J])\)|([A-J])[\.\)\:\-])[\*_]*(?:\s|$)",
+    re.IGNORECASE,
+)
+_EXPLICIT_ANSWER_RE = re.compile(
+    r"\b(?:answer|choice|option)\s*(?:is|:)\s*"
+    r"(?:[\*_]+\(?([A-J])\)?[\*_]+|\(([A-J])\)|([A-J])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
+    re.IGNORECASE,
+)
+
+
+def _extract_option_letter(
+    text: str,
+    valid_letters: Optional[str] = None,
+) -> Optional[str]:
+    """Extract an explicit option letter without matching prose words like 'A' or 'I'."""
+    allowed = set(valid_letters.upper()) if valid_letters else set(_CHOICE_LETTERS)
+    m = _STANDALONE_LETTER_RE.match(text)
+    if m:
+        cand = m.group(1).upper()
+        return cand if cand in allowed else None
+    m = _LEADING_LABEL_RE.match(text)
+    if m:
+        cand = (m.group(1) or m.group(2)).upper()
+        return cand if cand in allowed else None
+    matches = list(_EXPLICIT_ANSWER_RE.finditer(text))
+    for match in reversed(matches):
+        cand = (match.group(1) or match.group(2) or match.group(3)).upper()
+        if cand in allowed:
+            return cand
+    return None
 
 
 def _parse_choices(raw_choices: Any) -> List[str]:
@@ -154,9 +185,11 @@ def score_mmau_response(response_text: str, gold: Dict[str, Any]) -> bool:
     gold_answer = str(gold.get("answer") or "")
 
     # Match explicit option letter first.
-    m = _ANSWER_LETTER_RE.search(text)
-    if m and gold_letter:
-        return m.group(1).upper() == gold_letter
+    choices = gold.get("choices") or []
+    valid_letters = _CHOICE_LETTERS[: len(choices)] if choices else _CHOICE_LETTERS
+    letter = _extract_option_letter(text, valid_letters=valid_letters)
+    if letter and gold_letter:
+        return letter == gold_letter
 
     # Fallback: check normalized answer text match.
     norm_resp = normalize_asr_text(text)
@@ -229,7 +262,7 @@ def run_mmau(
 
     by_task: Dict[str, List[bool]] = {}
     for t in res.get("sample_traces") or []:
-        if t.get("response_text") is None:
+        if not is_scored(t) or t.get("response_text") is None:
             continue
         task = str(t.get("category") or (t.get("meta") or {}).get("task") or "unknown")
         by_task.setdefault(task, []).append(bool(t.get("is_correct")))
