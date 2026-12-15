@@ -18,7 +18,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gbench"
-version = "0.7.0"
+version = "0.7.1"
 description = "Open model performance and capability benchmarking suite"
 authors = [
     {name = "Luciano Martins", email = "lucianommartins@users.noreply.github.com"},
