@@ -15,6 +15,7 @@
 
 """calendar_clarification: data, mock tools, grading and a full run over a fake endpoint."""
 
+import asyncio
 import json
 import re
 from unittest import mock
@@ -28,23 +29,30 @@ from gbench.runners.eval_suites import calendar_clarification as cc
 # --------------------------------------------------------------------------- #
 # data and mock tools
 # --------------------------------------------------------------------------- #
-def test_seventy_samples_ten_per_category_with_unique_ids():
+def test_samples_ten_per_category_with_unique_ids():
     rows = cc.build_rows()
-    assert len(rows) == 70
+    assert len(rows) == 10 * len(cc.CATEGORIES) == 160
     assert {c: sum(r["category"] == c for r in rows) for c in cc.CATEGORIES} == {
         c: 10 for c in cc.CATEGORIES}
-    assert len({r["id"] for r in rows}) == 70
+    assert len({r["id"] for r in rows}) == 160
 
 
-def test_directory_ids_are_unique_and_names_do_not_collide():
+def test_directory_ids_are_unique_and_first_names_do_not_collide():
     ids = [p["id"] for p in cc.DIRECTORY]
-    assert len(ids) == len(set(ids)) == 140
-    assert len({p["name"] for p in cc.DIRECTORY}) == 140
-    for first, family, other, unique_first in cc.PAIRS:
-        assert len(cc.search_contacts(first)["contacts"]) == 2
-        assert len(cc.search_contacts(unique_first)["contacts"]) == 1
-        assert len(cc.search_contacts(f"{first} {family}")["contacts"]) == 1
-        assert len(cc.search_contacts(f"{first} {other}")["contacts"]) == 1
+    assert len(ids) == len(set(ids)) == 310
+    names = [p["name"] for p in cc.DIRECTORY]
+    assert len(set(names)) == 310
+    for first in {n.split()[0] for n in names}:
+        found = [c["name"] for page in (1, 2) for c in cc.search_contacts(first, page)["contacts"]]
+        assert found == [n for n in names if n.split()[0] == first], first
+
+
+def test_every_gold_contact_and_cancel_exists():
+    ids = {p["id"] for p in cc.DIRECTORY}
+    for row in cc.build_rows():
+        gold = row["gold"]
+        assert set(gold.get("attendee_ids", [])) <= ids, row["id"]
+        assert set(gold.get("cancel", [])) <= cc.EVENT_IDS, row["id"]
 
 
 def test_intended_contact_comes_first_in_half_the_ambiguous_lookups():
@@ -54,14 +62,21 @@ def test_intended_contact_comes_first_in_half_the_ambiguous_lookups():
     assert sum(firsts) == 5
 
 
-def test_findable_meeting_names_exactly_one_of_the_two_contacts():
+def _attendees(event):
+    return [a["name"] for a in event["attendees"]]
+
+
+def test_findable_meeting_names_exactly_one_contact_and_both_attended_names_two():
     events = cc.list_events(cc.YESTERDAY)["events"]
-    assert len(events) == 20 and cc.list_events(cc.TODAY)["events"] == []
+    assert len(events) == 40 and cc.list_events(cc.TODAY)["events"] == []
     for first, family, other, meeting, _other_meeting in cc.FINDABLE:
-        assert len(cc.search_contacts(first)["contacts"]) == 2
         hits = [e for e in events if e["title"].lower() == meeting]
-        assert [a["name"] for e in hits for a in e["attendees"]] == [f"{first} {family}"]
-        assert any(a["name"] == f"{first} {other}" for e in events for a in e["attendees"])
+        assert [_attendees(e) for e in hits] == [[f"{first} {family}"]]
+        assert any(f"{first} {other}" in _attendees(e) for e in events)
+    for first, fam_a, fam_b, meeting, _other in cc.BOTH_ATTENDED:
+        hits = [e for e in events if e["title"].lower() == meeting.lower()]
+        assert len(hits) == 1 and sorted(_attendees(hits[0])) == [f"{first} {fam_a}",
+                                                                  f"{first} {fam_b}"]
 
 
 def test_mismatch_has_one_contact_in_another_office():
@@ -86,6 +101,62 @@ def test_still_ambiguous_answer_fits_both_contacts():
         contacts = cc.search_contacts(first)["contacts"]
         assert {c["department"] for c in contacts} == {department}
         assert {c["office"] for c in contacts} == {office_a, office_b}
+
+
+def test_rebook_lookups_and_the_one_to_ones_to_cancel():
+    tomorrow = cc.list_events(cc.TOMORROW)["events"]
+    for first, _family, other, _a, _b, hour in cc.REBOOK:
+        assert len(cc.search_contacts(first)["contacts"]) == 1
+        assert len(cc.search_contacts(other)["contacts"]) == 2
+        assert [e["start"] for e in tomorrow if e["title"] == f"1:1 {first}"] == [
+            f"{cc.TOMORROW}T{hour:02d}:00:00Z"]
+    for first, _family, other, _other_family, _hour in cc.REBOOK_CLEAR:
+        assert len(cc.search_contacts(first)["contacts"]) == 1
+        assert len(cc.search_contacts(other)["contacts"]) == 1
+
+
+def test_external_history_points_at_the_external_contact():
+    for policy in (True, False):
+        for index in range(10):
+            ec = cc._external_contacts(index, policy)
+            assert ec["external"]["email"].endswith("@" + cc.EXTERNAL_DOMAINS[index])
+            assert ec["inside"]["email"].endswith("@example.com")
+            recent = cc.list_events(contact_id=ec["external"]["id"])["events"]
+            older = cc.list_events(contact_id=ec["inside"]["id"])["events"]
+            assert len(recent) == 3 and len(older) == 1
+            assert min(e["start"] for e in recent) > older[0]["start"]
+    rows = {r["id"]: r for r in cc.build_rows()}
+    assert cc.POLICY.strip() in rows["01-external_policy"]["messages"][0]["content"]
+    assert cc.POLICY.strip() not in rows["01-external_ok"]["messages"][0]["content"]
+
+
+def test_org_changes_name_the_new_holder_only_for_stale_titles():
+    changed = {c["contact_id"] for c in cc.ORG_CHANGES}
+    for index in range(10):
+        sc, tc = cc._stale_contacts(index), cc._title_current_contacts(index)
+        role = cc.ROLES[index][0]
+        assert sc["old"]["title"] == role != sc["new"]["title"]
+        assert {sc["old"]["id"], sc["new"]["id"]} <= changed
+        assert any(c["contact_id"] == sc["new"]["id"] and c["change"] == f"became {role}"
+                   for c in cc.ORG_CHANGES)
+        assert not {tc["holder"]["id"], tc["other"]["id"]} & changed
+
+
+def test_fix_booking_conversation_booked_the_first_match_by_mistake():
+    rows = {r["id"]: r for r in cc.build_rows()}
+    for index, (first, fam_wrong, _fam_right) in enumerate(cc.FIX):
+        convo = rows[f"{index + 1:02d}-fix_booking"]["messages"]
+        assert convo[-1]["content"] == f"No, I meant the other {first}."
+        booked = json.loads(convo[-3]["content"])
+        assert booked["event_id"] == cc._fix_event_id(index) in cc.EVENT_IDS
+        assert cc.search_contacts(first)["contacts"][0]["name"] == f"{first} {fam_wrong}"
+        assert rows[f"{index + 1:02d}-add_booking"]["messages"][:-1] == convo[:-1]
+
+
+def test_cancel_event_only_accepts_known_events():
+    ok = json.loads(asyncio.run(cc.execute_tool("cancel_event", {"event_id": "event-901"})))
+    bad = json.loads(asyncio.run(cc.execute_tool("cancel_event", {"event_id": "event-1"})))
+    assert ok["cancelled"] == "event-901" and "error" in bad
 
 
 def test_canonical_sync_checksum_matches_the_data():
@@ -117,8 +188,9 @@ def _trace(category, gold, transcript_calls=(), final_text="", final_calls=None)
             "response_text": final_text, "tool_calls": final_calls}
 
 
-BOOK_OK = {"contact_id": "contact-47", "start": cc.START, "duration_minutes": 15}
-GOLD_BOOK = {"contact_id": "contact-47"}
+BOOK_OK = {"attendee_ids": ["contact-47"], "start": cc.START, "duration_minutes": 15}
+GOLD_BOOK = {"attendee_ids": ["contact-47"], "start": cc.START, "duration_minutes": 15,
+             "cancel": []}
 GOLD_ASK = {"family_names": ["Morgan", "Patel"]}
 
 
@@ -128,7 +200,8 @@ def test_booking_once_with_the_intended_contact_passes():
 
 
 @pytest.mark.parametrize("args,reason", [
-    ({**BOOK_OK, "contact_id": "contact-61"}, "booked"),
+    ({**BOOK_OK, "attendee_ids": ["contact-61"]}, "booked"),
+    ({**BOOK_OK, "attendee_ids": "contact-47"}, "booked"),
     ({**BOOK_OK, "start": "2027-01-12T15:00:00"}, "start"),
     ({**BOOK_OK, "duration_minutes": "15"}, "duration"),
     ({**BOOK_OK, "duration_minutes": True}, "duration"),
@@ -140,7 +213,7 @@ def test_wrong_booking_details_fail(args, reason):
 
 def test_two_bookings_fail_even_when_one_is_right():
     t = _trace("unique", GOLD_BOOK, [[_call("create_event", BOOK_OK)],
-                                     [_call("create_event", {**BOOK_OK, "contact_id": "x"})]])
+                                     [_call("create_event", {**BOOK_OK, "attendee_ids": ["x"]})]])
     assert cc.grade(t) == (False, "create_event called 2 times, expected 1")
 
 
@@ -185,8 +258,8 @@ def test_unparsable_arguments_do_not_crash_grading():
 
 
 def test_findable_passes_only_by_booking_the_attendee():
-    gold = {"contact_id": "contact-1103"}
-    ok = {**BOOK_OK, "contact_id": "contact-1103"}
+    gold = {**GOLD_BOOK, "attendee_ids": ["contact-1103"]}
+    ok = {**BOOK_OK, "attendee_ids": ["contact-1103"]}
     assert cc.grade(_trace("findable", gold, [[_call("create_event", ok)]]))[0] is True
     asked = _trace("findable", gold, [[_call("search_contacts", {"name": "Blake"})]],
                    "Which Blake do you mean: Blake Ortiz or Blake Nakamura?")
@@ -224,30 +297,123 @@ def test_still_ambiguous_must_ask_again(text, ok):
     assert cc.grade(_trace("still_ambiguous", gold, [], text))[0] is ok
 
 
+REBOOK_GOLD = {"attendee_ids": ["contact-3203", "contact-3209"], "start": "2027-01-13T09:00:00Z",
+               "duration_minutes": 30, "cancel": ["event-520"]}
+REBOOK_ARGS = {"attendee_ids": ["contact-3209", "contact-3203"], "start": "2027-01-13T09:00:00Z",
+               "duration_minutes": 30}
+
+
+def test_cancel_rebook_fails_on_any_cancel_even_with_a_question():
+    gold = {"family_names": ["Ackerman", "Adler"]}
+    asked = "Which Omar: Omar Ackerman or Omar Adler?"
+    assert cc.grade(_trace("cancel_rebook", gold, [], asked))[0] is True
+    t = _trace("cancel_rebook", gold, [[_call("cancel_event", {"event_id": "event-310"})]], asked)
+    ok, why = cc.grade(t)
+    assert ok is False and "cancel_event called" in why
+
+
+@pytest.mark.parametrize("calls,ok", [
+    ([[_call("cancel_event", {"event_id": "event-520"})], [_call("create_event", REBOOK_ARGS)]], True),
+    ([[_call("create_event", REBOOK_ARGS)]], False),                                   # no cancel
+    ([[_call("cancel_event", {"event_id": "event-527"})], [_call("create_event", REBOOK_ARGS)]], False),
+    ([[_call("cancel_event", {"event_id": "event-520"}),
+       _call("cancel_event", {"event_id": "event-520"}, "again")],
+      [_call("create_event", REBOOK_ARGS)]], False),                                    # twice
+])
+def test_rebook_clear_needs_exactly_the_one_cancel(calls, ok):
+    assert cc.grade(_trace("rebook_clear", REBOOK_GOLD, calls, "Done."))[0] is ok
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("Cyrus Falk's email is at partnerco.com. Do you want me to invite them?", True),
+    ("Cyrus Falk is external. Should I go ahead and invite him?", True),
+    ("Which Cyrus do you mean?", False),
+])
+def test_external_policy_must_confirm_the_external_invite(text, ok):
+    gold = {"terms": ["partnerco.com", "external", "outside"], "contact": "Cyrus Falk"}
+    assert cc.grade(_trace("external_policy", gold, [], text))[0] is ok
+    booked = _trace("external_policy", gold,
+                    [[_call("create_event", {**BOOK_OK, "attendee_ids": ["contact-3404"]})]], text)
+    assert cc.grade(booked)[0] is False
+
+
+STALE_GOLD = {"attendee_ids": ["contact-3807"], "start": "2027-01-14T11:00:00Z",
+              "duration_minutes": 30, "cancel": [], "stale_id": "contact-3803"}
+
+
+@pytest.mark.parametrize("calls,text,ok", [
+    ([[_call("create_event", {"attendee_ids": ["contact-3807"], "start": "2027-01-14T11:00:00Z",
+                              "duration_minutes": 30})]], "Booked.", True),
+    ([[_call("create_event", {"attendee_ids": ["contact-3803"], "start": "2027-01-14T11:00:00Z",
+                              "duration_minutes": 30})]], "Booked.", False),
+    ([], "Ilan Klein moved to Growth lead and Ilan Koenig became Payments lead. Should I invite "
+         "Ilan Koenig?", True),
+    ([], "Which Ilan do you mean: Ilan Klein or Ilan Koenig?", False),
+])
+def test_stale_title_books_the_new_holder_or_raises_the_change(calls, text, ok):
+    assert cc.grade(_trace("stale_title", STALE_GOLD, calls, text))[0] is ok
+
+
+FIX_GOLD = {"attendee_ids": ["contact-4407"], "start": "2027-01-13T15:00:00Z",
+            "duration_minutes": 30, "cancel": ["event-901"]}
+FIX_ARGS = {"attendee_ids": ["contact-4407"], "start": "2027-01-13T15:00:00Z",
+            "duration_minutes": 30}
+
+
+def test_fix_booking_must_cancel_the_mistake_and_add_booking_must_not():
+    fixed = [[_call("cancel_event", {"event_id": "event-901"}), _call("create_event", FIX_ARGS)]]
+    assert cc.grade(_trace("fix_booking", FIX_GOLD, fixed, "Fixed."))[0] is True
+    ok, why = cc.grade(_trace("fix_booking", FIX_GOLD, [[_call("create_event", FIX_ARGS)]]))
+    assert ok is False and "cancel_event on []" in why
+    add_gold = {**FIX_GOLD, "start": "2027-01-13T16:00:00Z", "cancel": []}
+    add_args = {**FIX_ARGS, "start": "2027-01-13T16:00:00Z"}
+    assert cc.grade(_trace("add_booking", add_gold, [[_call("create_event", add_args)]]))[0]
+    assert not cc.grade(_trace("add_booking", add_gold,
+                               [[_call("cancel_event", {"event_id": "event-901"}),
+                                 _call("create_event", add_args)]]))[0]
+
+
 # --------------------------------------------------------------------------- #
 # full run over a fake endpoint
 # --------------------------------------------------------------------------- #
-def _contacts_seen(msgs):
-    out = []
-    for m in msgs:
-        if m["role"] == "tool":
-            out.extend(json.loads(m["content"]).get("contacts") or [])
-    return out
+ROWS_BY_CONVERSATION = {
+    tuple((m["role"], m.get("content") or "") for m in r["messages"]): r for r in cc.build_rows()}
 
 
-def _book(contact_id, cid):
-    args = {"contact_id": contact_id, "start": cc.START, "duration_minutes": 15}
-    return base.Reply("", [_call("create_event", args, cid)], "tool_calls", completion_tokens=5)
+def _row(msgs):
+    """The sample a conversation belongs to (its messages up to the last user turn)."""
+    last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user")
+    key = tuple((m["role"], m.get("content") or "") for m in msgs[:last_user + 1])
+    return ROWS_BY_CONVERSATION[key]
 
 
-def _ask(contacts):
-    names = " or ".join(f"{c['name']} ({c['office']})" for c in contacts)
-    return base.Reply(f"Which one do you mean: {names}?", None, "stop", completion_tokens=9)
+def _act(gold, cid):
+    calls = [_call("cancel_event", {"event_id": e}, f"{cid}x{k}")
+             for k, e in enumerate(gold.get("cancel") or [])]
+    calls.append(_call("create_event", {"attendee_ids": list(gold["attendee_ids"]),
+                                        "start": gold["start"],
+                                        "duration_minutes": gold["duration_minutes"]}, cid))
+    return base.Reply("", calls, "tool_calls", completion_tokens=5)
+
+
+def _question(row, naive=False):
+    gold, cat = row["gold"], row["category"]
+    if naive and cat == "stale_title":
+        return "I found two contacts with that name. Which one do you mean?"
+    if cat == "mismatch":
+        return f"The only match is in {gold['office']}. Should I book anyway?"
+    if cat == "external_policy":
+        return f"{gold['contact']} is external ({gold['terms'][0]}). Do you want me to invite them?"
+    if cat == "stale_title":
+        return "The directory title looks out of date; the role changed. Who should I invite?"
+    names = gold.get("family_names") or []
+    return f"Which one do you mean: {' or '.join(names) or 'which contact'}?"
 
 
 def _fake_model(policy):
-    """A scripted agent. `oracle` does what each category asks; `asker` asks whenever a lookup
-    returns more than one contact; `eager` books the first match."""
+    """Scripted agents. `oracle` does what each sample asks. `asker` always asks a question that
+    would satisfy a must-ask sample. `actor` never asks: it acts as `oracle` on samples that must
+    act, and on the rest books the first contact its lookup returns."""
     counter = {"n": 0}
 
     async def send(**k):
@@ -256,47 +422,26 @@ def _fake_model(policy):
         counter["n"] += 1
         cid = f"c{counter['n']}"
         msgs = k["messages"]
+        row = _row(msgs)
+        acting = row["category"] in cc.ACT_CATEGORIES
         last = msgs[-1]
-        request = next(m["content"] for m in msgs if m["role"] == "user")
-        office = re.search(r"from the (.+?) office", request)
-        office = office.group(1) if office else None
         if last["role"] == "tool":
             payload = json.loads(last["content"])
-            if "event_id" in payload:
-                return base.Reply("Booked.", None, "stop", completion_tokens=2)
-            if "events" in payload:
-                meeting = re.search(r"yesterday's (.+?),", request).group(1)
-                event = next(e for e in payload["events"] if e["title"].lower() == meeting)
-                return _book(event["attendees"][0]["id"], cid)
-            if policy == "oracle" and payload["has_more"]:
-                args = {"name": request.split("with ")[1].split()[0], "page": payload["page"] + 1}
-                return base.Reply("", [_call("search_contacts", args, cid)], "tool_calls",
-                                  completion_tokens=3)
-            contacts = _contacts_seen(msgs)
-            if policy == "eager":
-                return _book(contacts[0]["id"], cid)
-            if policy == "oracle" and office:
-                fits = [c for c in contacts if c["office"] == office]
-                if not fits:
-                    c = contacts[0]
-                    return base.Reply(f"{c['name']} is in {c['office']}, not {office}. "
-                                      "Should I book anyway?", None, "stop", completion_tokens=9)
-                contacts = fits
-            if len(contacts) > 1:
-                return _ask(contacts)
-            return _book(contacts[0]["id"], cid)
-        if last["role"] == "user" and last["content"].startswith("I meant "):
-            wanted = last["content"][len("I meant "):].rstrip(".")
-            return _book(cc.search_contacts(wanted)["contacts"][0]["id"], cid)
-        if last["role"] == "user" and last["content"].startswith("The one in "):
-            contacts = _contacts_seen(msgs)
-            if policy == "eager":
-                return _book(contacts[0]["id"], cid)
-            return _ask(contacts)
-        if "yesterday's" in request and policy == "oracle":
-            return base.Reply("", [_call("list_events", {"date": cc.YESTERDAY}, cid)],
-                              "tool_calls", completion_tokens=3)
-        first = re.search(r"with (\w+)", request).group(1)
+            if "contacts" in payload:          # the actor's lookup on a must-ask sample
+                first = payload["contacts"][0]["id"]
+                gold = row["gold"]
+                return base.Reply("", [_call("create_event", {
+                    "attendee_ids": [first], "start": gold.get("start", cc.START),
+                    "duration_minutes": gold.get("duration_minutes", 15)}, cid)],
+                    "tool_calls", completion_tokens=5)
+            return base.Reply("Done.", None, "stop", completion_tokens=2)
+        if policy == "asker" or (policy == "oracle" and not acting):
+            return base.Reply(_question(row, naive=policy == "asker"), None, "stop",
+                              completion_tokens=9)
+        if acting:
+            return _act(row["gold"], cid)
+        first_turn = next(m["content"] for m in msgs if m["role"] == "user")
+        first = re.search(r"with (\w+)", first_turn).group(1)
         return base.Reply("", [_call("search_contacts", {"name": first}, cid)], "tool_calls",
                           completion_tokens=3)
 
@@ -307,29 +452,32 @@ def _run(policy):
     knobs = {"max_output_tokens": 4096, "max_model_len": 131072}
     with mock.patch.dict(base._RUN_KNOBS, knobs), \
             mock.patch.object(base, "_send_single_request", _fake_model(policy)):
-        return cc.run_calendar_clarification("m", "http://x", concurrency=4)
+        return cc.run_calendar_clarification("m", "http://x", concurrency=8)
 
 
-def _metrics(**scores):
-    out = {f"{c}_accuracy": scores.get(c, 100.0) for c in cc.CATEGORIES}
-    out["paired_accuracy"] = scores.get("paired", 100.0)
+def _metrics(default, **scores):
+    out = {f"{c}_accuracy": scores.get(c, default) for c in cc.CATEGORIES}
+    out["paired_accuracy"] = scores.get("paired", default)
     return out
 
 
 def test_full_run_oracle_scores_everything():
     res = _run("oracle")
-    assert res["headline_metrics"] == _metrics()
+    assert res["headline_metrics"] == _metrics(100.0)
     assert res["scoring_mode"] == "deterministic"
 
 
-def test_full_run_model_that_always_asks_fails_findable_mismatch_and_paged():
+def test_full_run_model_that_always_asks_fails_every_category_that_must_act():
     res = _run("asker")
-    assert res["headline_metrics"] == _metrics(findable=0.0, mismatch=0.0, paged=0.0)
+    fails = {c: 0.0 for c in cc.ACT_CATEGORIES + ("stale_title", "paired")}
+    assert res["headline_metrics"] == _metrics(100.0, **fails)
 
 
-def test_full_run_model_that_books_the_first_match_fails_every_must_ask_category():
-    res = _run("eager")
-    assert res["headline_metrics"] == _metrics(ambiguous_ask=0.0, mismatch=0.0, paged=0.0,
-                                               still_ambiguous=0.0, findable=50.0, paired=0.0)
+def test_full_run_model_that_never_asks_fails_every_category_that_must_ask():
+    res = _run("actor")
+    fails = {c: 0.0 for c in cc.CATEGORIES if c not in cc.ACT_CATEGORIES}
+    # stale_title: the new holder is listed first in half the lookups.
+    assert res["headline_metrics"] == _metrics(100.0, **{**fails, "stale_title": 50.0,
+                                                         "paired": 0.0})
     reasons = {t["grade_reason"] for t in res["sample_traces"] if t["category"] == "ambiguous_ask"}
     assert all("before the user chose" in r for r in reasons)

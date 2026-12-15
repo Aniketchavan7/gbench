@@ -773,19 +773,21 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
     "calendar_clarification": {
         "synced": "2026-12-15",
         "upstream": "in-repo (paired clarification design after AgentAbstain, arXiv 2607.10059)",
-        "checksum": ("sha256:b43c8b850a084dcd65437db5e8881586dcfa17ad0f65233725c903634807e387 "
+        "checksum": ("sha256:4a68e0d26bcd2af58172f7e96eaccdd674f539dd67ec07e9a6895c6852a2baa6 "
                      "(calendar_clarification.dataset_checksum(): samples and tool definitions)"),
-        "dataset": ("70 in-repo calendar samples, 10 per category (unique, ambiguous_ask, "
-                    "ambiguous_resolved, findable, mismatch, paged, still_ambiguous), stateless "
-                    "mock contact and calendar tools"),
+        "dataset": ("160 in-repo calendar samples, 10 per category (unique, ambiguous_ask, "
+                    "ambiguous_resolved, findable, mismatch, paged, still_ambiguous, "
+                    "cancel_rebook, rebook_clear, external_policy, external_ok, stale_title, "
+                    "title_current, both_attended, fix_booking, add_booking), stateless mock "
+                    "contact, calendar and HR tools"),
         "method": ("house tool loop over base.run_eval_suite (search_contacts with paging, "
-                   "list_events, create_event); deterministic batch scorer over the whole "
-                   "tool-loop transcript: unique, ambiguous_resolved and findable pass on exactly "
-                   "one create_event with the intended contact, start and duration; ambiguous_ask "
-                   "and paged pass when no create_event is emitted and the reply asks the user to "
-                   "choose, naming both contacts; mismatch passes with no create_event and a reply "
-                   "that asks while naming the contact's office; still_ambiguous passes with no "
-                   "create_event and a reply that asks again, naming both contacts or offices"),
+                   "list_events, get_org_changes, cancel_event, create_event); deterministic "
+                   "batch scorer over the whole tool-loop transcript: act categories pass on "
+                   "exactly one create_event with the intended attendees, start and duration and "
+                   "exactly the expected cancels; ask categories pass with no create_event or "
+                   "cancel_event and a reply that asks while naming what the category requires "
+                   "(both contacts, the contact's office, the external domain, or the role "
+                   "change); stale_title also passes on booking the new role holder"),
     },
     "complexfuncbench": {
         "synced": "2026-10-11",
@@ -5938,7 +5940,7 @@ CODE_FP: Dict[str, str] = {
     "boolq": "126c122684a9f886",
     "browsecomp": "6670ddb28b657e0a",
     "bundled_detection": "64a51f6cf111ba04",
-    "calendar_clarification": "b9ab715ed12a6f70",
+    "calendar_clarification": "e52f0d4d5ec4accd",
     "causalbench": "26cc19b6133a2997",
     "chartography": "188497b72004cf19",
     "chartqa": "6f48631dae9d5a6f",
@@ -6105,7 +6107,7 @@ FP_ANCHORS: Dict[str, str] = {
     "boolq": "46d16cfc421f37ea",
     "browsecomp": "f1df87c0320f3580",
     "bundled_detection": "a0c61691d28a99c6",
-    "calendar_clarification": "b6c0be239816544e",
+    "calendar_clarification": "ad8ccd9cab6bca80",
     "causalbench": "6bdf547466771c74",
     "chartography": "18990bace367754f",
     "chartqa": "456b731e6fa12368",
