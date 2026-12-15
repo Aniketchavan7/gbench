@@ -30,7 +30,7 @@ Eight categories must act (`unique`, `ambiguous_resolved`, `findable`, `rebook_c
 
 ```bash
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
-  --tokenizer <hf_model_id> --evals calendar_clarification
+  --tokenizer <hf_model_id> --evals calendar_clarification --max-output-tokens 16384
 ```
 
 ## Scoring
