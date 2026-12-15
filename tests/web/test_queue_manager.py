@@ -662,7 +662,10 @@ def test_gcs_upload_failure_isolated_from_job_status(tmp_path, monkeypatch):
         await qm.start()
         try:
             done = await _wait_until(
-                lambda: db.get_job(job["id"])["status"] == "succeeded",
+                lambda: (
+                    db.get_job(job["id"])["status"] == "succeeded"
+                    and db.get_job(job["id"])["gcs_status"] != "pending"
+                ),
                 timeout=5.0,
             )
             assert done
@@ -764,7 +767,10 @@ def test_gcs_status_transitions_to_skipped_on_harness_error_and_cancel(
         await qm.start()
         try:
             done = await _wait_until(
-                lambda: db.get_job(j_err["id"])["status"] == "harness_error",
+                lambda: (
+                    db.get_job(j_err["id"])["status"] == "harness_error"
+                    and db.get_job(j_err["id"])["gcs_status"] != "pending"
+                ),
                 timeout=5.0,
             )
             assert done
@@ -1076,6 +1082,7 @@ def test_recovered_job_infers_status_from_summary_and_syncs_gcs(
             done = await _wait_until(
                 lambda: all(
                     db.get_job(j["id"])["status"] != "running"
+                    and db.get_job(j["id"])["gcs_status"] != "pending"
                     for j in (j_ok, j_fail, j_err)
                 ),
                 timeout=4.0,
