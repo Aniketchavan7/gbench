@@ -166,43 +166,149 @@ _SCAFFOLD_DIFF_FIELDS: Tuple[str, ...] = (
     "serving_environment",
     "load_shape",
 )
+_UNCOMPARED_RUN_SHAPE_KEYS = frozenset({"served_model_id"})
+_SUBJECT_META_KEYS = frozenset(
+    {
+        "model",
+        "model_name",
+        "model_short",
+        "format",
+        "serving_format",
+        "served_model_id",
+        "served_model_id_source",
+        "subject",
+        "subject_id",
+    }
+)
+_RECORD_CONFIG_KEYS: Tuple[str, ...] = (
+    "benchmark_type",
+    "eval_name",
+    "campaign",
+    "multimodal",
+    "modality",
+    "golden_track",
+    "track",
+    "scenario",
+    "eval_limit",
+    "eval_categories",
+    "shard",
+    "shard_requested",
+    "shard_applied",
+    "attempt_count",
+    "attempts",
+    "canonical_sync",
+    "smoke",
+    "temperature",
+    "methodology_version",
+    "run_fingerprint",
+    "batch_size",
+    "output_length",
+    "workload_output_length",
+    "workload_dataset",
+    "workload_mm_images",
+    "mm_images",
+    "ttft_threshold_ms",
+    "tpot_threshold_ms",
+    "itl_threshold_ms",
+    "keep_up_frac",
+)
 
 
-def _condition_key(cond: Dict[str, Any]) -> Tuple[str, str, str]:
-    subj = cond.get("subject")
+def _first_str(d: Dict[str, Any], *keys: str) -> str:
+    val = next((d[k] for k in keys if d.get(k) is not None), None)
+    return "" if val is None else str(val)
+
+
+def _is_mm(d: Dict[str, Any], kind: str) -> bool:
+    mod = str(d.get("modality") or "").strip().lower()
+    return bool(
+        d.get("multimodal")
+        or kind.endswith("_multimodal")
+        or mod in ("mm", "multimodal")
+    )
+
+
+def _subject_identity(rec: Dict[str, Any]) -> Tuple[str, str]:
+    subj = rec.get("subject")
     subj_d = subj if isinstance(subj, dict) else {}
+    return (
+        _first_str(rec, "model", "model_short", "model_name")
+        or str(subj_d.get("model") or ""),
+        str(rec.get("format") or subj_d.get("serving_format") or ""),
+    )
+
+
+def _condition_key(cond: Dict[str, Any]) -> Tuple[Any, ...]:
     scaf = cond.get("scaffold")
     scaf_d = scaf if isinstance(scaf, dict) else {}
+    pillar = str(cond.get("pillar") or scaf_d.get("pillar") or "")
+    btype = str(cond.get("benchmark_type") or "")
+    mod = str(cond.get("modality") or "").strip().lower()
     return (
-        str(cond.get("pillar") or scaf_d.get("pillar") or ""),
-        str(cond.get("model") or subj_d.get("model") or ""),
-        str(cond.get("format") or subj_d.get("serving_format") or ""),
+        pillar,
+        "" if btype == pillar else btype,
+        str(cond.get("campaign") or ""),
+        _is_mm(cond, btype or pillar),
+        "" if mod in ("", "mm", "multimodal", "text") else mod,
+        _first_str(cond, "golden_track", "track"),
+        _first_str(cond, "eval_name", "suite"),
+        None if cond.get("thinking") is None else bool(cond["thinking"]),
+        _first_str(cond, "batch_size"),
+        _first_str(
+            cond,
+            "workload_input_length_nominal",
+            "input_length_nominal",
+            "input_length",
+        ),
+        _first_str(cond, "workload_output_length", "output_length"),
+        str(cond.get("shard") or ""),
+        str(cond.get("scenario") or ""),
+        str(cond.get("workload") or ""),
     )
 
 
 def _record_key(rec: Dict[str, Any]) -> Tuple[Any, ...]:
     btype = str(rec.get("benchmark_type") or "")
-    model = str(
-        rec.get("model_name")
-        or rec.get("model_short")
-        or rec.get("model")
-        or ""
-    )
-    fmt = str(rec.get("format") or "")
     eval_name = str(rec.get("eval_name") or "")
-    campaign = str(rec.get("campaign") or "")
-    is_mm = bool(rec.get("multimodal") or btype.endswith("_multimodal"))
-    batch = "" if rec.get("batch_size") is None else str(rec.get("batch_size"))
-    return (
-        btype or ("eval" if eval_name else ""),
-        model,
-        fmt,
-        eval_name,
-        bool(rec.get("thinking")),
-        campaign,
-        is_mm,
-        batch,
+    if btype == "eval" or eval_name:
+        thinking = rec.get("thinking")
+        if thinking is None and isinstance(rec.get("run_shape"), dict):
+            thinking = rec["run_shape"].get("thinking")
+        return ("eval", eval_name, bool(thinking))
+    campaign, is_mm = str(rec.get("campaign") or ""), _is_mm(rec, btype)
+    is_stress = (
+        btype in ("stress_test", "stress_test_multimodal")
+        or rec.get("stress_test") is True
     )
+    if (
+        is_stress
+        or btype
+        in (
+            "throughput",
+            "throughput_multimodal",
+            "serving",
+            "serving_multimodal",
+        )
+        or rec.get("batch_size") is not None
+    ):
+        kind = btype or ("stress_test" if is_stress else "serving")
+        batch = (
+            ""
+            if is_stress or kind.startswith("throughput")
+            else _first_str(rec, "batch_size")
+        )
+        in_len = _first_str(
+            rec,
+            "workload_input_length_nominal",
+            "input_length_nominal",
+            "workload_input_length",
+            "input_length",
+        )
+        out_len = _first_str(rec, "workload_output_length", "output_length")
+        return (kind, campaign, is_mm, batch, in_len, out_len)
+    if btype == "golden":
+        return ("golden", _first_str(rec, "golden_track", "track"))
+    return (btype, campaign, is_mm, str(rec.get("scenario") or ""))
 
 
 def _scaffold_fields(
@@ -211,15 +317,167 @@ def _scaffold_fields(
     scaf = cond.get("scaffold")
     scaf_d = scaf if isinstance(scaf, dict) else {}
     raw_id = cond.get("scaffold_id") or scaf_d.get("scaffold_id")
-    scaf_id = str(raw_id) if raw_id else None
     pinned = scaf_d.get("pinned")
     pinned_d = pinned if isinstance(pinned, dict) else {}
-    fields = {
+    return (str(raw_id) if raw_id else None), {
         k: pinned_d[k] if k in pinned_d else scaf_d[k]
         for k in _SCAFFOLD_DIFF_FIELDS
         if k in pinned_d or k in scaf_d
     }
-    return scaf_id, fields
+
+
+def _strip_subject_meta(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {
+            k: _strip_subject_meta(v)
+            for k, v in obj.items()
+            if k not in _SUBJECT_META_KEYS
+        }
+    if isinstance(obj, list):
+        return [_strip_subject_meta(v) for v in obj]
+    return obj
+
+
+def _config_sig(item: Dict[str, Any], *, is_cond: bool) -> str:
+    if is_cond:
+        scaf_id, _ = _scaffold_fields(item)
+        payload: Any = (scaf_id, _strip_subject_meta(item))
+    else:
+        shape = item.get("run_shape")
+        norm_shape = (
+            {
+                k: v
+                for k, v in shape.items()
+                if k not in _UNCOMPARED_RUN_SHAPE_KEYS
+            }
+            if isinstance(shape, dict)
+            else shape
+        )
+        scaf_id = str(item["scaffold_id"]) if item.get("scaffold_id") else None
+        thinking = item.get("thinking")
+        if thinking is None and isinstance(shape, dict):
+            thinking = shape.get("thinking")
+        nom_in = _first_str(
+            item,
+            "workload_input_length_nominal",
+            "input_length_nominal",
+            "workload_input_length",
+            "input_length",
+        )
+        cfg = {k: item[k] for k in _RECORD_CONFIG_KEYS if k in item}
+        payload = (
+            scaf_id,
+            isinstance(shape, dict),
+            norm_shape,
+            bool(thinking),
+            nom_in,
+            cfg,
+        )
+    return json.dumps(payload, sort_keys=True, default=str)
+
+
+def _align_group(
+    groups: List[List[Dict[str, Any]]],
+    missing_tag: str,
+    sig_fn: Callable[[Dict[str, Any]], str],
+    divergences: set[str],
+) -> List[List[Dict[str, Any]]]:
+    if all(len(g) == 1 for g in groups):
+        return [[g[0] for g in groups]]
+    if len({len(g) for g in groups}) > 1:
+        divergences.add(missing_tag)
+    pools = [list(g) for g in groups]
+    paired: List[List[Dict[str, Any]]] = []
+
+    def _pull_sig(sub_pools: List[List[Dict[str, Any]]]) -> None:
+        sigs = sorted(
+            set.intersection(*({sig_fn(x) for x in p} for p in sub_pools))
+        )
+        for sig in sigs:
+            hits = [
+                sorted(
+                    (x for x in p if sig_fn(x) == sig),
+                    key=_subject_identity,
+                )
+                for p in sub_pools
+            ]
+            count = min(len(h) for h in hits)
+            for idx in range(count):
+                paired.append([h[idx] for h in hits])
+            for r, h in enumerate(hits):
+                drop = {id(x) for x in h[:count]}
+                sub_pools[r] = [x for x in sub_pools[r] if id(x) not in drop]
+
+    shared_subjs = sorted(
+        s
+        for s in set.intersection(
+            *({_subject_identity(x) for x in p} for p in pools)
+        )
+        if s != ("", "")
+    )
+    for subj in shared_subjs:
+        sub_pools = [
+            [x for x in p if _subject_identity(x) == subj] for p in pools
+        ]
+        for r in range(len(pools)):
+            pools[r] = [x for x in pools[r] if _subject_identity(x) != subj]
+        if len({len(sp) for sp in sub_pools}) > 1:
+            divergences.add(missing_tag)
+        _pull_sig(sub_pools)
+        if all(len(sp) == 1 for sp in sub_pools):
+            paired.append([sp[0] for sp in sub_pools])
+        elif any(sub_pools):
+            divergences.add(missing_tag)
+
+    if all(pools):
+        _pull_sig(pools)
+    if any(pools):
+        divergences.add(missing_tag)
+    return paired
+
+
+def _aligned_pairs(
+    details: List[Dict[str, Any]],
+    section: str,
+    field: str,
+    key_fn: Callable[[Dict[str, Any]], Tuple[Any, ...]],
+    missing_tag: str,
+    scaffolds: set[str],
+    divergences: set[str],
+    *,
+    is_cond: bool,
+) -> List[Tuple[Tuple[Any, ...], List[Dict[str, Any]]]]:
+    per_run: List[Dict[Tuple[Any, ...], List[Dict[str, Any]]]] = []
+    for d in details:
+        groups: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
+        for item in (d.get(section) or {}).get(field) or []:
+            if not isinstance(item, dict):
+                continue
+            groups.setdefault(key_fn(item), []).append(item)
+            scaf = (
+                _scaffold_fields(item)[0]
+                if is_cond
+                else item.get("scaffold_id")
+            )
+            if scaf:
+                scaffolds.add(str(scaf))
+        per_run.append(groups)
+
+    pairs: List[Tuple[Tuple[Any, ...], List[Dict[str, Any]]]] = []
+    for key in sorted({k for m in per_run for k in m}, key=repr):
+        if not all(key in m for m in per_run):
+            divergences.add(missing_tag)
+            continue
+        if len(details) < 2:
+            continue
+        aligned = _align_group(
+            [m[key] for m in per_run],
+            missing_tag,
+            lambda x: _config_sig(x, is_cond=is_cond),
+            divergences,
+        )
+        pairs.extend((key, group) for group in aligned)
+    return pairs
 
 
 class GcsSyncManager:
@@ -810,41 +1068,30 @@ class GcsSyncManager:
 
     def compare_runs(self, run_ids: List[str]) -> Dict[str, Any]:
         """Compare multiple runs, surfacing scaffold and run_shape diffs."""
-        details: List[Dict[str, Any]] = []
-        for rid in run_ids:
-            detail = self.get_run_detail(rid)
-            if detail is not None:
-                details.append(detail)
-
+        details = [d for rid in run_ids if (d := self.get_run_detail(rid))]
         loaded_ids = [str(d["run_id"]) for d in details]
         commits = {
             d.get("gbench_commit") for d in details if d.get("gbench_commit")
         }
         scaffolds: set[str] = set()
         divergences: set[str] = set()
+        if len(details) < len(run_ids):
+            divergences.add("missing_run")
         if len(commits) > 1:
             divergences.add("gbench_commit")
 
-        per_run_conds: List[Dict[Tuple[str, str, str], Dict[str, Any]]] = []
-        for d in details:
-            cond_map: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
-            for cond in (d.get("metadata") or {}).get("conditions") or []:
-                if not isinstance(cond, dict):
-                    continue
-                cond_map[_condition_key(cond)] = cond
-                scaf_id, _ = _scaffold_fields(cond)
-                if scaf_id:
-                    scaffolds.add(scaf_id)
-            per_run_conds.append(cond_map)
-
         scaffold_diffs: List[Dict[str, Any]] = []
-        for key in sorted({k for cm in per_run_conds for k in cm}):
-            if not all(key in cm for cm in per_run_conds):
-                divergences.add("missing_condition")
-                continue
-            if len(details) < 2:
-                continue
-            extracted = [_scaffold_fields(cm[key]) for cm in per_run_conds]
+        for key, conds in _aligned_pairs(
+            details,
+            "metadata",
+            "conditions",
+            _condition_key,
+            "missing_condition",
+            scaffolds,
+            divergences,
+            is_cond=True,
+        ):
+            extracted = [_scaffold_fields(c) for c in conds]
             scaf_ids = [s for s, _ in extracted]
             field_maps = [f for _, f in extracted]
             changed: Dict[str, Dict[str, Any]] = {}
@@ -859,31 +1106,21 @@ class GcsSyncManager:
                 scaffold_diffs.append(
                     {
                         "pillar": key[0],
-                        "model": key[1],
-                        "format": key[2],
                         "scaffold_ids": dict(zip(loaded_ids, scaf_ids)),
                         "fields": changed,
                     }
                 )
 
-        per_run_recs: List[Dict[Tuple[Any, ...], Dict[str, Any]]] = []
-        for d in details:
-            rec_map: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
-            for m in (d.get("summary") or {}).get("models") or []:
-                if not isinstance(m, dict):
-                    continue
-                rec_map[_record_key(m)] = m
-                if m.get("scaffold_id"):
-                    scaffolds.add(str(m["scaffold_id"]))
-            per_run_recs.append(rec_map)
-
-        for key in sorted({k for rm in per_run_recs for k in rm}, key=repr):
-            if not all(key in rm for rm in per_run_recs):
-                divergences.add("missing_record")
-                continue
-            if len(details) < 2:
-                continue
-            recs = [rm[key] for rm in per_run_recs]
+        for _key, recs in _aligned_pairs(
+            details,
+            "summary",
+            "models",
+            _record_key,
+            "missing_record",
+            scaffolds,
+            divergences,
+            is_cond=False,
+        ):
             rec_scafs = [
                 str(r["scaffold_id"]) if r.get("scaffold_id") else None
                 for r in recs
@@ -898,18 +1135,19 @@ class GcsSyncManager:
                 continue
             shape_dicts = [s for s in shapes if isinstance(s, dict)]
             for sk in sorted({k for sd in shape_dicts for k in sd}):
+                if sk in _UNCOMPARED_RUN_SHAPE_KEYS:
+                    continue
                 vals = [sd.get(sk) for sd in shape_dicts]
                 if any(v != vals[0] for v in vals[1:]):
                     divergences.add(sk)
 
-        comparable = (
-            len(details) >= 2
-            and len(scaffolds) >= 1
-            and len(divergences) == 0
-        )
         return {
             "runs": details,
-            "comparable": comparable,
+            "comparable": (
+                len(details) >= 2
+                and len(scaffolds) >= 1
+                and len(divergences) == 0
+            ),
             "scaffold_ids": sorted(scaffolds),
             "divergences": sorted(divergences),
             "scaffold_diffs": scaffold_diffs,

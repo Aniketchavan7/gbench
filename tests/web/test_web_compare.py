@@ -313,3 +313,358 @@ def test_existing_response_compatibility_via_api(tmp_path):
         assert body["comparable"] is True
         assert body["scaffold_ids"] == ["sc_eval_1", "sc_serv_1"]
         assert body["divergences"] == []
+
+
+def test_cross_model_comparison_with_identical_scaffolds_is_comparable(
+    tmp_path,
+):
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    model_a = "google/gemma-4-E4B-it"
+    model_b = "google/gemma-4-26B-A4B-it"
+
+    conds_a = [
+        _cond(
+            "serving",
+            "sc_serv_1",
+            model=model_a,
+            fmt="hf",
+            pinned={"load_shape": {"batch_sizes": [1, 32]}},
+        ),
+        _cond(
+            "evals",
+            "sc_eval_1",
+            model=model_a,
+            fmt="hf",
+            pinned={"decode": {"temperature": 0.0}},
+        ),
+    ]
+    conds_b = [
+        _cond(
+            "serving",
+            "sc_serv_1",
+            model=model_b,
+            fmt="remote-endpoint",
+            pinned={"load_shape": {"batch_sizes": [1, 32]}},
+        ),
+        _cond(
+            "evals",
+            "sc_eval_1",
+            model=model_b,
+            fmt="remote-endpoint",
+            pinned={"decode": {"temperature": 0.0}},
+        ),
+    ]
+    recs_a = [
+        {
+            **_eval_rec("mmlu", scaffold_id="sc_eval_1"),
+            "model_name": model_a,
+            "format": "hf",
+        },
+        {
+            "benchmark_type": "serving",
+            "model_name": model_a,
+            "format": "hf",
+            "campaign": "chat-like",
+            "multimodal": False,
+            "batch_size": 32,
+            "run_shape": {"batch_size": 32},
+        },
+    ]
+    recs_b = [
+        {
+            **_eval_rec("mmlu", scaffold_id="sc_eval_1"),
+            "model_name": model_b,
+            "format": "remote-endpoint",
+        },
+        {
+            "benchmark_type": "serving",
+            "model_name": model_b,
+            "format": "remote-endpoint",
+            "campaign": "chat-like",
+            "multimodal": False,
+            "batch_size": 32,
+            "run_shape": {"batch_size": 32},
+        },
+    ]
+
+    _write_run(res_dir, "04-12-010000", conditions=conds_a, models=recs_a)
+    _write_run(res_dir, "04-12-020000", conditions=conds_b, models=recs_b)
+
+    res = mgr.compare_runs(["04-12-010000", "04-12-020000"])
+    assert res["comparable"] is True
+    assert res["divergences"] == []
+    assert res["scaffold_ids"] == ["sc_eval_1", "sc_serv_1"]
+    assert res["scaffold_diffs"] == []
+
+    # Genuine config difference between models must still be detected
+    conds_b_diff = [
+        conds_b[0],
+        _cond(
+            "evals",
+            "sc_eval_2",
+            model=model_b,
+            fmt="remote-endpoint",
+            pinned={"decode": {"temperature": 0.7}},
+        ),
+    ]
+    _write_run(
+        res_dir, "04-12-030000", conditions=conds_b_diff, models=recs_b
+    )
+    res_diff = mgr.compare_runs(["04-12-010000", "04-12-030000"])
+    assert res_diff["comparable"] is False
+    assert {"scaffold_id", "decode"} <= set(res_diff["divergences"])
+    assert res_diff["scaffold_diffs"][0]["pillar"] == "evals"
+    assert res_diff["scaffold_diffs"][0]["fields"]["decode"] == {
+        "baseline": {"temperature": 0.0},
+        "candidate": {"temperature": 0.7},
+    }
+
+
+def test_cross_model_evals_ignores_served_model_id_in_run_shape(tmp_path):
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    conds_a = [_cond("evals", "sc_eval_1", model="google/gemma-4-E4B-it")]
+    conds_b = [_cond("evals", "sc_eval_1", model="google/gemma-4-26B-A4B-it")]
+    recs_a = [
+        _eval_rec(
+            "mmlu",
+            run_shape={
+                "temperature": 0.0,
+                "max_output_tokens": 16384,
+                "served_model_id": "google/gemma-4-E4B-it",
+            },
+        )
+    ]
+    recs_b = [
+        {
+            **_eval_rec(
+                "mmlu",
+                run_shape={
+                    "temperature": 0.0,
+                    "max_output_tokens": 16384,
+                    "served_model_id": "google/gemma-4-26B-A4B-it",
+                },
+            ),
+            "model_name": "google/gemma-4-26B-A4B-it",
+        }
+    ]
+    _write_run(res_dir, "04-12-010000", conditions=conds_a, models=recs_a)
+    _write_run(res_dir, "04-12-020000", conditions=conds_b, models=recs_b)
+
+    res = mgr.compare_runs(["04-12-010000", "04-12-020000"])
+    assert res["comparable"] is True
+    assert res["divergences"] == []
+
+    # Other run_shape keys still trigger divergence on cross-model runs
+    recs_b_diff = [
+        {
+            **recs_b[0],
+            "run_shape": {
+                **recs_b[0]["run_shape"],
+                "max_output_tokens": 8192,
+            },
+        }
+    ]
+    _write_run(res_dir, "04-12-030000", conditions=conds_b, models=recs_b_diff)
+    res_diff = mgr.compare_runs(["04-12-010000", "04-12-030000"])
+    assert res_diff["comparable"] is False
+    assert "max_output_tokens" in res_diff["divergences"]
+
+
+def test_throughput_sweeps_distinguish_lengths_with_na_batch_size(tmp_path):
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    conds = [_cond("throughput", "sc_tp_1")]
+    recs_a = [
+        {
+            "benchmark_type": "throughput",
+            "model": "gemma-4-E4B-it",
+            "batch_size": "N/A",
+            "input_length": 128,
+            "output_length": 128,
+            "scaffold_id": "sc_tp_1",
+        },
+        {
+            "benchmark_type": "throughput",
+            "model": "gemma-4-E4B-it",
+            "batch_size": "N/A",
+            "input_length": 512,
+            "output_length": 256,
+            "scaffold_id": "sc_tp_1",
+        },
+        {
+            "benchmark_type": "throughput_multimodal",
+            "model": "gemma-4-E4B-it",
+            "multimodal": True,
+            "batch_size": "N/A",
+            "input_length": 1152,
+            "input_length_nominal": 128,
+            "output_length": 128,
+            "scaffold_id": "sc_tp_1",
+        },
+    ]
+    recs_b = [
+        {**recs_a[0], "model": "gemma-4-26B-A4B-it"},
+        {**recs_a[1], "model": "gemma-4-26B-A4B-it"},
+        {
+            **recs_a[2],
+            "model": "gemma-4-26B-A4B-it",
+            "input_length": 1088,
+        },
+    ]
+    _write_run(res_dir, "04-12-010000", conditions=conds, models=recs_a)
+    _write_run(res_dir, "04-12-020000", conditions=conds, models=recs_b)
+
+    res = mgr.compare_runs(["04-12-010000", "04-12-020000"])
+    assert res["comparable"] is True
+    assert res["divergences"] == []
+
+    # Dropping one (input_length, output_length) point must not collide
+    _write_run(
+        res_dir,
+        "04-12-030000",
+        conditions=conds,
+        models=[recs_b[0], recs_b[2]],
+    )
+    res_missing = mgr.compare_runs(["04-12-010000", "04-12-030000"])
+    assert res_missing["comparable"] is False
+    assert "missing_record" in res_missing["divergences"]
+
+
+def test_multi_model_single_run_preserves_all_conditions_and_records(tmp_path):
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    m1 = "google/gemma-4-E4B-it"
+    m2 = "google/gemma-4-26B-A4B-it"
+    cond_1 = _cond("evals", "sc_eval_1", model=m1, fmt="hf")
+    cond_2 = _cond("evals", "sc_eval_2", model=m2, fmt="hf")
+    rec_1 = {
+        **_eval_rec("mmlu", scaffold_id="sc_eval_1"),
+        "model_name": m1,
+    }
+    rec_2 = {
+        **_eval_rec("mmlu", scaffold_id="sc_eval_2"),
+        "model_name": m2,
+    }
+
+    _write_run(
+        res_dir,
+        "04-12-010000",
+        conditions=[cond_1, cond_2],
+        models=[rec_1, rec_2],
+    )
+    _write_run(
+        res_dir,
+        "04-12-020000",
+        conditions=[cond_2, cond_1],
+        models=[rec_2, rec_1],
+    )
+    res_ok = mgr.compare_runs(["04-12-010000", "04-12-020000"])
+    assert res_ok["comparable"] is True
+    assert res_ok["divergences"] == []
+
+    # Comparing a 2-model run vs a 1-model run must surface missing entries
+    _write_run(res_dir, "04-12-030000", conditions=[cond_2], models=[rec_2])
+    res_partial = mgr.compare_runs(["04-12-010000", "04-12-030000"])
+    assert res_partial["comparable"] is False
+    assert {"missing_condition", "missing_record"} <= set(
+        res_partial["divergences"]
+    )
+
+
+def test_three_run_comparison_missing_run_and_ordering_symmetry(tmp_path):
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    cond_ok = [
+        _cond("evals", "sc_eval_1", pinned={"decode": {"temperature": 0.0}})
+    ]
+    cond_diff = [
+        _cond("evals", "sc_eval_2", pinned={"decode": {"temperature": 0.6}})
+    ]
+    rec_ok = [_eval_rec("mmlu", scaffold_id="sc_eval_1")]
+    rec_diff = [_eval_rec("mmlu", scaffold_id="sc_eval_2")]
+
+    _write_run(res_dir, "04-12-010000", conditions=cond_ok, models=rec_ok)
+    _write_run(res_dir, "04-12-020000", conditions=cond_ok, models=rec_ok)
+    _write_run(res_dir, "04-12-030000", conditions=cond_ok, models=rec_ok)
+    _write_run(res_dir, "04-12-040000", conditions=cond_diff, models=rec_diff)
+
+    res_three = mgr.compare_runs(
+        ["04-12-010000", "04-12-020000", "04-12-030000"]
+    )
+    assert res_three["comparable"] is True
+    assert res_three["divergences"] == []
+
+    # Missing third run must invalidate comparability rather than drop silently
+    res_missing_run = mgr.compare_runs(
+        ["04-12-010000", "04-12-020000", "04-12-999999"]
+    )
+    assert res_missing_run["comparable"] is False
+    assert "missing_run" in res_missing_run["divergences"]
+
+    fwd = mgr.compare_runs(["04-12-010000", "04-12-020000", "04-12-040000"])
+    rev = mgr.compare_runs(["04-12-040000", "04-12-020000", "04-12-010000"])
+    assert fwd["comparable"] is False
+    assert rev["comparable"] is False
+    assert fwd["divergences"] == rev["divergences"]
+    assert fwd["scaffold_diffs"][0]["scaffold_ids"] == {
+        "04-12-010000": "sc_eval_1",
+        "04-12-020000": "sc_eval_1",
+        "04-12-040000": "sc_eval_2",
+    }
+
+
+def test_scaffold_diff_edge_cases_and_api_contract(tmp_path):
+    res_dir = tmp_path / "results"
+    db = JobDatabase(tmp_path / "jobs.db")
+    qm = QueueManager(db=db, gpu_detector=lambda: [GpuInfo(0, "L4", 24.0)])
+    mgr = GcsSyncManager(results_dir=res_dir, db=db)
+
+    # Different scaffold_id with identical pinned fields vs same id w/ diff
+    _write_run(
+        res_dir,
+        "04-12-010000",
+        conditions=[
+            _cond("evals", "sc_eval_1", pinned={"decode": {"temp": 0.0}}),
+            _cond("golden", "sc_gold_a"),
+        ],
+        models=[_eval_rec("mmlu", scaffold_id="sc_eval_1")],
+    )
+    _write_run(
+        res_dir,
+        "04-12-020000",
+        conditions=[
+            _cond("evals", "sc_eval_1", pinned={"decode": {"temp": 0.5}}),
+            _cond("golden", "sc_gold_b"),
+        ],
+        models=[_eval_rec("mmlu", scaffold_id="sc_eval_1")],
+    )
+
+    app = create_app(
+        db=db,
+        queue_manager=qm,
+        artifact_manager=mgr,
+        results_dir=res_dir,
+        auth_token="test-token-123456",
+    )
+    client = TestClient(app)
+    with client:
+        resp = client.get(
+            "/api/runs/compare?run_ids=04-12-010000,04-12-020000",
+            headers={"Authorization": "Bearer test-token-123456"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["comparable"] is False
+        assert {"scaffold_id", "decode"} <= set(body["divergences"])
+        diffs = {d["pillar"]: d for d in body["scaffold_diffs"]}
+        assert diffs["evals"]["fields"]["decode"] == {
+            "baseline": {"temp": 0.0},
+            "candidate": {"temp": 0.5},
+        }
+        assert diffs["golden"]["fields"] == {}
+        assert diffs["golden"]["scaffold_ids"] == {
+            "04-12-010000": "sc_gold_a",
+            "04-12-020000": "sc_gold_b",
+        }
