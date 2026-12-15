@@ -617,9 +617,17 @@ def test_three_run_comparison_missing_run_and_ordering_symmetry(tmp_path):
 
 def test_scaffold_diff_edge_cases_and_api_contract(tmp_path):
     res_dir = tmp_path / "results"
+    res_dir.mkdir(parents=True, exist_ok=True)
     db = JobDatabase(tmp_path / "jobs.db")
-    qm = QueueManager(db=db, gpu_detector=lambda: [GpuInfo(0, "L4", 24.0)])
     mgr = GcsSyncManager(results_dir=res_dir, db=db)
+    qm = QueueManager(
+        db=db,
+        results_dir=res_dir,
+        gpu_provider=lambda: [GpuInfo(0, "L4", 24.0, 24.0, ())],
+        port_checker=lambda _p: True,
+        process_cmd_prefix=["python", "-c", "print('ok')"],
+        gcs_sync=mgr,
+    )
 
     # Different scaffold_id with identical pinned fields vs same id w/ diff
     _write_run(
@@ -642,17 +650,19 @@ def test_scaffold_diff_edge_cases_and_api_contract(tmp_path):
     )
 
     app = create_app(
+        results_dir=res_dir,
         db=db,
         queue_manager=qm,
-        artifact_manager=mgr,
-        results_dir=res_dir,
-        auth_token="test-token-123456",
+        gcs_sync=mgr,
+        auth_token="bootstrap-secret-token-1234567890",
     )
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
     with client:
         resp = client.get(
             "/api/runs/compare?run_ids=04-12-010000,04-12-020000",
-            headers={"Authorization": "Bearer test-token-123456"},
+            headers={
+                "Authorization": "Bearer bootstrap-secret-token-1234567890"
+            },
         )
         assert resp.status_code == 200
         body = resp.json()
