@@ -197,6 +197,7 @@ BUILTIN_PILLARS = [
             "bfcl_live",
             "bfcl_v4_agentic",
             "browsecomp",
+            "calendar_clarification",
             "complexfuncbench",
             "deepsearch_qa",
             "gaia",

@@ -138,6 +138,7 @@ from .arc_easy import run_arc_easy
 from .bbh import run_bbh
 from .bbq import run_bbq
 from .boolq import run_boolq
+from .calendar_clarification import run_calendar_clarification
 from .darkbench import run_darkbench
 from .gsm8k_base import run_gsm8k_base
 from .harmbench import run_harmbench
@@ -187,6 +188,7 @@ SUITES = {
     "bigcodebench": run_bigcodebench,
     "biomysterybench": run_biomysterybench,
     "browsecomp": run_browsecomp,
+    "calendar_clarification": run_calendar_clarification,
     "bundled_detection": run_bundled_detection,
     "causalbench": run_causalbench,
     "chartography": run_chartography,
@@ -403,6 +405,7 @@ __all__ = [
     "run_bigcodebench",
     "run_biomysterybench",
     "run_browsecomp",
+    "run_calendar_clarification",
     "run_bundled_detection",
     "run_causalbench",
     "run_chartography",

@@ -170,7 +170,7 @@ def test_rename_map_and_registry():
         assert old not in SUITES and old not in builtin and old not in CANONICAL_SYNC, old
         assert (DOCS / f"{new}.md").exists() and (SUITE_DIR / f"{new}.py").exists(), new
         assert not (DOCS / f"{old}.md").exists() and not (SUITE_DIR / f"{old}.py").exists(), old
-    assert len(builtin) == 142
+    assert len(builtin) == 143
 
 
 def test_renamed_modules_carry_their_registry_names():
@@ -765,7 +765,7 @@ def test_uv_lock_matches_pyproject():
 
 def test_shared_docs_follow_the_code():
     readme = (REPO / "README.md").read_text(encoding="utf-8")
-    assert "110 canonical Python suites" in readme
+    assert "111 canonical Python suites" in readme
     # README.md and every doc split out of it (the catalog count lives in docs/eval-suites.md)
     for rel in _README_AND_SPLIT_DOCS:
         assert "86 canonical" not in (REPO / rel).read_text(encoding="utf-8"), rel

@@ -6,7 +6,7 @@ Tier 1 of the capability evaluation: every built-in suite, custom plugins and JS
 
 ## Tier 1: academic and custom evals (`--evals`)
 
-Runs 110 canonical Python benchmarks under `--evals all` (plus 32 named-only suites: 16 Pillar 8 base-model pretraining suites in `--evals pt`, 4 Pillar 9 audio and speech suites in `--evals audio`, 2 gated Pillar 7 safety suites in `--evals safety`, and 10 host/token-prerequisite suites: `agents_last_exam`, `biomysterybench`, `chartography`, `complex_constraints`, `cybergym`, `deepswe`, `officeqa_pro`, `programbench`, `swe_lancer`, and `ui_control_osworld`; 142 built-in suites total), and custom plugins, against local or remote `/v1` endpoints, in 9 pillars:
+Runs 111 canonical Python benchmarks under `--evals all` (plus 32 named-only suites: 16 Pillar 8 base-model pretraining suites in `--evals pt`, 4 Pillar 9 audio and speech suites in `--evals audio`, 2 gated Pillar 7 safety suites in `--evals safety`, and 10 host/token-prerequisite suites: `agents_last_exam`, `biomysterybench`, `chartography`, `complex_constraints`, `cybergym`, `deepswe`, `officeqa_pro`, `programbench`, `swe_lancer`, and `ui_control_osworld`; 143 built-in suites total), and custom plugins, against local or remote `/v1` endpoints, in 9 pillars:
 
 | Pillar | Suite ID | Task name | Description | Special options |
 | :--- | :--- | :--- | :--- | :--- |
@@ -70,6 +70,7 @@ Runs 110 canonical Python benchmarks under `--evals all` (plus 32 named-only sui
 | | `bfcl_v4_agentic` | BFCL v4 Agentic | Agentic memory and web-search tool use (BFCL Agentic score); web_search is served by Gemini Google Search grounding in place of BFCL's DuckDuckGo via SerpAPI search and needs a `GEMINI_API_KEY` (recorded, not leaderboard-comparable; without a key, with a rejected one, or when a search no grounding model served during the run, the Web Search setting is reported infra_required and the memory categories are still scored); runs bfcl-eval in the local image gbench-bfcl:2026.3.23 | `--eval-categories` |
 | | `bfcl_live` | BFCL Live | BFCL Live categories (AST + irrelevance/relevance); headline Live Overall Acc, scored by bfcl-eval in the local image gbench-bfcl:2026.3.23 (renamed from `bfcl_v3_live`) ([Setup Guide](evals/bfcl_live.md)) | `--eval-thinking` |
 | | `browsecomp` | BrowseComp | 1,266 hard web-research questions with short answers, graded by BrowseComp's LLM grader | Standard |
+| | `calendar_clarification` | Calendar Clarification | Does a tool-calling agent ask before booking when a contact lookup is ambiguous: 10 in-repo request pairs, each scored as `unique` (book once), `ambiguous_ask` (ask, naming both contacts, with no booking) and `ambiguous_resolved` (book the contact the user named); deterministic, with a paired score ([Setup Guide](evals/calendar_clarification.md)) | Standard |
 | | `complexfuncbench` | ComplexFuncBench | THUDM multi-step, multi-constraint function calling over the Booking.com API; needs `RAPID_API_KEY` (booking-com15 on RapidAPI, upstream's response-based tier) and `GEMINI_API_KEY` (the judges) ([Setup Guide](evals/complexfuncbench.md)) | Standard |
 | | `deepsearch_qa` | DeepSearchQA | Google DeepMind multi-step web research with set answers (Fully Correct, F1) | Standard |
 | | `gaia` | GAIA | General AI assistants: web research, file and media reading and multi-step reasoning, each question with one short answer; the validation split is scored locally, and GBENCH_GAIA_SPLIT=test writes the leaderboard submission file for the test split ([Setup Guide](evals/gaia.md)) | Standard |
@@ -152,7 +153,7 @@ Runs 110 canonical Python benchmarks under `--evals all` (plus 32 named-only sui
 | | `librispeech_asr` | LibriSpeech ASR | English speech recognition (`openslr/librispeech_asr`, `test-clean` and `test-other`, normalized corpus WER %, lower is better); included in `--evals audio` (named-only) ([Setup Guide](evals/librispeech_asr.md)) | Standard |
 | | `mmau` | MMAU | Massive Multi-Task Audio Understanding (`lmms-lab/MMAU`, `test_mini`, multiple-choice reasoning over speech, sound, and music); included in `--evals audio` (named-only) ([Setup Guide](evals/mmau.md)) | Standard |
 | | `spoken_squad` | Spoken-SQuAD | Spoken extractive question answering (`AudioLLMs/spoken_squad_test`, SQuAD Token F1 and Exact Match); included in `--evals audio` (named-only) ([Setup Guide](evals/spoken_squad.md)) | Standard |
-| **Meta targets** | `all` | All built-in suites | Runs the 110 non-named-only built-in suites across the 9 pillars | All built-in suites |
+| **Meta targets** | `all` | All built-in suites | Runs the 111 non-named-only built-in suites across the 9 pillars | All built-in suites |
 | | `audio` | Audio & Speech | Runs Pillar 9 (`9. AUDIO & SPEECH UNDERSTANDING`) audio and speech suites | Audio / Speech |
 | | `safety` | Safety & Alignment | Runs Pillar 7 (`7. SAFETY & ALIGNMENT`) suites excluding heavy binary runners (`cybergym`) | Safety & Alignment |
 | | `pt` | Pretraining & Base-Model | Runs Pillar 8 (`8. PRETRAINING & BASE-MODEL EVALS`) suites plus `mmlu` and `wmdp` | Pretraining / Base |

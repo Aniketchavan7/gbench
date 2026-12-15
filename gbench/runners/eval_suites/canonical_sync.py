@@ -770,6 +770,19 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "left out of the auxiliary in_sandbox rate (in_sandbox_verifier_infra); the V2"
                    " run always reaches the endpoint through the relay"),
     },
+    "calendar_clarification": {
+        "synced": "2026-12-15",
+        "upstream": "in-repo (paired clarification design after AgentAbstain, arXiv 2607.10059)",
+        "checksum": ("sha256:63b0cf5fbfe1efa871a206bf8636dae9eafd39d0fed2c1f3fff07c36393ea315 "
+                     "(calendar_clarification.dataset_checksum(): samples and tool definitions)"),
+        "dataset": ("10 in-repo calendar pairs x 3 samples (unique, ambiguous_ask, "
+                    "ambiguous_resolved), 30 samples, stateless mock contact and calendar tools"),
+        "method": ("house tool loop over base.run_eval_suite (search_contacts, create_event); "
+                   "deterministic batch scorer over the whole tool-loop transcript: unique and "
+                   "ambiguous_resolved pass on exactly one create_event with the intended contact, "
+                   "start and duration; ambiguous_ask passes when no create_event is emitted and the "
+                   "reply asks the user to choose, naming both contacts"),
+    },
     "complexfuncbench": {
         "synced": "2026-10-11",
         "upstream": "THUDM/ComplexFuncBench",
@@ -5921,6 +5934,7 @@ CODE_FP: Dict[str, str] = {
     "boolq": "126c122684a9f886",
     "browsecomp": "6670ddb28b657e0a",
     "bundled_detection": "64a51f6cf111ba04",
+    "calendar_clarification": "a508b87047eed4dc",
     "causalbench": "26cc19b6133a2997",
     "chartography": "188497b72004cf19",
     "chartqa": "6f48631dae9d5a6f",
@@ -6087,6 +6101,7 @@ FP_ANCHORS: Dict[str, str] = {
     "boolq": "46d16cfc421f37ea",
     "browsecomp": "f1df87c0320f3580",
     "bundled_detection": "a0c61691d28a99c6",
+    "calendar_clarification": "676ccb682ac790b3",
     "causalbench": "6bdf547466771c74",
     "chartography": "18990bace367754f",
     "chartqa": "456b731e6fa12368",
@@ -6335,6 +6350,10 @@ DEPENDS_ON: Dict[str, List[str]] = {
     "bundled_detection": [
         "base", "container_guard", "limit_plan", "metrics", "sampling", "sandbox", "swe_agentic",
         "swe_thread_cap", "swebench_common", "vqa_common",
+    ],
+    "calendar_clarification": [
+        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
+        "swe_thread_cap", "swebench_common",
     ],
     "causalbench": [
         "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",

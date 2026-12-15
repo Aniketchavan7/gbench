@@ -126,6 +126,7 @@ SUITE_LICENSES: Dict[str, SuiteLicenseInfo] = {
     "bfcl_live": _lic("apache-2.0", "permissive"),
     "bfcl_v4_agentic": _lic("apache-2.0", "permissive"),
     "browsecomp": _lic("apache-2.0", "permissive"),
+    "calendar_clarification": _lic("apache-2.0", "permissive"),
     "complexfuncbench": _lic("apache-2.0", "permissive"),
     "deepsearch_qa": _lic("apache-2.0", "permissive"),
     "gaia": _lic("undeclared", "undeclared", gated=True),

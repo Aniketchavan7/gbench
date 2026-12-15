@@ -1,6 +1,6 @@
 # Preflight, smoke test and parallel suites
 
-Three flags for running a large sweep (all 110 `--evals all` suites, or any `--evals` selection)
+Three flags for running a large sweep (all 111 `--evals all` suites, or any `--evals` selection)
 against one served model:
 
 | Flag | What it does | Calls the model | Typical wall time |

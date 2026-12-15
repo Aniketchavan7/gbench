@@ -143,7 +143,7 @@ def test_advanced_safety_suites_membership_and_totals():
     assert "mhj" in E.NAMED_ONLY_SUITES
     assert "mhj" not in all_suites
     assert len(E.BUILTIN_PILLARS) == 9
-    assert len(all_suites) == 110
+    assert len(all_suites) == 111
     assert len(E.NAMED_ONLY_SUITES) == 32
 
 
