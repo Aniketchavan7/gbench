@@ -19,6 +19,7 @@ over-budgeted: refused as over-context against a window it fits, or clamped hard
 """
 
 import types
+from unittest import mock
 
 import pytest
 
@@ -95,3 +96,57 @@ def test_a_declared_count_without_a_recorded_source_says_config():
     model = types.SimpleNamespace(vision_tokens_per_image=MODEL_TOKENS,
                                   vision_tokens_source=None)
     assert evals._image_soft_tokens_knobs(model)["image_soft_tokens_source"] == "config"
+
+
+def test_the_env_override_wins_over_the_models_count(knobs, monkeypatch):
+    """`GBENCH_IMAGE_SOFT_TOKENS` is the operator's override: it beats the model's own count."""
+    monkeypatch.setenv("GBENCH_IMAGE_SOFT_TOKENS", "640")
+    knobs["image_soft_tokens"] = MODEL_TOKENS
+    knobs["image_soft_tokens_source"] = "processor"
+
+    assert base._image_soft_tokens() == 640
+    assert base._image_soft_tokens_source() == "env"
+    assert base._media_soft_tokens(1, 0) == 640
+
+
+def test_the_env_override_is_reported_as_env_with_no_model_count(knobs, monkeypatch):
+    """It used to be reported as "default" whenever the model declared no count."""
+    monkeypatch.setenv("GBENCH_IMAGE_SOFT_TOKENS", "640")
+    assert base._image_soft_tokens() == 640
+    assert base._image_soft_tokens_source() == "env"
+
+
+def test_an_unset_or_unusable_env_var_leaves_the_model_count_alone(knobs, monkeypatch):
+    knobs["image_soft_tokens"] = MODEL_TOKENS
+    knobs["image_soft_tokens_source"] = "processor"
+    for raw in ("", "   ", "not-a-number", "0", "-5"):
+        monkeypatch.setenv("GBENCH_IMAGE_SOFT_TOKENS", raw)
+        assert base._image_soft_tokens() == MODEL_TOKENS, raw
+        assert base._image_soft_tokens_source() == "processor", raw
+
+
+def test_a_run_records_the_image_budget_and_its_source(knobs, monkeypatch):
+    """A result whose samples carry an image records the count used and where it came from."""
+    monkeypatch.setenv("GBENCH_IMAGE_SOFT_TOKENS", "640")
+    knobs["image_soft_tokens"] = MODEL_TOKENS
+    knobs["image_soft_tokens_source"] = "processor"
+    samples = [(_image_msg(), "gold", {"category": "c"})]
+
+    async def _send(**kwargs):
+        return base.Reply(text="an image", tool_calls=None, finish_reason="stop",
+                          completion_tokens=2)
+
+    with mock.patch.object(base, "_send_single_request", side_effect=_send):
+        res = base.run_eval_suite(eval_name="unit_vision", model_name="m",
+                                  base_url="http://x", concurrency=1, samples=samples,
+                                  eval_fn=lambda reply, gold: True)
+    assert res["media_soft_token_budget"]["image"] == 640
+    assert res["media_soft_token_budget"]["image_source"] == "env"
+
+
+def test_a_count_with_no_recorded_source_reads_as_config(knobs, monkeypatch):
+    """The four sources are env, config, processor and default: never a fifth name."""
+    monkeypatch.delenv("GBENCH_IMAGE_SOFT_TOKENS", raising=False)
+    knobs["image_soft_tokens"] = MODEL_TOKENS
+    assert base._image_soft_tokens() == MODEL_TOKENS
+    assert base._image_soft_tokens_source() == "config"

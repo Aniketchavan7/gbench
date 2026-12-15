@@ -1153,6 +1153,11 @@ class EvalsBenchmarkRunner:
                     for name in evals_to_run]
             base_url = f"http://127.0.0.1:{serving_runner.server_port}/v1"
 
+        # The image budget is a per-run knob: remember what was there so the finally below can
+        # put it back. An in-process caller (a sweep, a test) must not budget its next model with
+        # the count this one declared.
+        previous_image_knobs = {name: base_mod._RUN_KNOBS.get(name)
+                                for name in ("image_soft_tokens", "image_soft_tokens_source")}
         try:
             # For local prompt counting when the server has no /tokenize endpoint: the tokenizer
             # the server itself uses (its HF id, not a GGUF file path or an Ollama tag).
@@ -1348,6 +1353,12 @@ class EvalsBenchmarkRunner:
                     # logs) never went through gbench's writers: redact them now.
                     self._redact_results_dir()
         finally:
+            # Restore the image budget the run found: it belongs to the model this run served.
+            for name, previous in previous_image_knobs.items():
+                if previous is None:
+                    base_mod._RUN_KNOBS.pop(name, None)
+                else:
+                    base_mod._RUN_KNOBS[name] = previous
             if serving_runner is not None:
                 logger.info("Cleaning up local vLLM server after evals...")
                 serving_runner._cleanup_server()

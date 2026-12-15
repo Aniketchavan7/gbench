@@ -2705,13 +2705,34 @@ def _count_tokens(text: str) -> Optional[int]:
         return None
 
 
+def _env_positive_int(name: str) -> Optional[int]:
+    """A positive integer from the environment, or None when unset, empty or not one.
+
+    Read when it is used, not only at import: an operator override set for one run (or one test)
+    applies to that run, and an unset variable leaves the caller's own precedence alone.
+    """
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return None
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        logger.warning("%s=%r is not an integer; ignoring it", name, raw)
+        return None
+    if value <= 0:
+        logger.warning("%s=%r is not a positive count; ignoring it", name, raw)
+        return None
+    return value
+
+
 #: A whole image is a fixed, small number of soft tokens, not a function of its base64 length.
 #: Counting the payload as text made a 2 MB document page look like ~2.9 MILLION tokens and
 #: blocked the request as over-context: on the 2026-08-17 run that silently dropped 56 requests
 #: across 10 vision/long-context suites (omnidocbench 9/20, screenspot 9/20, mrcr 7/20, ...).
-#: This is the fallback, gemma-4's maximum per image: the served model's own count replaces it
-#: whenever it declares one (run knob ``image_soft_tokens``, see `_image_soft_tokens`).
-IMAGE_SOFT_TOKENS = int(os.environ.get("GBENCH_IMAGE_SOFT_TOKENS", "1120"))
+#: The default, gemma-4's maximum per image. `GBENCH_IMAGE_SOFT_TOKENS` overrides it for the
+#: whole process (the operator's override) and the served model's own count overrides it for one
+#: run (run knob ``image_soft_tokens``); see `_image_soft_tokens` for the order.
+IMAGE_SOFT_TOKENS = _env_positive_int("GBENCH_IMAGE_SOFT_TOKENS") or 1120
 
 _IMAGE_PART_TYPES = ("image_url", "image", "input_image")
 
@@ -2732,13 +2753,19 @@ _VIDEO_PART_TYPES = ("video_url",)
 
 
 def _image_soft_tokens() -> int:
-    """Per-image soft-token budget: the served model's own count when it declares one.
+    """Per-image soft-token budget, in precedence order (docs/evals/env-knobs.md).
 
-    ``set_run_knobs(image_soft_tokens=...)`` records the model's ``vision_tokens_per_image``
-    (read from its config keys or its processor config, the same count the serving and stress
-    pillars use), so an image-heavy prompt is budgeted for the model under test instead of
-    gemma-4's maximum. Falls back to `IMAGE_SOFT_TOKENS` when the model declares none.
+    1. `GBENCH_IMAGE_SOFT_TOKENS`, when it is set to a positive integer: the operator's override
+       of the whole process, which wins over anything the model declares.
+    2. The served model's own ``vision_tokens_per_image`` (run knob ``image_soft_tokens``, set by
+       the eval runner from the model's config keys or its processor config, the same count the
+       serving and stress pillars use), so an image-heavy prompt is budgeted for the model under
+       test instead of gemma-4's maximum.
+    3. `IMAGE_SOFT_TOKENS`, gemma-4's maximum, when the model declares none.
     """
+    env = _env_positive_int("GBENCH_IMAGE_SOFT_TOKENS")
+    if env is not None:
+        return env
     value = get_run_knob("image_soft_tokens")
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
@@ -2746,10 +2773,18 @@ def _image_soft_tokens() -> int:
 
 
 def _image_soft_tokens_source() -> str:
-    """Where the image budget came from: the model's own count, or the module default."""
+    """Where the image budget came from: "env", "config", "processor" or "default".
+
+    The four values are the precedence order's own names, the same four the canonical-sync note
+    for `base` lists: the operator's env override, the model's count from its config keys, the
+    model's count from its processor config, and the module default. A knob set without a
+    recorded source is the model's config, which is where a declared count is read from.
+    """
+    if _env_positive_int("GBENCH_IMAGE_SOFT_TOKENS") is not None:
+        return "env"
     value = get_run_knob("image_soft_tokens")
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return str(get_run_knob("image_soft_tokens_source") or "model")
+        return str(get_run_knob("image_soft_tokens_source") or "config")
     return "default"
 
 

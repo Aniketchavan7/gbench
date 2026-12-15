@@ -5113,7 +5113,7 @@ SHARED_SYNC: Dict[str, Dict[str, str]] = {
                                 "parts via Audio(decode=False)), 0.1 s silent WAV capability "
                                 "probe failing closed with infra_required, and deterministic "
                                 "WER, CER, and SQuAD Token F1/EM scorers")},
-    "base": {"synced": "2026-10-22",
+    "base": {"synced": "2026-12-15",
              "method": ("the eval engine every native suite runs through (run_eval_suite): "
                         "requests, sampling and token budgets, answer handling, the Gemini judge "
                         "cascade, harness-error accounting, attempts and shards; code "
@@ -5123,7 +5123,13 @@ SHARED_SYNC: Dict[str, Dict[str, str]] = {
                         "400s retried with a lower max_tokens; a reply at a max_tokens a retry "
                         "lowered is not counted at the official cap; a refused return_token_ids "
                         "field is retried without it; the sample-meta identity keys are not sent "
-                        "as request fields (SAMPLE_META_BOOKKEEPING_KEYS)")},
+                        "as request fields (SAMPLE_META_BOOKKEEPING_KEYS)"
+                        "; 2026-12-15: an image is budgeted with the served model's own "
+                        "vision_tokens_per_image (GBENCH_IMAGE_SOFT_TOKENS when the operator sets "
+                        "it, then the model's count, then the 1120 default), so an image-heavy "
+                        "prompt can now fit a window it was refused against, and a clamped "
+                        "max_tokens can be larger: media_soft_token_budget records the count and "
+                        "its source (env / config / processor / default)")},
     "limit_plan": {"synced": "2026-10-09.2",
                    "method": ("the --eval-limit plan every suite logs at its start and records as "
                               "eval_limit_plan (samples, per-setting counts, attempts per sample, "
@@ -5269,8 +5275,6 @@ _INFRA_MODULES = frozenset({"__init__", "canonical_sync", "loader"})
 VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
     'acebench': {"code_fp": '8877be3eaf780809',
         "reason": 'packaging path move only: moved to gbench/third_party/eval_suites with LICENSE; no request or score changes'},
-    'base': {"code_fp": '6bfadf7ed2a88c08',
-        "reason": 'declare GBENCH_AUDIO_MAX_DURATION_S in RUN_SHAPING_GLOBAL_ENV and GBENCH_FLEURS_LANGS in RUN_SHAPING_SUITE_ENV for new Pillar 9 audio suites; no existing suite requests, grades, or scores change'},
     'gemini_relay': {"code_fp": '0385a4617d19c148',
         "reason": 'policy enforcement only: require gemini-* model prefix on native /v1beta/models/<model> relay routes; no Gemini request or verdict changes'},
     'search_tool': {"code_fp": '965649ec379f3ff2',
@@ -5905,7 +5909,7 @@ CODE_FP: Dict[str, str] = {
     "arc_easy": "aaca307d6dc1363e",
     "audio_common": "5c97079bd014b03b",
     "babyvision": "1cac62bd81373b8b",
-    "base": "6bfadf7ed2a88c08",
+    "base": "b50d229a0e1cd3e8",
     "bbh": "c1f93d381c3c67a9",
     "bbq": "dcd7e170a041a3ca",
     "beam_128k": "d81703aef5ab872a",
@@ -6071,7 +6075,7 @@ FP_ANCHORS: Dict[str, str] = {
     "arc_easy": "7bfbd3acfc5601b6",
     "audio_common": "a6a20f4cc8aefda0",
     "babyvision": "47c7a071d798e81f",
-    "base": "11b9b68b3b48598e",
+    "base": "a6a20f4cc8aefda0",
     "bbh": "89ac69598ff59747",
     "bbq": "da5b8e941798328e",
     "beam_128k": "edbfdde3fb426c32",

@@ -772,8 +772,11 @@ These change headline numbers and their comparability, so record them when you s
   `min_p` are allowed request fields from this release on, so `GBENCH_REPETITION_PENALTY` now
   reaches the server; earlier results that recorded it under `decoding_penalties` did not apply it.
 - `GBENCH_IMAGE_SOFT_TOKENS` (default 1120): per image soft token budget used to estimate multimodal
-  prompt length for context clamping. See also the roadmap note on per model derivation. A result of
-  `run_eval_suite` whose samples carry media records the budgets used (`media_soft_token_budget`).
+  prompt length for context clamping. An explicitly set value has the highest precedence and beats
+  the served model's own count: `media_soft_token_budget.image_source` records `env` for it, then
+  the model's `vision_tokens_per_image` (`config` or `processor`), then the 1120 default
+  (`default`). See also the roadmap note on per model derivation. A result of `run_eval_suite`
+  whose samples carry media records the budgets used (`media_soft_token_budget`).
 - `GBENCH_AUDIO_SOFT_TOKENS` (default 750): per audio part (`input_audio` / `audio_url`) soft token
   budget used the same way, instead of counting the audio's base64 as text.
 - `GBENCH_VIDEO_SOFT_TOKENS` (default 2496, gemma-4's maximum per video in vLLM: 32 frames x (70
