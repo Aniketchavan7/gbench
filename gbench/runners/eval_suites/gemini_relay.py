@@ -625,12 +625,15 @@ class GeminiRelay:
                     data = resp.read(_ERROR_BODY_CAP)
                 except Exception:
                     data = b""
-                self._reply(h, status, ctype, self._mask(data or b""))
+                # Record the event before flushing the HTTP reply so a caller reading
+                # relay.record() immediately after receiving the error response never
+                # races with the handler thread.
                 if status >= 500 or status < 200 or 300 <= status < 400 \
                         or status in SERVICE_FAILURE_STATUSES:
                     self._event(f"gemini_http_{status}", arrived, client)
                 else:
                     self._event(f"gemini_http_{status}", arrived, client, rejection=True)
+                self._reply(h, status, ctype, self._mask(data or b""))
                 return
             h.send_response_only(status)
             if ctype:
