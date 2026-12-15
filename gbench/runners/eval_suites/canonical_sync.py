@@ -5127,11 +5127,12 @@ def anchors(entry: Optional[Dict[str, Any]]) -> Dict[str, str]:
 #: `synced` is the date the module's current verdict-relevant behaviour was declared; bump it when
 #: an edit can change a verdict of any suite that imports it.
 SHARED_SYNC: Dict[str, Dict[str, str]] = {
-    "audio_common": {"synced": "2026-12-15",
+    "audio_common": {"synced": "2026-12-15.2",
                      "method": ("shared audio encoding (16 kHz mono 16-bit PCM WAV input_audio "
                                 "parts via Audio(decode=False)), 0.1 s silent WAV capability "
                                 "probe failing closed with infra_required, and deterministic "
-                                "WER, CER, and SQuAD Token F1/EM scorers")},
+                                "WER, CER, and SQuAD Token F1/EM scorers (ASR normalization "
+                                "preserves Unicode combining marks and typographic apostrophes)")},
     "base": {"synced": "2026-12-15",
              "method": ("the eval engine every native suite runs through (run_eval_suite): "
                         "requests, sampling and token budgets, answer handling, the Gemini judge "
@@ -5926,7 +5927,7 @@ CODE_FP: Dict[str, str] = {
     "arc_agi_2": "7281b2d0cf6b5c4a",
     "arc_challenge": "4b07460ae3413dbd",
     "arc_easy": "aaca307d6dc1363e",
-    "audio_common": "5c97079bd014b03b",
+    "audio_common": "47b14addd2971be4",
     "babyvision": "1cac62bd81373b8b",
     "base": "b50d229a0e1cd3e8",
     "bbh": "c1f93d381c3c67a9",
@@ -6093,7 +6094,7 @@ FP_ANCHORS: Dict[str, str] = {
     "arc_agi_2": "f2b704e387e3e252",
     "arc_challenge": "a892b52be74c307c",
     "arc_easy": "7bfbd3acfc5601b6",
-    "audio_common": "a6a20f4cc8aefda0",
+    "audio_common": "1b03065d34698519",
     "babyvision": "47c7a071d798e81f",
     "base": "a6a20f4cc8aefda0",
     "bbh": "89ac69598ff59747",
