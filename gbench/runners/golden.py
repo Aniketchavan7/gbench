@@ -103,7 +103,9 @@ BACKOFF_CAP_S = 60.0
 #    the last assertion is seen: code that exits first (sys.exit(0),
 #    os._exit(0), a unittest.main() block) no longer passes without running
 #    them, and the model's own __main__ block no longer decides the verdict.
-SCORING_VERSION = 8
+# 9: agentic cases can require specific tool calls and check the text and
+#    allowed tool calls before a scripted user follow-up.
+SCORING_VERSION = 9
 
 # The functions whose code decides a verdict or what counts as a harness
 # error (normalisation, comparison, tool-call matching, status assignment,
@@ -215,7 +217,7 @@ def scoring_fingerprint(root: Optional[Path] = None) -> str:
 # against. tests/test_serving_servers_and_golden_endpoint.py fails when scoring_fingerprint()
 # differs: bump SCORING_VERSION if verdicts can change, then set this to the
 # new value.
-GOLDEN_SCORING_FP = "cf2770dd4cab0b3a"
+GOLDEN_SCORING_FP = "55546bd1b88d57bb"
 
 # Sampling is pinned so a golden run is reproducible. A case may
 # override any of these through its own top-level "sampling" block, and
@@ -2944,6 +2946,14 @@ class GoldenBenchmarkRunner:
         expected_outputs = list(golden.get("expected_outputs") or [])
         expected_not_contains = list(golden.get("expected_not_contains") or [])
         forbid_tpl = bool(golden.get(FORBID_TEMPLATE_TOKENS))
+        scored_call_names = {
+            call["name"] for call in golden.get("expected_tool_calls", [])
+        }
+        scored_calls: List[Dict[str, Any]] = []
+        forbidden_before_followup = set(
+            golden.get("forbid_tool_calls_before_followup", [])
+        )
+        followup_patterns = golden.get("followup_regex_patterns", [])
 
         required_params: Dict[str, List[str]] = {}
         for tool in tools:
@@ -3101,6 +3111,17 @@ class GoldenBenchmarkRunner:
                 for tc in tool_calls:
                     tname = tc.get("name", "")
                     targs = tc.get("arguments") or {}
+                    if not followup_injected and (
+                        tname in forbidden_before_followup
+                    ):
+                        return _finish(
+                            STATUS_FAILED,
+                            f"Turn {turn_idx}: '{tname}' called before "
+                            "the user follow-up",
+                            resp,
+                        )
+                    if tname in scored_call_names:
+                        scored_calls.append(tc)
                     if "__unparsed__" in targs:
                         return _finish(
                             STATUS_FAILED,
@@ -3176,6 +3197,16 @@ class GoldenBenchmarkRunner:
 
             # Text turn (no tool_calls)
             if followup_user_turn and not followup_injected:
+                if followup_patterns:
+                    status, details = self._match_regex(
+                        {"regex_patterns": followup_patterns}, content,
+                    )
+                    if status != STATUS_PASSED:
+                        return _finish(
+                            status,
+                            f"Turn {turn_idx}: clarification: {details}",
+                            resp,
+                        )
                 asst_msg = {"role": "assistant", "content": content}
                 if reasoning:
                     asst_msg["reasoning_content"] = reasoning
@@ -3200,6 +3231,10 @@ class GoldenBenchmarkRunner:
                     f"expected at least {min_tool_calls}",
                     resp,
                 )
+            if scored_call_names:
+                status, details = self._match_tool_call(golden, scored_calls)
+                if status != STATUS_PASSED:
+                    return _finish(status, details, resp)
             if require_thinking and not saw_reasoning:
                 return _finish(
                     STATUS_FAILED,

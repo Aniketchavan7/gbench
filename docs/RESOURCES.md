@@ -175,7 +175,7 @@ All 4 Pillar 9 suites are named-only (not in `--evals all`) and run via `--evals
 
 ## 4. Agentic quality and capabilities (Tiers 2 and 3)
 * **GemmaClaw / OpenClaw QA suite**: multi-turn agent scenarios (session recall, MCP plugin routing): the QA scenarios of the pinned GemmaClaw commit, 60 at d8bc6989, with the scenarios that need another model provider listed apart and not scored; its alternate, image-generation and embedding models run on the Gemini API through a gbench key relay, and the suite runs in gbench's own Docker container without network access ([docs/quality.md](quality.md))
-* **Golden Set**: 49 deterministic checks (`gbench/golden_dataset/`) split into 33 `capability` cases and 16 `api_contract` cases, filterable with `--golden-track`; a healthy model and server pass every case that applies to them (a case for a modality the model lacks is not applicable and leaves the denominator)
+* **Golden Set**: 51 deterministic checks (`gbench/golden_dataset/`) split into 35 `capability` cases and 16 `api_contract` cases, filterable with `--golden-track`; a healthy model and server pass every case that applies to them (a case for a modality the model lacks is not applicable and leaves the denominator)
 
 ## 5. Gemma models and datasets
 * **Gemma on Hugging Face**: Google's Gemma model weights (`https://huggingface.co/google`)

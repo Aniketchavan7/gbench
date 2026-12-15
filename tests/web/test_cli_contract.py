@@ -407,9 +407,9 @@ def test_build_argv_golden_and_quality_parses():
     )
     assert validate_job_spec(golden_no_tool_spec) == []
 
-    # Catalog includes all 49 tasks with track metadata
+    # Catalog includes all 51 tasks with track metadata
     catalog = discover_catalog()
-    assert len(catalog["golden_tasks"]) == 49
+    assert len(catalog["golden_tasks"]) == 51
     tracks = {t["track"] for t in catalog["golden_tasks"]}
     assert tracks == {"capability", "api_contract"}
 
