@@ -28,12 +28,14 @@ import pytest
 
 from gbench.runners.eval_suites import SUITES
 from gbench.runners.eval_suites.audio_common import (
+    CER_LANGUAGES,
     TARGET_SAMPLE_RATE,
     audio_input_part,
     corpus_cer_pct,
     corpus_wer_pct,
     encode_audio_to_wav_b64,
     encode_waveform_to_wav_bytes,
+    normalize_asr_text,
     probe_audio_capability,
     squad_exact_match,
     squad_token_f1,
@@ -92,6 +94,30 @@ def test_wer_cer_and_squad_scoring_math():
     assert squad_token_f1("quick brown fox", ["the quick brown dog"]) == pytest.approx(
         2.0 / 3.0, abs=1e-4
     )
+
+
+def test_normalize_asr_text_preserves_unicode_combining_marks_and_apostrophes():
+    # Hindi (Devanagari matras and virama are Unicode Mc/Mn combining marks).
+    assert normalize_asr_text("नमस्ते भारत, आज मौसम अच्छा है।") == "नमस्ते भारत आज मौसम अच्छा है"
+    assert corpus_wer_pct(["किताब"], ["कताब"]) == 100.0
+
+    # Arabic diacritics (Mn) must not split words into single-letter fragments.
+    arabic = "السَّلَامُ عَلَيْكُمْ"
+    assert len(normalize_asr_text(arabic).split()) == 2
+    assert normalize_asr_text(arabic) == arabic
+
+    # Thai vowel and tone marks (Mn) must be preserved in char-level CER mode.
+    assert normalize_asr_text("สวัสดีครับ!", char_level=True) == "สวัสดีครับ"
+    assert corpus_cer_pct(["สวัสดี"], ["สวสด"]) > 0.0
+
+    # Yoruba stacked combining tone marks must not split words.
+    assert normalize_asr_text("Ọ̀rọ̀ yìí dára.") == "ọ̀rọ̀ yìí dára"
+
+    # Typographic apostrophes (French/English) match straight apostrophes.
+    assert normalize_asr_text("L\u2019homme n\u2019est pas là.") == "l'homme n'est pas là"
+    assert corpus_wer_pct(["L\u2019homme n\u2019est pas là."], ["L'homme n'est pas là."]) == 0.0
+    assert normalize_asr_text("\u2018quoted\u2019 word") == "quoted word"
+    assert "yue_hant_hk" in CER_LANGUAGES
 
 
 def test_mmau_response_scoring():

@@ -54,10 +54,13 @@ CER_LANGUAGES = frozenset({
     "ko_kr",
     "th_th",
     "lo_la",
-    "yue_hant_hk",
 })
 
-_PUNCT_RE = re.compile(r"[^\w\s']")
+_APOSTROPHE_TRANSLATION = str.maketrans({
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u02bc": "'",
+})
 _EDGE_APOS_RE = re.compile(r"(^|\s)'+|'+($|\s)")
 _WS_RE = re.compile(r"\s+")
 _ARTICLES_RE = re.compile(r"\b(a|an|the)\b")
@@ -302,10 +305,24 @@ def audio_infra_required_result(
     }
 
 
+def _strip_asr_punctuation(text: str) -> str:
+    """Replace punctuation/symbols (except `'`) with spaces while preserving combining marks."""
+    out = []
+    for ch in text:
+        if ch == "'" or ch.isspace():
+            out.append(ch)
+            continue
+        if unicodedata.category(ch)[0] in ("L", "M", "N"):
+            out.append(ch)
+        else:
+            out.append(" ")
+    return "".join(out)
+
+
 def normalize_asr_text(text: str, *, char_level: bool = False) -> str:
     """Normalize ASR reference or hypothesis text for WER/CER scoring."""
-    s = unicodedata.normalize("NFKC", str(text or "")).lower()
-    s = _PUNCT_RE.sub(" ", s)
+    s = unicodedata.normalize("NFKC", str(text or "")).translate(_APOSTROPHE_TRANSLATION).lower()
+    s = _strip_asr_punctuation(s)
     s = _EDGE_APOS_RE.sub(" ", s)
     s = _WS_RE.sub(" ", s).strip()
     if char_level:
