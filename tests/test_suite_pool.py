@@ -243,17 +243,35 @@ def test_a_suite_without_result_makes_the_pool_fail_and_is_in_the_merged_summary
     assert "GSM8K" in csv and "IFEVAL" in csv
 
 
-def test_union_runs_copies_when_symlinks_are_denied(tmp_path, monkeypatch):
-    # Windows without SeCreateSymbolicLinkPrivilege (non-admin, no Developer Mode — the default
-    # user) fails Path.symlink_to with WinError 1314 after the evals already succeeded: the join
-    # must fall back to copying instead of exiting 1 on a privilege the user cannot grant.
+def _win1314() -> OSError:
+    exc = OSError(1314, "A required privilege is not held by the client")
+    exc.winerror = 1314
+    return exc
+
+
+def _one_suite_run(tmp_path: Path) -> Path:
     run = tmp_path / "gsm8k" / "10-11-000000"
     run.mkdir(parents=True)
-    payload = json.dumps({"benchmark_type": "eval", "eval_name": "gsm8k", "model_name": "m",
-                          "model_short": "m", "format": "remote-endpoint", "status": "success",
-                          "accuracy": 50.0, "total_questions": 2, "correct_answers": 1,
-                          "duration_s": 1.0})
-    (run / "eval_gsm8k_m_remote-endpoint.json").write_text(payload)
+    (run / "eval_gsm8k_m_remote-endpoint.json").write_text(json.dumps({
+        "benchmark_type": "eval", "eval_name": "gsm8k", "model_name": "m",
+        "model_short": "m", "format": "remote-endpoint", "status": "success",
+        "accuracy": 50.0, "total_questions": 2, "correct_answers": 1, "duration_s": 1.0}))
+    (run / "metadata.json").write_text(json.dumps({"marker": "suite"}))
+    return run
+
+
+def _deny_symlinks(monkeypatch):
+    def _denied(self, target, target_is_directory=False):
+        raise _win1314()
+    monkeypatch.setattr(Path, "symlink_to", _denied)
+
+
+def test_union_runs_falls_back_to_hardlink_then_copy_when_symlinks_are_denied(
+        tmp_path, monkeypatch):
+    # Windows without SeCreateSymbolicLinkPrivilege (non-admin, no Developer Mode — the default
+    # user) fails Path.symlink_to with WinError 1314 after the evals already succeeded: the join
+    # must fall back to a hardlink (no privilege needed on NTFS), then to copying.
+    _one_suite_run(tmp_path)
 
     written = merge.union_runs([tmp_path / "gsm8k"], tmp_path / "pool", link=True)
     joined = written[0]
@@ -261,15 +279,57 @@ def test_union_runs_copies_when_symlinks_are_denied(tmp_path, monkeypatch):
     if os.name != "nt":                            # links are allowed on POSIX
         assert joined.is_symlink()
 
-    def _denied(self, target, target_is_directory=False):
-        exc = OSError(1314, "A required privilege is not held by the client")
-        exc.winerror = 1314
-        raise exc
-    monkeypatch.setattr(Path, "symlink_to", _denied)
+    _deny_symlinks(monkeypatch)
     written = merge.union_runs([tmp_path / "gsm8k"], tmp_path / "pool-nolink", link=True)
     joined = written[0]
-    assert not joined.is_symlink() and joined.read_text() == payload
+    assert not joined.is_symlink() and joined.read_text() == \
+        (tmp_path / "gsm8k" / "10-11-000000" /
+         "eval_gsm8k_m_remote-endpoint.json").read_text()
     assert json.loads((tmp_path / "pool-nolink" / "summary.json").read_text())
+
+
+def test_pool_hardlink_twin_is_loaded_once_with_the_suite_metadata(tmp_path, monkeypatch):
+    # pool.py joins with out_dir == the pool root, so a hardlinked top-level twin and the
+    # in-suite source share an inode: load_shard_results must count the suite once and load
+    # the in-suite file's own metadata.json, not the pool root's (deeper paths win the race).
+    run = _one_suite_run(tmp_path)
+    _deny_symlinks(monkeypatch)                    # force the hardlink tier on every OS
+    merge.union_runs([tmp_path / "gsm8k"], tmp_path, link=True)
+    assert (tmp_path / "eval_gsm8k_m_remote-endpoint.json").exists()   # the twin is there
+    found = merge.load_shard_results([tmp_path])
+    assert len(found) == 1
+    _result, metadata, path = found[0]
+    assert metadata.get("marker") == "suite" and path.parent == run
+
+
+def test_union_runs_link_denials_other_than_1314_still_raise(tmp_path, monkeypatch):
+    _one_suite_run(tmp_path)
+
+    def _denied(self, target, target_is_directory=False):
+        raise PermissionError(13, "not this way")   # a genuine failure, not the privilege case
+    monkeypatch.setattr(Path, "symlink_to", _denied)
+    with pytest.raises(PermissionError):
+        merge.union_runs([tmp_path / "gsm8k"], tmp_path / "pool", link=True)
+
+
+def test_union_runs_copy_fallback_never_double_counts_inside_out_dir(tmp_path, monkeypatch):
+    # FAT/exFAT: neither symlink nor hardlink is available. Copying a source that already
+    # lives under out_dir would load as a second run of the suite, so the join keeps the
+    # in-tree source; a source outside out_dir is copied so the join dir holds the file.
+    run = _one_suite_run(tmp_path)
+    _deny_symlinks(monkeypatch)
+
+    def _no_link(src, dest, **kwargs):
+        raise OSError(1, "hardlinks unsupported here")
+    monkeypatch.setattr("os.link", _no_link)
+
+    merge.union_runs([tmp_path / "gsm8k"], tmp_path, link=True)
+    assert not (tmp_path / "eval_gsm8k_m_remote-endpoint.json").exists()
+    assert len(merge.load_shard_results([tmp_path])) == 1
+
+    written = merge.union_runs([tmp_path / "gsm8k"], tmp_path / "pool", link=True)
+    assert written[0].read_text() == \
+        (run / "eval_gsm8k_m_remote-endpoint.json").read_text()
 
 
 # --------------------------------------------------------------------------- containers

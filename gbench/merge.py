@@ -101,22 +101,35 @@ def _evals_condition(metadata: Dict[str, Any], models: Tuple[str, ...], fmt: str
 
 def load_shard_results(dirs: List[Path]) -> List[Tuple[Dict[str, Any], Dict[str, Any], Path]]:
     """(result, metadata, path) for every eval result file under `dirs`. A file reached by more
-    than one path (a --parallel-suites pool links each suite's result into the pool directory;
-    two given directories that overlap) is taken once, by its real path (2026-10-11 review:
-    `gbench --merge <pool-dir>` was refused, each suite appearing twice)."""
+    than one path (a --parallel-suites pool links or hardlinks each suite's
+    result into the pool directory; two given directories that overlap) is
+    taken once, by (device, inode) or, where inodes are unavailable, its real
+    path (2026-10-11 review: `gbench --merge <pool-dir>` was refused, each
+    suite appearing twice)."""
     found = []
     seen = set()
     for root in dirs:
         root = Path(root)
         if not root.is_dir():
             raise MergeError(f"{root} is not a directory")
-        for path in sorted(root.rglob("eval_*.json")):
+        # deepest first: a pool join hardlinks each result into the pool root
+        # too; the in-suite file must win the dedup race so its own
+        # metadata.json (not the pool root's) is the one loaded.
+        ordered = sorted(root.rglob("eval_*.json"),
+                         key=lambda p: (-len(p.parts), str(p)))
+        for path in ordered:
             if not _RESULT_RE.match(path.name) or ".bak" in path.name:
                 continue
             real = path.resolve()
-            if real in seen:
+            try:
+                st = path.stat()                  # follows links
+                ident = (st.st_dev, st.st_ino) if st.st_ino else None
+            except OSError:
+                ident = None
+            key = ident if ident is not None else real
+            if key in seen:
                 continue
-            seen.add(real)
+            seen.add(key)
             if path.is_symlink():
                 path = real
             try:
@@ -770,11 +783,19 @@ def union_runs(dirs: List[Path], out_dir: Path, *, dry_run: bool = False, unique
             except OSError as exc:
                 # Windows without SeCreateSymbolicLinkPrivilege (the
                 # non-admin default) raises WinError 1314 here after the
-                # evals already succeeded: copy instead of failing the
-                # join on a privilege the user cannot grant.
+                # evals already succeeded. A hardlink needs no privilege on
+                # NTFS; copy only when even that fails (cross-volume, FAT).
                 if getattr(exc, "winerror", None) != 1314:
                     raise
-                shutil.copyfile(src, dest)
+                try:
+                    os.link(src, dest)
+                except OSError:
+                    # A copy inside out_dir would be loaded as a second run of
+                    # the same suite: the source already lives under out_dir.
+                    if out_dir.resolve() in src.resolve().parents:
+                        written.append(src)
+                        continue
+                    shutil.copyfile(src, dest)
         else:
             shutil.copyfile(src, dest)
         written.append(dest)
