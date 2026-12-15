@@ -616,14 +616,34 @@ export interface TracesResponse {
 }
 
 export interface ScaffoldFieldDiff {
-  baseline: unknown;
-  candidate: unknown;
+  baseline?: unknown;
+  candidate?: unknown;
 }
 
 export interface ScaffoldDiffEntry {
   pillar: string;
   scaffold_ids: Record<string, string | null>;
   fields: Record<string, ScaffoldFieldDiff>;
+  values_by_run?: Record<string, Record<string, unknown>>;
+}
+
+export interface FailureDetail {
+  model?: string | null;
+  format?: string | null;
+  status?: string | null;
+  failure_kind?: string | null;
+  error?: string | null;
+  skip_reason?: string | null;
+  accuracy_withheld_reason?: string | null;
+}
+
+export interface FailureDiffEntry {
+  benchmark_type: string;
+  eval_name?: string | null;
+  model?: string | null;
+  format?: string | null;
+  statuses: Record<string, 'completed' | 'failed' | 'missing'>;
+  failures: Record<string, FailureDetail>;
 }
 
 export interface CompareResponse {
@@ -632,6 +652,7 @@ export interface CompareResponse {
   scaffold_ids: string[];
   divergences: string[];
   scaffold_diffs?: ScaffoldDiffEntry[];
+  failure_diffs?: FailureDiffEntry[];
 }
 
 export interface SyncResponse {

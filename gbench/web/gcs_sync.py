@@ -20,9 +20,11 @@ from __future__ import annotations
 import json
 import math
 import os
+from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from gbench.core.scaffold import SCAFFOLD_FIELDS
 from gbench.utils import log_manager as gbench_log_manager
 from gbench.utils import redaction as gbench_redaction
 from gbench.web.db import JobDatabase
@@ -159,13 +161,10 @@ def _matches_eval_payload(
     return True
 
 
-_SCAFFOLD_DIFF_FIELDS: Tuple[str, ...] = (
-    "decode",
-    "prompt_version",
-    "scoring_version",
-    "serving_environment",
-    "load_shape",
+_SCAFFOLD_DIFF_FIELDS: Tuple[str, ...] = tuple(
+    f.value for f in SCAFFOLD_FIELDS
 )
+_MISSING = object()
 _UNCOMPARED_RUN_SHAPE_KEYS = frozenset({"served_model_id"})
 _SUBJECT_META_KEYS = frozenset(
     {
@@ -436,6 +435,107 @@ def _align_group(
     return paired
 
 
+def _is_failed_record(rec: Dict[str, Any], failed_ids: set[int]) -> bool:
+    if id(rec) in failed_ids or rec.get("failed") is True:
+        return True
+    status = str(rec.get("status") or "").lower()
+    return status in ("error", "timeout", "skipped")
+
+
+def _failure_detail(rec: Dict[str, Any]) -> Dict[str, Any]:
+    subj = _subject_identity(rec)
+    return {
+        "model": subj[0] or None,
+        "format": subj[1] or None,
+        "status": rec.get("status"),
+        "failure_kind": rec.get("failure_kind"),
+        "error": rec.get("error"),
+        "skip_reason": rec.get("skip_reason"),
+        "accuracy_withheld_reason": rec.get("accuracy_withheld_reason"),
+    }
+
+
+def _completed_in_run(
+    detail: Dict[str, Any],
+    sample: Dict[str, Any],
+    failed_ids: set[int],
+) -> bool:
+    """Return True if *detail* completed a matching suite for a crash."""
+    btype = str(sample.get("benchmark_type") or "")
+    if btype == "eval" or sample.get("eval_name"):
+        if "thinking" in sample or isinstance(sample.get("run_shape"), dict):
+            return False
+    elif _first_str(
+        sample,
+        "batch_size",
+        "workload_input_length_nominal",
+        "input_length_nominal",
+        "workload_input_length",
+        "input_length",
+        "workload_output_length",
+        "output_length",
+    ):
+        return False
+
+    target = (
+        btype,
+        str(sample.get("eval_name") or ""),
+        str(sample.get("campaign") or ""),
+        _is_mm(sample, btype),
+    )
+    subj = _subject_identity(sample)
+    models = (detail.get("summary") or {}).get("models") or []
+    hits = [
+        r
+        for r in models
+        if isinstance(r, dict)
+        and not _is_failed_record(r, failed_ids)
+        and (
+            str(r.get("benchmark_type") or ""),
+            str(r.get("eval_name") or ""),
+            str(r.get("campaign") or ""),
+            _is_mm(r, str(r.get("benchmark_type") or "")),
+        )
+        == target
+    ]
+    if not hits:
+        return False
+    if subj != ("", "") and any(_subject_identity(r) == subj for r in hits):
+        return True
+    return len({_subject_identity(r) for r in hits}) == 1
+
+
+def _failure_diff_entry(
+    sample: Dict[str, Any],
+    loaded_ids: List[str],
+    recs_by_run: List[Optional[Dict[str, Any]]],
+    failed_ids: set[int],
+    details: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    subj = _subject_identity(sample)
+    statuses: Dict[str, str] = {}
+    failures: Dict[str, Dict[str, Any]] = {}
+    for idx, (rid, rec) in enumerate(zip(loaded_ids, recs_by_run)):
+        if rec is None:
+            done = idx < len(details) and _completed_in_run(
+                details[idx], sample, failed_ids
+            )
+            statuses[rid] = "completed" if done else "missing"
+        elif _is_failed_record(rec, failed_ids):
+            statuses[rid] = "failed"
+            failures[rid] = _failure_detail(rec)
+        else:
+            statuses[rid] = "completed"
+    return {
+        "benchmark_type": str(sample.get("benchmark_type") or ""),
+        "eval_name": sample.get("eval_name"),
+        "model": subj[0] or None,
+        "format": subj[1] or None,
+        "statuses": statuses,
+        "failures": failures,
+    }
+
+
 def _aligned_pairs(
     details: List[Dict[str, Any]],
     section: str,
@@ -446,11 +546,22 @@ def _aligned_pairs(
     divergences: set[str],
     *,
     is_cond: bool,
-) -> List[Tuple[Tuple[Any, ...], List[Dict[str, Any]]]]:
+    failed_ids: Optional[set[int]] = None,
+) -> Tuple[
+    List[Tuple[Tuple[Any, ...], List[Dict[str, Any]]]],
+    List[List[Optional[Dict[str, Any]]]],
+]:
     per_run: List[Dict[Tuple[Any, ...], List[Dict[str, Any]]]] = []
     for d in details:
         groups: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
-        for item in (d.get(section) or {}).get(field) or []:
+        sec = d.get(section) or {}
+        items: List[Any] = list(sec.get(field) or [])
+        if section == "summary" and field == "models":
+            for fail_rec in sec.get("failures") or []:
+                if isinstance(fail_rec, dict) and failed_ids is not None:
+                    failed_ids.add(id(fail_rec))
+                items.append(fail_rec)
+        for item in items:
             if not isinstance(item, dict):
                 continue
             groups.setdefault(key_fn(item), []).append(item)
@@ -464,6 +575,7 @@ def _aligned_pairs(
         per_run.append(groups)
 
     pairs: List[Tuple[Tuple[Any, ...], List[Dict[str, Any]]]] = []
+    paired_ids: set[int] = set()
     for key in sorted({k for m in per_run for k in m}, key=repr):
         if not all(key in m for m in per_run):
             divergences.add(missing_tag)
@@ -476,8 +588,27 @@ def _aligned_pairs(
             lambda x: _config_sig(x, is_cond=is_cond),
             divergences,
         )
-        pairs.extend((key, group) for group in aligned)
-    return pairs
+        for group in aligned:
+            pairs.append((key, group))
+            paired_ids.update(id(item) for item in group)
+
+    unpaired_groups: List[List[Optional[Dict[str, Any]]]] = []
+    if failed_ids is not None and len(details) >= 2:
+        buckets: Dict[Tuple[Any, ...], List[List[Dict[str, Any]]]] = {}
+        for run_idx, run_map in enumerate(per_run):
+            for key, items in run_map.items():
+                for item in items:
+                    if id(item) not in paired_ids:
+                        slot = (key, _subject_identity(item))
+                        per_slot = buckets.setdefault(
+                            slot, [[] for _ in details]
+                        )
+                        per_slot[run_idx].append(item)
+        for slot in sorted(buckets, key=repr):
+            unpaired_groups.extend(
+                list(r) for r in zip_longest(*buckets[slot])
+            )
+    return pairs, unpaired_groups
 
 
 class GcsSyncManager:
@@ -1077,11 +1208,14 @@ class GcsSyncManager:
         divergences: set[str] = set()
         if len(details) < len(run_ids):
             divergences.add("missing_run")
+        if len(details) >= 2 and any(
+            d.get("summary") is None for d in details
+        ):
+            divergences.add("missing_summary")
         if len(commits) > 1:
             divergences.add("gbench_commit")
 
-        scaffold_diffs: List[Dict[str, Any]] = []
-        for key, conds in _aligned_pairs(
+        cond_pairs, _ = _aligned_pairs(
             details,
             "metadata",
             "conditions",
@@ -1090,28 +1224,48 @@ class GcsSyncManager:
             scaffolds,
             divergences,
             is_cond=True,
-        ):
+        )
+        scaffold_diffs: List[Dict[str, Any]] = []
+        for key, conds in cond_pairs:
             extracted = [_scaffold_fields(c) for c in conds]
             scaf_ids = [s for s, _ in extracted]
             field_maps = [f for _, f in extracted]
             changed: Dict[str, Dict[str, Any]] = {}
+            values_by_run: Dict[str, Dict[str, Any]] = {}
             for fname in sorted({k for fm in field_maps for k in fm}):
-                vals = [fm.get(fname) for fm in field_maps]
-                if any(v != vals[0] for v in vals[1:]):
-                    cand = next(v for v in vals[1:] if v != vals[0])
-                    changed[fname] = {"baseline": vals[0], "candidate": cand}
+                raw_vals = [
+                    fm[fname] if fname in fm else _MISSING for fm in field_maps
+                ]
+                if any(v != raw_vals[0] for v in raw_vals[1:]):
+                    entry: Dict[str, Any] = {}
+                    if raw_vals[0] is not _MISSING:
+                        entry["baseline"] = raw_vals[0]
+                    cand = next(
+                        (v for v in raw_vals[1:] if v != raw_vals[0]),
+                        _MISSING,
+                    )
+                    if cand is not _MISSING:
+                        entry["candidate"] = cand
+                    changed[fname] = entry
+                    values_by_run[fname] = {
+                        rid: val
+                        for rid, val in zip(loaded_ids, raw_vals)
+                        if val is not _MISSING
+                    }
                     divergences.add(fname)
             if len(set(scaf_ids)) > 1 or changed:
                 divergences.add("scaffold_id")
-                scaffold_diffs.append(
-                    {
-                        "pillar": key[0],
-                        "scaffold_ids": dict(zip(loaded_ids, scaf_ids)),
-                        "fields": changed,
-                    }
-                )
+                diff_entry: Dict[str, Any] = {
+                    "pillar": key[0],
+                    "scaffold_ids": dict(zip(loaded_ids, scaf_ids)),
+                    "fields": changed,
+                }
+                if values_by_run:
+                    diff_entry["values_by_run"] = values_by_run
+                scaffold_diffs.append(diff_entry)
 
-        for _key, recs in _aligned_pairs(
+        failed_ids: set[int] = set()
+        rec_pairs, unpaired_recs = _aligned_pairs(
             details,
             "summary",
             "models",
@@ -1120,14 +1274,28 @@ class GcsSyncManager:
             scaffolds,
             divergences,
             is_cond=False,
-        ):
+            failed_ids=failed_ids,
+        )
+        failure_diffs: List[Dict[str, Any]] = []
+        for _key, recs in rec_pairs:
+            failed_flags = [_is_failed_record(r, failed_ids) for r in recs]
+            if any(failed_flags):
+                divergences.add("failed_record")
+                failure_diffs.append(
+                    _failure_diff_entry(
+                        recs[0], loaded_ids, list(recs), failed_ids, details
+                    )
+                )
+            ok_recs = [r for r, is_f in zip(recs, failed_flags) if not is_f]
+            if len(ok_recs) < 2:
+                continue
             rec_scafs = [
                 str(r["scaffold_id"]) if r.get("scaffold_id") else None
-                for r in recs
+                for r in ok_recs
             ]
             if any(rec_scafs) and len(set(rec_scafs)) > 1:
                 divergences.add("scaffold_id")
-            shapes = [r.get("run_shape") for r in recs]
+            shapes = [r.get("run_shape") for r in ok_recs]
             if not any(isinstance(s, dict) for s in shapes):
                 continue
             if not all(isinstance(s, dict) for s in shapes):
@@ -1141,6 +1309,17 @@ class GcsSyncManager:
                 if any(v != vals[0] for v in vals[1:]):
                     divergences.add(sk)
 
+        for recs_opt in unpaired_recs:
+            present = [r for r in recs_opt if r is not None]
+            if not any(_is_failed_record(r, failed_ids) for r in present):
+                continue
+            divergences.add("failed_record")
+            failure_diffs.append(
+                _failure_diff_entry(
+                    present[0], loaded_ids, recs_opt, failed_ids, details
+                )
+            )
+
         return {
             "runs": details,
             "comparable": (
@@ -1151,4 +1330,5 @@ class GcsSyncManager:
             "scaffold_ids": sorted(scaffolds),
             "divergences": sorted(divergences),
             "scaffold_diffs": scaffold_diffs,
+            "failure_diffs": failure_diffs,
         }
