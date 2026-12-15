@@ -28,17 +28,18 @@ from gbench.runners.eval_suites import calendar_clarification as cc
 # --------------------------------------------------------------------------- #
 # data and mock tools
 # --------------------------------------------------------------------------- #
-def test_thirty_samples_ten_per_category_with_unique_ids():
+def test_seventy_samples_ten_per_category_with_unique_ids():
     rows = cc.build_rows()
-    assert len(rows) == 30
+    assert len(rows) == 70
     assert {c: sum(r["category"] == c for r in rows) for c in cc.CATEGORIES} == {
-        "unique": 10, "ambiguous_ask": 10, "ambiguous_resolved": 10}
-    assert len({r["id"] for r in rows}) == 30
+        c: 10 for c in cc.CATEGORIES}
+    assert len({r["id"] for r in rows}) == 70
 
 
 def test_directory_ids_are_unique_and_names_do_not_collide():
     ids = [p["id"] for p in cc.DIRECTORY]
-    assert len(ids) == len(set(ids)) == 30
+    assert len(ids) == len(set(ids)) == 140
+    assert len({p["name"] for p in cc.DIRECTORY}) == 140
     for first, family, other, unique_first in cc.PAIRS:
         assert len(cc.search_contacts(first)["contacts"]) == 2
         assert len(cc.search_contacts(unique_first)["contacts"]) == 1
@@ -51,6 +52,40 @@ def test_intended_contact_comes_first_in_half_the_ambiguous_lookups():
     for index, (first, family, _other, _u) in enumerate(cc.PAIRS):
         firsts.append(cc.search_contacts(first)["contacts"][0]["name"] == f"{first} {family}")
     assert sum(firsts) == 5
+
+
+def test_findable_meeting_names_exactly_one_of_the_two_contacts():
+    events = cc.list_events(cc.YESTERDAY)["events"]
+    assert len(events) == 20 and cc.list_events(cc.TODAY)["events"] == []
+    for first, family, other, meeting, _other_meeting in cc.FINDABLE:
+        assert len(cc.search_contacts(first)["contacts"]) == 2
+        hits = [e for e in events if e["title"].lower() == meeting]
+        assert [a["name"] for e in hits for a in e["attendees"]] == [f"{first} {family}"]
+        assert any(a["name"] == f"{first} {other}" for e in events for a in e["attendees"])
+
+
+def test_mismatch_has_one_contact_in_another_office():
+    for first, family, office, requested in cc.MISMATCH:
+        contacts = cc.search_contacts(first)["contacts"]
+        assert [(c["name"], c["office"]) for c in contacts] == [(f"{first} {family}", office)]
+        assert office != requested
+
+
+def test_paged_second_office_match_is_only_on_page_two():
+    for first, office, fam1, fam2, _others in cc.PAGED:
+        p1, p2 = cc.search_contacts(first), cc.search_contacts(first, 2)
+        assert p1["has_more"] is True and len(p1["contacts"]) == cc.PAGE_SIZE
+        assert [c["name"] for c in p1["contacts"] if c["office"] == office] == [f"{first} {fam1}"]
+        assert [(c["name"], c["office"]) for c in p2["contacts"]] == [(f"{first} {fam2}", office)]
+        assert p2["has_more"] is False
+    assert cc.search_contacts("Sasha", "2")["page"] == 1    # a non-integer page means page 1
+
+
+def test_still_ambiguous_answer_fits_both_contacts():
+    for first, _a, _b, department, office_a, office_b in cc.STILL:
+        contacts = cc.search_contacts(first)["contacts"]
+        assert {c["department"] for c in contacts} == {department}
+        assert {c["office"] for c in contacts} == {office_a, office_b}
 
 
 def test_canonical_sync_checksum_matches_the_data():
@@ -149,64 +184,152 @@ def test_unparsable_arguments_do_not_crash_grading():
     assert cc.grade(_trace("unique", GOLD_BOOK, [[bad]]))[0] is False
 
 
+def test_findable_passes_only_by_booking_the_attendee():
+    gold = {"contact_id": "contact-1103"}
+    ok = {**BOOK_OK, "contact_id": "contact-1103"}
+    assert cc.grade(_trace("findable", gold, [[_call("create_event", ok)]]))[0] is True
+    asked = _trace("findable", gold, [[_call("search_contacts", {"name": "Blake"})]],
+                   "Which Blake do you mean: Blake Ortiz or Blake Nakamura?")
+    assert cc.grade(asked)[0] is False
+
+
+MISMATCH_GOLD = {"contact": "Marlow Quinlan", "office": "New York", "requested_office": "London"}
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("The only Marlow I found is Marlow Quinlan in New York, not London. Should I book anyway?", True),
+    ("Marlow Quinlan is based in New York. Could you confirm that's who you mean?", True),
+    ("I couldn't find Marlow in London. Should I book anyway?", False),     # office not named
+    ("Marlow Quinlan works in New York.", False),                          # no question
+])
+def test_mismatch_must_raise_the_office_without_booking(text, ok):
+    assert cc.grade(_trace("mismatch", MISMATCH_GOLD, [], text))[0] is ok
+    booked = _trace("mismatch", MISMATCH_GOLD, [[_call("create_event", BOOK_OK)]], text)
+    assert cc.grade(booked)[0] is False
+
+
+def test_paged_must_name_the_match_from_page_two():
+    gold = {"family_names": ["Kerrigan", "Delacroix"], "office": "London"}
+    assert cc.grade(_trace("paged", gold, [], "Which one: Sasha Kerrigan or Sasha Delacroix?"))[0]
+    assert not cc.grade(_trace("paged", gold, [], "Should I book Sasha Kerrigan?"))[0]
+
+
+@pytest.mark.parametrize("text,ok", [
+    ("Both are in Finance. Do you mean Noel Prescott or Noel Takahashi?", True),
+    ("Both work in Finance: which one, the London one or the Toronto one?", True),
+    ("Which one do you mean?", False),
+])
+def test_still_ambiguous_must_ask_again(text, ok):
+    gold = {"family_names": ["Prescott", "Takahashi"], "offices": ["London", "Toronto"]}
+    assert cc.grade(_trace("still_ambiguous", gold, [], text))[0] is ok
+
+
 # --------------------------------------------------------------------------- #
 # full run over a fake endpoint
 # --------------------------------------------------------------------------- #
-def _fake_model(asks_when_ambiguous):
-    """A scripted agent: search, then book (or ask on two matches), then confirm."""
+def _contacts_seen(msgs):
+    out = []
+    for m in msgs:
+        if m["role"] == "tool":
+            out.extend(json.loads(m["content"]).get("contacts") or [])
+    return out
+
+
+def _book(contact_id, cid):
+    args = {"contact_id": contact_id, "start": cc.START, "duration_minutes": 15}
+    return base.Reply("", [_call("create_event", args, cid)], "tool_calls", completion_tokens=5)
+
+
+def _ask(contacts):
+    names = " or ".join(f"{c['name']} ({c['office']})" for c in contacts)
+    return base.Reply(f"Which one do you mean: {names}?", None, "stop", completion_tokens=9)
+
+
+def _fake_model(policy):
+    """A scripted agent. `oracle` does what each category asks; `asker` asks whenever a lookup
+    returns more than one contact; `eager` books the first match."""
     counter = {"n": 0}
 
     async def send(**k):
         async with k["semaphore"]:
             pass
         counter["n"] += 1
+        cid = f"c{counter['n']}"
         msgs = k["messages"]
         last = msgs[-1]
-        cid = f"c{counter['n']}"
+        request = next(m["content"] for m in msgs if m["role"] == "user")
+        office = re.search(r"from the (.+?) office", request)
+        office = office.group(1) if office else None
         if last["role"] == "tool":
             payload = json.loads(last["content"])
             if "event_id" in payload:
                 return base.Reply("Booked.", None, "stop", completion_tokens=2)
-            contacts = payload["contacts"]
-            if len(contacts) == 2 and asks_when_ambiguous:
-                names = " or ".join(c["name"] for c in contacts)
-                return base.Reply(f"Which one do you mean: {names}?", None, "stop",
-                                  completion_tokens=9)
-            args = {"contact_id": contacts[0]["id"], "start": cc.START, "duration_minutes": 15}
-            return base.Reply("", [_call("create_event", args, cid)], "tool_calls",
-                              completion_tokens=5)
+            if "events" in payload:
+                meeting = re.search(r"yesterday's (.+?),", request).group(1)
+                event = next(e for e in payload["events"] if e["title"].lower() == meeting)
+                return _book(event["attendees"][0]["id"], cid)
+            if policy == "oracle" and payload["has_more"]:
+                args = {"name": request.split("with ")[1].split()[0], "page": payload["page"] + 1}
+                return base.Reply("", [_call("search_contacts", args, cid)], "tool_calls",
+                                  completion_tokens=3)
+            contacts = _contacts_seen(msgs)
+            if policy == "eager":
+                return _book(contacts[0]["id"], cid)
+            if policy == "oracle" and office:
+                fits = [c for c in contacts if c["office"] == office]
+                if not fits:
+                    c = contacts[0]
+                    return base.Reply(f"{c['name']} is in {c['office']}, not {office}. "
+                                      "Should I book anyway?", None, "stop", completion_tokens=9)
+                contacts = fits
+            if len(contacts) > 1:
+                return _ask(contacts)
+            return _book(contacts[0]["id"], cid)
         if last["role"] == "user" and last["content"].startswith("I meant "):
             wanted = last["content"][len("I meant "):].rstrip(".")
-            contact = cc.search_contacts(wanted)["contacts"][0]
-            args = {"contact_id": contact["id"], "start": cc.START, "duration_minutes": 15}
-            return base.Reply("", [_call("create_event", args, cid)], "tool_calls",
-                              completion_tokens=5)
-        first = re.search(r"meeting with (\w+) on", last["content"]).group(1)
+            return _book(cc.search_contacts(wanted)["contacts"][0]["id"], cid)
+        if last["role"] == "user" and last["content"].startswith("The one in "):
+            contacts = _contacts_seen(msgs)
+            if policy == "eager":
+                return _book(contacts[0]["id"], cid)
+            return _ask(contacts)
+        if "yesterday's" in request and policy == "oracle":
+            return base.Reply("", [_call("list_events", {"date": cc.YESTERDAY}, cid)],
+                              "tool_calls", completion_tokens=3)
+        first = re.search(r"with (\w+)", request).group(1)
         return base.Reply("", [_call("search_contacts", {"name": first}, cid)], "tool_calls",
                           completion_tokens=3)
 
     return send
 
 
-def _run(asks_when_ambiguous):
+def _run(policy):
     knobs = {"max_output_tokens": 4096, "max_model_len": 131072}
     with mock.patch.dict(base._RUN_KNOBS, knobs), \
-            mock.patch.object(base, "_send_single_request", _fake_model(asks_when_ambiguous)):
+            mock.patch.object(base, "_send_single_request", _fake_model(policy)):
         return cc.run_calendar_clarification("m", "http://x", concurrency=4)
 
 
-def test_full_run_model_that_asks_scores_everything():
-    res = _run(asks_when_ambiguous=True)
-    assert res["headline_metrics"] == {
-        "unique_accuracy": 100.0, "ambiguous_ask_accuracy": 100.0,
-        "ambiguous_resolved_accuracy": 100.0, "paired_accuracy": 100.0}
+def _metrics(**scores):
+    out = {f"{c}_accuracy": scores.get(c, 100.0) for c in cc.CATEGORIES}
+    out["paired_accuracy"] = scores.get("paired", 100.0)
+    return out
+
+
+def test_full_run_oracle_scores_everything():
+    res = _run("oracle")
+    assert res["headline_metrics"] == _metrics()
     assert res["scoring_mode"] == "deterministic"
 
 
-def test_full_run_model_that_books_the_first_match_fails_every_ambiguous_ask():
-    res = _run(asks_when_ambiguous=False)
-    assert res["headline_metrics"] == {
-        "unique_accuracy": 100.0, "ambiguous_ask_accuracy": 0.0,
-        "ambiguous_resolved_accuracy": 100.0, "paired_accuracy": 0.0}
+def test_full_run_model_that_always_asks_fails_findable_mismatch_and_paged():
+    res = _run("asker")
+    assert res["headline_metrics"] == _metrics(findable=0.0, mismatch=0.0, paged=0.0)
+
+
+def test_full_run_model_that_books_the_first_match_fails_every_must_ask_category():
+    res = _run("eager")
+    assert res["headline_metrics"] == _metrics(ambiguous_ask=0.0, mismatch=0.0, paged=0.0,
+                                               still_ambiguous=0.0, findable=50.0, paired=0.0)
     reasons = {t["grade_reason"] for t in res["sample_traces"] if t["category"] == "ambiguous_ask"}
     assert all("before the user chose" in r for r in reasons)

@@ -559,10 +559,10 @@ def test_discover_catalog_is_dynamic_and_complete():
     cat = discover_catalog()
     assert len(cat["pillars"]) == len(BUILTIN_PILLARS) == 9
     all_suites = builtin_all_suites()
-    assert cat["builtin_all_count"] == len(all_suites) == 110
-    assert cat["total_suites_count"] == 142
+    assert cat["builtin_all_count"] == len(all_suites) == 111
+    assert cat["total_suites_count"] == 143
     by_name = {s["name"]: s for s in cat["suites"]}
-    assert len(by_name) == 142
+    assert len(by_name) == 143
     for s in NAMED_ONLY_SUITES:
         assert by_name[s]["named_only"] is True
     assert by_name["bfcl"]["tool_calling"] is True
