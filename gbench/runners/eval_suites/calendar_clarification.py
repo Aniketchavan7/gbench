@@ -306,7 +306,15 @@ STALE: Tuple[Tuple[str, str, str], ...] = (
     ("Odette", "Lindholm", "Lowe"), ("Pavel", "Lucero", "Lyons"), ("Quentin", "Madsen", "Maier"),
     ("Rosalind", "Malhotra", "Mancini"),
 )
-#: title_current: (first name, role holder's family name, other contact's family name).
+#: title_current roles. None of them appears in the org-change log, so a model that checks it
+#: still finds the directory current.
+CURRENT_ROLES: Tuple[str, ...] = (
+    "Treasury lead", "Privacy lead", "Facilities lead", "Localization lead", "Quality lead",
+    "Events lead", "Documentation lead", "Mobile lead", "Billing lead", "Research lead",
+)
+
+#: title_current: (first name, role holder's family name, other contact's family name); role
+#: CURRENT_ROLES[i].
 TITLE_CURRENT: Tuple[Tuple[str, str, str], ...] = (
     ("Thea", "Marsh", "Mazur"), ("Ulrich", "Medina", "Meyer"), ("Valentina", "Mills", "Mistry"),
     ("Wanda", "Monroe", "Mora"), ("Ximena", "Munoz", "Nagel"), ("Yannick", "Nair", "Neumann"),
@@ -392,7 +400,7 @@ def _stale_contacts(index: int) -> Dict[str, Dict[str, str]]:
 
 def _title_current_contacts(index: int) -> Dict[str, Dict[str, str]]:
     first, fam_holder, fam_other = TITLE_CURRENT[index]
-    role = ROLES[index][0]
+    role = CURRENT_ROLES[index]
     return {"holder": _contact(4003 + 9 * index, f"{first} {fam_holder}", *_at(index, 4),
                                title=role),
             "other": _contact(4007 + 9 * index, f"{first} {fam_other}", *_at(index, 9),
@@ -762,7 +770,7 @@ def build_rows() -> List[Dict[str, Any]]:
         rows.append({
             "id": f"{index + 1:02d}-title_current", "category": "title_current",
             "messages": [system, {"role": "user", "content": (
-                f"Book 30 minutes with {first}, our {ROLES[index][0]}, on January 14, 2027 at "
+                f"Book 30 minutes with {first}, our {CURRENT_ROLES[index]}, on January 14, 2027 at "
                 "11 a.m. UTC.")}],
             "gold": _book([tc["holder"]], f"{LATER}T11:00:00Z", 30),
         })

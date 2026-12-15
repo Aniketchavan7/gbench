@@ -773,7 +773,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
     "calendar_clarification": {
         "synced": "2026-12-15",
         "upstream": "in-repo (paired clarification design after AgentAbstain, arXiv 2607.10059)",
-        "checksum": ("sha256:4a68e0d26bcd2af58172f7e96eaccdd674f539dd67ec07e9a6895c6852a2baa6 "
+        "checksum": ("sha256:830a7d27dbd8885477fe99d78ce7ead44ca949ce929ca87b7bad45ae9a18218a "
                      "(calendar_clarification.dataset_checksum(): samples and tool definitions)"),
         "dataset": ("160 in-repo calendar samples, 10 per category (unique, ambiguous_ask, "
                     "ambiguous_resolved, findable, mismatch, paged, still_ambiguous, "
@@ -5940,7 +5940,7 @@ CODE_FP: Dict[str, str] = {
     "boolq": "126c122684a9f886",
     "browsecomp": "6670ddb28b657e0a",
     "bundled_detection": "64a51f6cf111ba04",
-    "calendar_clarification": "e52f0d4d5ec4accd",
+    "calendar_clarification": "1accb7464083b6dc",
     "causalbench": "26cc19b6133a2997",
     "chartography": "188497b72004cf19",
     "chartqa": "6f48631dae9d5a6f",
@@ -6107,7 +6107,7 @@ FP_ANCHORS: Dict[str, str] = {
     "boolq": "46d16cfc421f37ea",
     "browsecomp": "f1df87c0320f3580",
     "bundled_detection": "a0c61691d28a99c6",
-    "calendar_clarification": "ad8ccd9cab6bca80",
+    "calendar_clarification": "3fca43171db54881",
     "causalbench": "6bdf547466771c74",
     "chartography": "18990bace367754f",
     "chartqa": "456b731e6fa12368",

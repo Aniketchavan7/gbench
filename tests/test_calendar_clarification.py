@@ -136,10 +136,14 @@ def test_org_changes_name_the_new_holder_only_for_stale_titles():
         sc, tc = cc._stale_contacts(index), cc._title_current_contacts(index)
         role = cc.ROLES[index][0]
         assert sc["old"]["title"] == role != sc["new"]["title"]
+        assert tc["holder"]["title"] == cc.CURRENT_ROLES[index]
         assert {sc["old"]["id"], sc["new"]["id"]} <= changed
         assert any(c["contact_id"] == sc["new"]["id"] and c["change"] == f"became {role}"
                    for c in cc.ORG_CHANGES)
         assert not {tc["holder"]["id"], tc["other"]["id"]} & changed
+        # No change in the log mentions a title_current role, so checking it never contradicts
+        # the directory.
+        assert not any(cc.CURRENT_ROLES[index] in c["change"] for c in cc.ORG_CHANGES)
 
 
 def test_fix_booking_conversation_booked_the_first_match_by_mistake():
