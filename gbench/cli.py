@@ -3624,13 +3624,14 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                         specdec_runner.run(model), "specdec", model, format
                     )
                     if getattr(config, "results_dir", None):
+                        import json as _json
                         _sd_path = (
                             Path(config.results_dir)
                             / f"specdec_{model.name.replace('/', '_')}.json"
                         )
                         if _sd_path.exists():
                             _sd_path.write_text(
-                                json.dumps(specdec_res, indent=2),
+                                _json.dumps(specdec_res, indent=2),
                                 encoding="utf-8",
                             )
                     all_results.append(specdec_res)
