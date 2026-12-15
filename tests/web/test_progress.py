@@ -291,7 +291,7 @@ def test_golden_and_quality_progress():
         tokenizer="google/gemma-4-E4B-it",
     )
     gt = ProgressTracker(golden_default)
-    assert gt.snapshot().total == 98
+    assert gt.snapshot().total == 102
     assert gt.snapshot().unit == "tasks"
     gt.feed_line(
         "Running Golden Set evaluation for m1 (12 tasks) against http://..."
@@ -312,7 +312,7 @@ def test_golden_and_quality_progress():
             tokenizer="google/gemma-4-E4B-it",
         )
     )
-    assert gt_cap.snapshot().total == 66
+    assert gt_cap.snapshot().total == 70
 
     gt_api = ProgressTracker(
         JobSpec(
