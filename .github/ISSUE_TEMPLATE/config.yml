@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://g.co/vulnz
+    about: Please report security issues privately through Google's Vulnerability Reward Program rather than in a public issue.
+  - name: GitHub Discussions
+    url: https://github.com/google-deepmind/gbench/discussions
+    about: Ask usage questions or discuss benchmark methodology with the community.

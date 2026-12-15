@@ -1,0 +1,37 @@
+name: Feature request
+description: Propose a new eval suite, benchmark mode, Web UI feature, or improvement
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - New eval suite
+        - SpecDec & MTP
+        - Performance & Stress
+        - Golden Set / Agentic Quality
+        - Web UI (gbench-web)
+        - CLI / Provenance / Scaffold
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to measure or improve, and why does current gBench not cover it?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design
+      description: Describe the expected CLI flags, metrics, or behavior. If proposing a new eval suite, include the upstream dataset/harness URL, pinned revision, license, and scoring metric.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional notes on other approaches or workarounds.

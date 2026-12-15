@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a bug in gBench CLI, eval suites, SpecDec/MTP, Web UI, or cluster scripts
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please redact API keys, tokens, and internal hostnames before pasting logs.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - CLI / Core
+        - Eval suites (--evals)
+        - SpecDec & MTP (--specdec)
+        - Performance & Stress (--preset / --campaign / --stress-test)
+        - Golden Set (--golden)
+        - Agentic Quality (--quality)
+        - Web UI (gbench-web)
+        - Cluster scripts / Docker
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Exact command and flags
+      description: Paste the exact `gbench` command (or Web UI settings) that reproduced the issue.
+      render: bash
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include OS, Python version, gBench commit/version, vLLM/endpoint version, and GPU/accelerator.
+      placeholder: |
+        - OS:
+        - Python:
+        - gBench version / commit:
+        - Serving backend (vLLM / Ollama / remote):
+        - GPU / accelerator:
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or traceback
+      description: Relevant redacted output, traceback, or JSON snippet.
+      render: text
