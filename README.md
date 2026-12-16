@@ -60,6 +60,7 @@ It works with any OpenAI-compatible `/v1` server through `--remote-endpoint` (va
 - [Academic and custom eval suites](https://github.com/google-deepmind/gbench/blob/main/docs/eval-suites.md) (`--evals`), with one setup and scoring guide per suite in [docs/evals/](https://github.com/google-deepmind/gbench/tree/main/docs/evals), plus [toolchains.md](https://github.com/google-deepmind/gbench/blob/main/docs/evals/toolchains.md) (optional dependencies), [docker-sandboxes.md](https://github.com/google-deepmind/gbench/blob/main/docs/evals/docker-sandboxes.md) (Docker address pools for the containerized suites) and [large-sweep-setup.md](https://github.com/google-deepmind/gbench/blob/main/docs/evals/large-sweep-setup.md) (host limits for long sweeps).
 - [Golden Set capability smoke test](https://github.com/google-deepmind/gbench/blob/main/docs/golden-set.md) (`--golden-only`).
 - [Agentic quality suite](https://github.com/google-deepmind/gbench/blob/main/docs/quality.md) (`--quality-only`).
+- [Benchmark selection skill](.agents/skills/gbench-benchmark-selection/SKILL.md) for choosing what to run. Open Codex in a gBench checkout and mention `$gbench-benchmark-selection` to use the repository skill. It checks suite IDs, scoring and prerequisites against that checkout before recommending a plan. For example, consider [`ifeval`](docs/evals/ifeval.md) for verifiable text instructions such as format and length, or [`mmmu_pro`](docs/evals/mmmu_pro.md) for reasoning over image inputs with a vision-capable endpoint.
 
 **Background**
 
