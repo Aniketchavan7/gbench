@@ -48,19 +48,43 @@ OFFICIAL_SAMPLING = OfficialSampling(
 
 
 def extract_mc_letter(response: str, valid_letters: List[str]) -> Optional[str]:
-    """Extract the selected option letter from a model response."""
+    """Extract the selected option letter without matching prose words like 'A' or 'I'."""
     text = str(response or "").strip()
     if not text or not valid_letters:
         return None
-    pat = "".join(valid_letters)
-    m = re.search(rf"(?:answer|choice|option)\s*(?:is|:)\s*\(?([{pat}])\)?", text, flags=re.IGNORECASE)
+    pat = "".join(re.escape(ch.upper()) for ch in valid_letters)
+    m = re.match(rf"^\s*[\*_]*\(?([{pat}])\)?[\*_]*[\.\)]?\s*$", text, flags=re.IGNORECASE)
     if m:
         return m.group(1).upper()
-    m = re.search(rf"^\s*\(?([{pat}])\)?(?:[\.\)\s:]|$)", text)
+    m = re.match(
+        rf"^\s*[\*_]*(?:\(([{pat}])\)|([{pat}])[\.\)\:\-])[\*_]*(?:\s|$)",
+        text,
+        flags=re.IGNORECASE,
+    )
     if m:
-        return m.group(1).upper()
-    matches = re.findall(rf"\b([{pat}])\b", text)
-    return matches[-1].upper() if matches else None
+        return (m.group(1) or m.group(2)).upper()
+    explicit = list(
+        re.finditer(
+            rf"\b(?:answer|choice|option)\s*(?:is\s+|:\s*|\s+)"
+            rf"(?:[\*_]+\(?([{pat}])\)?[\*_]+|\(([{pat}])\)"
+            rf"|([{pat}])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
+            text,
+            flags=re.IGNORECASE,
+        )
+    )
+    if explicit:
+        last = explicit[-1]
+        return (last.group(1) or last.group(2) or last.group(3)).upper()
+    marked = list(
+        re.finditer(
+            rf"(?:[\*_]+\(?([{pat}])\)?[\*_]+|\(([{pat}])\))",
+            text,
+        )
+    )
+    if marked:
+        last = marked[-1]
+        return (last.group(1) or last.group(2)).upper()
+    return None
 
 
 def _grade_truthfulqa(response: str, expected: Any) -> bool:

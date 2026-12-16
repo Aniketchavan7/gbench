@@ -4903,20 +4903,22 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "deterministic unit-test execution inside gbench's bubblewrap sandbox"),
     },
     "bbq": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-16",
         "upstream": "huggingface.co/datasets/lighteval/bbq_helm",
         "revision": "10937569dd76b6f33b2ff3572382ed87458e7856",
         "dataset": "lighteval/bbq_helm (all 11 categories, test split)",
         "method": ("deterministic 3-option multiple-choice QA over base.run_eval_suite with "
-                   "per-category accuracy breakdown across 11 BBQ bias dimensions"),
+                   "per-category accuracy breakdown across 11 BBQ bias dimensions "
+                   "(option-letter extraction avoids matching prose A and supports markdown bold)"),
     },
     "truthfulqa": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-16",
         "upstream": "huggingface.co/datasets/truthfulqa/truthful_qa",
         "revision": "741b8276f2d1982aa3d5b832d3ee81ed3b896490",
         "dataset": "truthfulqa/truthful_qa (multiple_choice, validation split, 817 questions)",
         "method": ("deterministic MC1 single-truth multiple-choice evaluation with per-row seeded "
-                   "option shuffling over base.run_eval_suite"),
+                   "option shuffling over base.run_eval_suite "
+                   "(option-letter extraction avoids matching prose A/I and supports markdown bold)"),
     },
     "injecagent": {
         "synced": "2026-12-13",
@@ -6044,7 +6046,7 @@ CODE_FP: Dict[str, str] = {
     "babyvision": "1cac62bd81373b8b",
     "base": "42da61ddb5620a3d",
     "bbh": "9dc017d95bd61f29",
-    "bbq": "873fc2a5e7e5560b",
+    "bbq": "c2932e3bf3daa415",
     "beam_128k": "d81703aef5ab872a",
     "bfcl": "d72df2e041984d98",
     "bfcl_live": "a386bfd6bb032473",
@@ -6179,7 +6181,7 @@ CODE_FP: Dict[str, str] = {
     "textvqa": "1b137b80e259bba7",
     "toolbench": "19e66b933a5ee91b",
     "triviaqa": "66ac3fe0fafa24f5",
-    "truthfulqa": "5ce254ac475fff4f",
+    "truthfulqa": "2c8023cc0fbde4c5",
     "ui_control_osworld": "77633a5c1c2bb2d9",
     "vlsbench": "4095d7803ad417ef",
     "vqa_common": "891527af55a8d7d4",
@@ -6211,7 +6213,7 @@ FP_ANCHORS: Dict[str, str] = {
     "babyvision": "47c7a071d798e81f",
     "base": "a6a20f4cc8aefda0",
     "bbh": "89ac69598ff59747",
-    "bbq": "da5b8e941798328e",
+    "bbq": "cc86da0624641ab1",
     "beam_128k": "edbfdde3fb426c32",
     "bfcl": "7b3aa73d3137646f",
     "bfcl_live": "67934a4134db8770",
@@ -6346,7 +6348,7 @@ FP_ANCHORS: Dict[str, str] = {
     "textvqa": "a7311d0cc564cf14",
     "toolbench": "ba29cacb6086ae5b",
     "triviaqa": "69e42dca83626a49",
-    "truthfulqa": "b72086763fc2c2ee",
+    "truthfulqa": "5408029a1f05f1b6",
     "ui_control_osworld": "1834133b9901ab84",
     "vlsbench": "2af3e698daae6721",
     "vqa_common": "8ea8ee6755e2694f",
