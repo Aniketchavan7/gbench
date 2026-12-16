@@ -550,3 +550,60 @@ def test_specdec_runner_cancels_before_server_launch_on_unmatched_draft(monkeypa
     with pytest.raises(ValueError, match="did not match draft model"):
         runner.run(ModelConfig(name="m", short_name="m", hf_model_id="test/m"))
     assert started == []
+
+
+def test_specdec_start_server_port_error_tp_size_and_list_serve_args(monkeypatch, tmp_path):
+    cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="org/draft",
+        specdec_tp_size=None,
+        tensor_parallel_size=4,
+        num_gpus=1,
+        vllm_serve_args=["--enforce-eager", "--enable-prefix-caching"],
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    model = ModelConfig(name="m", short_name="m", hf_model_id="test/m")
+
+    # Bug #9: resolve_server_port returning (None, reason) must raise RuntimeError(reason).
+    monkeypatch.setattr(
+        "gbench.runners.specdec.resolve_server_port",
+        lambda: (None, "port 8000 already in use"),
+    )
+    with pytest.raises(RuntimeError, match="port 8000 already in use"):
+        runner._start_managed_vllm_server(model, None)
+
+    # Bugs #4 & #7: tensor_parallel_size and list[str] vllm_serve_args must be forwarded cleanly.
+    captured = {}
+
+    class _FakeProc:
+        def poll(self):
+            return None
+
+    class _FakeResp:
+        status_code = 200
+
+    monkeypatch.setattr(
+        "gbench.runners.specdec.resolve_server_port",
+        lambda: (18123, "auto"),
+    )
+    monkeypatch.setattr(
+        "gbench.runners.specdec.subprocess.Popen",
+        lambda cmd, **kw: captured.setdefault("cmd", list(cmd)) and _FakeProc(),
+    )
+    monkeypatch.setattr(
+        "gbench.runners.specdec.requests.get",
+        lambda *a, **kw: _FakeResp(),
+    )
+    proc, base_url, port = runner._start_managed_vllm_server(model, None)
+    assert port == 18123
+    assert base_url == "http://127.0.0.1:18123/v1"
+    cmd = captured["cmd"]
+    tp_idx = cmd.index("--tensor-parallel-size")
+    assert cmd[tp_idx + 1] == "4"
+    assert "--enforce-eager" in cmd
+    assert "--enable-prefix-caching" in cmd
+    proc._gbench_log_fh.close()
+

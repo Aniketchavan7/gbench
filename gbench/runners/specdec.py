@@ -519,11 +519,15 @@ class SpecDecBenchmarkRunner:
         spec_cfg: Optional[Dict[str, Any]],
     ) -> Tuple[subprocess.Popen, str, int]:
         """Launch a local vLLM server with optional `--speculative-config`."""
-        port, _ = resolve_server_port()
+        port, port_err = resolve_server_port()
+        if port is None:
+            raise RuntimeError(
+                port_err or "Failed to resolve a free server port for specdec."
+            )
         model_path = model_config.hf_model_id or model_config.name
         tp_size = (
             getattr(self.config, "specdec_tp_size", None)
-            or getattr(self.config, "tensor_parallel", None)
+            or getattr(self.config, "tensor_parallel_size", None)
             or getattr(self.config, "num_gpus", None)
             or 1
         )
@@ -552,10 +556,14 @@ class SpecDecBenchmarkRunner:
             )
         if spec_cfg is not None:
             cmd.extend(["--speculative-config", json.dumps(spec_cfg)])
-        if getattr(self.config, "vllm_serve_args", None):
-            import shlex
+        extra_serve_args = getattr(self.config, "vllm_serve_args", None)
+        if extra_serve_args:
+            if isinstance(extra_serve_args, str):
+                import shlex
 
-            cmd.extend(shlex.split(self.config.vllm_serve_args))
+                cmd.extend(shlex.split(extra_serve_args))
+            else:
+                cmd.extend(str(a) for a in extra_serve_args)
 
         logger.info("Launching managed vLLM server for specdec: %s", " ".join(cmd))
         env = os.environ.copy()

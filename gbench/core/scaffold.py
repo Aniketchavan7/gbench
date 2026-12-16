@@ -1748,7 +1748,7 @@ def build_specdec_scaffold(config: ConfigLike) -> Scaffold:
     }
     decode: Dict[str, JSONValue] = {
         "temperature": getattr(config, "temperature", None),
-        "thinking": bool(getattr(config, "thinking", False)),
+        "thinking": bool(getattr(config, "eval_thinking", False)),
         "max_output_tokens": int(getattr(config, "specdec_max_output_tokens", 1024)),
     }
     return Scaffold(

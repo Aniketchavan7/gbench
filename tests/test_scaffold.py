@@ -1435,3 +1435,20 @@ def test_specdec_scaffold_pins_no_baseline_and_sweeps():
         specdec_no_baseline=False,
     )
     assert build_condition(Pillar.SPECDEC, _Model(), ModelFormat.HF, config=diff_alg).scaffold.scaffold_id != base_id
+
+    thinking_cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm="mtp",
+        specdec_draft_model="org/assistant",
+        specdec_draft_length=4,
+        specdec_draft_lengths=[4],
+        specdec_concurrency=1,
+        specdec_concurrencies=[1],
+        specdec_no_baseline=False,
+        eval_thinking=True,
+    )
+    thinking_cond = build_condition(Pillar.SPECDEC, _Model(), ModelFormat.HF, config=thinking_cfg)
+    assert thinking_cond.scaffold.pinned["decode"]["thinking"] is True
+    assert thinking_cond.scaffold.scaffold_id != base_id
+

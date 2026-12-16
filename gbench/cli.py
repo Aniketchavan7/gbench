@@ -3222,45 +3222,47 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
 
     conditions = []
     is_remote = bool(remote)
-    # Resolve auto-detected specdec algorithm upfront so the planned Pillar.SPECDEC
-    # scaffold_id pins the real method (e.g. "mtp") instead of None.
-    if (
+    _auto_detect_specdec = (
         run_specdec
         and not is_remote
         and not getattr(args, "dry_run", False)
         and config.specdec_algorithm is None
-        and config.specdec_draft_model
-        and config.specdec_draft_model.strip()
-        and models
-    ):
-        from .runners.specdec import resolve_specdec_algorithm_from_vllm
-        _spec_tp = int(
-            getattr(config, "specdec_tp_size", None)
-            or getattr(config, "tensor_parallel", None)
-            or getattr(config, "num_gpus", 1)
-            or 1
-        )
-        _spec_dls = getattr(config, "specdec_draft_lengths", None) or [
-            getattr(config, "specdec_draft_length", 3)
-        ]
-        config.specdec_algorithm = resolve_specdec_algorithm_from_vllm(
-            target_model=models[0].hf_model_id or models[0].name,
-            draft_model=config.specdec_draft_model.strip(),
-            draft_length=int(_spec_dls[0]),
-            tensor_parallel_size=_spec_tp,
-            trust_remote_code=bool(
-                getattr(config, "trust_remote_code", False)
-                or getattr(config, "tokenizer_trust_remote_code", False)
-            ),
-        )
-        logger.info(
-            "Auto-detected speculative decoding algorithm %r from draft model %s via vLLM",
-            config.specdec_algorithm,
-            config.specdec_draft_model.strip(),
-        )
+        and bool(config.specdec_draft_model and config.specdec_draft_model.strip())
+    )
 
     for model in models:
         mm = run_multimodal and model.supports_multimodal
+        specdec_cond_config = config
+        if _auto_detect_specdec:
+            import copy as _copy
+            from .runners.specdec import resolve_specdec_algorithm_from_vllm
+            _spec_tp = int(
+                getattr(config, "specdec_tp_size", None)
+                or getattr(config, "tensor_parallel_size", None)
+                or getattr(config, "num_gpus", 1)
+                or 1
+            )
+            _spec_dls = getattr(config, "specdec_draft_lengths", None) or [
+                getattr(config, "specdec_draft_length", 3)
+            ]
+            _detected_algo = resolve_specdec_algorithm_from_vllm(
+                target_model=model.hf_model_id or model.name,
+                draft_model=config.specdec_draft_model.strip(),
+                draft_length=int(_spec_dls[0]),
+                tensor_parallel_size=_spec_tp,
+                trust_remote_code=bool(
+                    getattr(config, "trust_remote_code", False)
+                    or getattr(config, "tokenizer_trust_remote_code", False)
+                ),
+            )
+            specdec_cond_config = _copy.copy(config)
+            specdec_cond_config.specdec_algorithm = _detected_algo
+            logger.info(
+                "Auto-detected speculative decoding algorithm %r for %s from draft model %s via vLLM",
+                _detected_algo,
+                model.name,
+                config.specdec_draft_model.strip(),
+            )
         pillars = [
             (Pillar.SERVING, run_text and not args.throughput_only and not stress_test_only),
             (Pillar.THROUGHPUT, run_text and not args.serving_only and not stress_test_only and not is_remote),
@@ -3286,7 +3288,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                     fmt,
                     dataset_dir=golden_runner.dataset_dir if is_golden else None,
                     selected_tasks=getattr(args, "golden_tasks", None) if is_golden else None,
-                    config=config,
+                    config=specdec_cond_config if pillar is Pillar.SPECDEC else config,
                 ))
 
     # Printed before the persist, and outside its condition, because the
