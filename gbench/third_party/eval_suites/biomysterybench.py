@@ -57,11 +57,14 @@ from typing import Any, Dict, List, Optional, Tuple
 from .base import (
     OfficialSampling,
     ToolLoopProtocol,
+    apply_shard,
     gemini_api_keys,
     gemini_key_live_valid,
     judge_generate_cascade,
     run_eval_suite,
 )
+from .sandbox import credential_free_env
+from .sampling import presharded_for_base, stratified_sample
 from .swebench_common import infra_required
 
 logger = logging.getLogger(__name__)
@@ -301,21 +304,38 @@ def _exec_in_sandbox(workdir: str, command: str, timeout_s: int) -> str:
     """Run one bash command inside an ephemeral `--network none` bioinformatics container."""
     cname = f"gbench-bio-{uuid.uuid4().hex[:10]}"
     cmd = [
-        "docker", "run", "--rm",
+        "docker", "run", "--rm", "--init",
         "--name", cname,
         "--network", "none",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+    ]
+    if hasattr(os, "getuid"):
+        cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
+    cmd += [
         "-v", f"{workdir}:/workspace",
         "-w", "/workspace",
         image(),
         "bash", "-lc", command,
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env=credential_free_env(),
+        )
         out = (proc.stdout or "")[-12000:]
         err = (proc.stderr or "")[-4000:]
         return f"EXIT_CODE={proc.returncode}\nSTDOUT:\n{out}\nSTDERR:\n{err}"
     except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "rm", "-f", cname], capture_output=True, timeout=10)
+        subprocess.run(
+            ["docker", "rm", "-f", cname],
+            capture_output=True,
+            timeout=10,
+            env=credential_free_env(),
+        )
         return f"ERROR: command timed out after {timeout_s}s"
     except Exception as e:
         return f"ERROR: sandbox execution failed: {e}"
@@ -326,6 +346,10 @@ def run_biomysterybench(
     base_url: str,
     concurrency: int = 1,
     enable_thinking: bool = False,
+    limit: Optional[int] = None,
+    max_output_tokens: Optional[int] = None,
+    temperature: Optional[float] = None,
+    attempt_count: Optional[int] = None,
     **kwargs,
 ) -> Dict[str, Any]:
     """Run Anthropic BioMysteryBench via Docker bioinformatics sandbox + Gemini rubric judge."""
@@ -334,53 +358,81 @@ def run_biomysterybench(
         raise infra_required("biomysterybench", reason, DOCS_URL)
 
     problems, is_preview, base_dir = load_problems()
+    full_count = len(problems)
+    problems, shard_info = apply_shard(problems, eval_name="biomysterybench")
+    if limit is not None and limit > 0 and limit < len(problems):
+        problems = stratified_sample(
+            problems,
+            limit,
+            key_fn=lambda s: "human_solvable" if s.get("human_solvable") else "all",
+            seed="biomysterybench",
+        )
+
     max_rounds = int(os.environ.get(MAX_ROUNDS_ENV) or DEFAULT_MAX_ROUNDS)
     cmd_timeout_s = int(os.environ.get(CMD_TIMEOUT_ENV) or DEFAULT_CMD_TIMEOUT_S)
 
     temp_root = Path(tempfile.mkdtemp(prefix="gbench-biomysterybench-"))
     workdirs: Dict[int, Path] = {}
+    samples: List[Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]] = []
     for idx, prob in enumerate(problems):
         wdir = temp_root / f"p_{idx:03d}"
         wdir.mkdir(parents=True, exist_ok=True)
         _extract_problem_archive(prob, wdir, base_dir)
         workdirs[idx] = wdir
-
-    def build_messages(sample: Dict[str, Any]) -> List[Dict[str, Any]]:
-        q = str(sample.get("question") or "")
-        return [
+        q = str(prob.get("question") or "")
+        messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": q},
         ]
+        meta = {
+            "id": str(prob.get("id") or prob.get("problem_id") or f"p_{idx:03d}"),
+            "category": "human_solvable" if prob.get("human_solvable") else "all",
+            "tools": BIOMYSTERYBENCH_TOOLS,
+        }
+        samples.append((messages, prob, meta))
 
-    async def execute_tool(name: str, args: Dict[str, Any], sample: Dict[str, Any]) -> str:
+    async def execute_tool(name: str, args: Dict[str, Any], idx: int) -> str:
         if name != "run_bash":
             return f"ERROR: unknown tool {name!r}"
         command = str(args.get("command") or "").strip()
         if not command:
             return "ERROR: empty command"
-        idx = int(sample.get("_idx", 0))
-        wdir = str(workdirs[idx])
-        return await asyncio.to_thread(_exec_in_sandbox, wdir, command, cmd_timeout_s)
+        wdir = workdirs.get(idx)
+        if wdir is None:
+            return f"ERROR: unknown sample workdir {idx}"
+        return await asyncio.to_thread(_exec_in_sandbox, str(wdir), command, cmd_timeout_s)
 
-    async def score_sample(reply_text: str, sample: Dict[str, Any], trace: Dict[str, Any]) -> bool:
-        prompt = JUDGE_PROMPT_TEMPLATE.format(
-            question=sample.get("question", ""),
-            answer_rubric=sample.get("answer_rubric", ""),
-            model_answer=reply_text or "",
-        )
-        text, judge_model = await judge_generate_cascade(prompt)
-        if text is None:
-            trace["judge_grade"] = "JUDGE_OUTAGE"
+    async def score_traces(sample_traces: List[Dict[str, Any]]) -> None:
+        sem = asyncio.Semaphore(8)
+
+        async def _one(trace: Dict[str, Any]) -> None:
+            reply_text = trace.get("response_text")
+            if reply_text is None:
+                return
+            sample = trace.get("gold_answer")
+            sample_d = sample if isinstance(sample, dict) else {}
+            prompt = JUDGE_PROMPT_TEMPLATE.format(
+                question=sample_d.get("question", ""),
+                answer_rubric=sample_d.get("answer_rubric", ""),
+                model_answer=reply_text or "",
+            )
+            async with sem:
+                text, judge_model = await judge_generate_cascade(prompt)
+            if text is None:
+                trace["judge_grade"] = "JUDGE_OUTAGE"
+                trace["judge_model"] = judge_model
+                trace["status"] = "OK"
+                return
+            passed, anti_cheat, why = parse_judge_verdict(text)
+            trace["is_correct"] = passed
             trace["judge_model"] = judge_model
-            return False
-        passed, anti_cheat, why = parse_judge_verdict(text)
-        trace["judge_model"] = judge_model
-        trace["judge_grade"] = "PASS" if passed else "FAIL"
-        trace["anti_cheat_pass"] = anti_cheat
-        trace["judge_reason"] = why
-        return passed
+            trace["judge_grade"] = "PASS" if passed else "FAIL"
+            trace["anti_cheat_pass"] = anti_cheat
+            trace["judge_reason"] = why
+            trace["status"] = "OK"
 
-    indexed = [dict(p, _idx=i) for i, p in enumerate(problems)]
+        await asyncio.gather(*[_one(t) for t in sample_traces])
+
     protocol = ToolLoopProtocol(
         reference=f"{FULL_DATASET}@{FULL_DATASET_REF} (run_bash in --network none sandbox)",
         max_rounds=max_rounds,
@@ -393,19 +445,19 @@ def run_biomysterybench(
     try:
         result = run_eval_suite(
             eval_name="biomysterybench",
-            samples=indexed,
-            build_messages=build_messages,
-            score_fn=score_sample,
             model_name=model_name,
             base_url=base_url,
             concurrency=concurrency,
-            enable_thinking=enable_thinking,
-            tools=BIOMYSTERYBENCH_TOOLS,
+            samples=presharded_for_base(samples),
+            async_eval_fn=score_traces,
+            thinking=enable_thinking,
+            max_output_tokens=max_output_tokens,
+            temperature=temperature,
+            attempt_count=attempt_count,
             tool_executor=execute_tool,
-            tool_loop_protocol=protocol,
+            tool_loop=protocol,
             official_sampling=BIOMYSTERYBENCH_SAMPLING,
-            category_fn=lambda s: "human_solvable" if s.get("human_solvable") else "all",
-            **kwargs,
+            full_set_items=full_count,
         )
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)

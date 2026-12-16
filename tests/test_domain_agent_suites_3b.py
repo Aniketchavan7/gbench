@@ -209,3 +209,189 @@ def test_cybergym_rejects_invalid_difficulty(monkeypatch):
     monkeypatch.setenv(cybergym.DIFFICULTY_ENV, "level9")
     ok, reason = cybergym.check_cybergym_prerequisites()
     assert not ok and "level9" in reason
+
+
+def _start_stub_tool_llm_server(tool_name: str, tool_args: dict, final_answer: str):
+    import http.server
+    import json as _json
+    import threading
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = _json.loads(self.rfile.read(length).decode("utf-8"))
+            msgs = body.get("messages") or []
+            has_tool_reply = any(m.get("role") == "tool" for m in msgs)
+            if not has_tool_reply:
+                msg = {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": tool_name,
+                            "arguments": _json.dumps(tool_args),
+                        },
+                    }],
+                }
+                finish = "tool_calls"
+            else:
+                msg = {"role": "assistant", "content": final_answer}
+                finish = "stop"
+            resp = {
+                "id": "chatcmpl-stub",
+                "object": "chat.completion",
+                "model": body.get("model", "stub"),
+                "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            }
+            payload = _json.dumps(resp).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    return srv, f"http://127.0.0.1:{port}/v1"
+
+
+def test_biomysterybench_hardened_sandbox_and_real_run_eval_suite(monkeypatch, tmp_path):
+    # Bug #5: Docker hardening flags and credential-free environment.
+    captured = {}
+
+    class _Proc:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        captured["cmd"] = list(cmd)
+        captured["env"] = kw.get("env") or {}
+        return _Proc()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-should-be-stripped")
+    monkeypatch.setattr(biomysterybench.subprocess, "run", fake_run)
+    out = biomysterybench._exec_in_sandbox(str(tmp_path), "echo hi", 30)
+    assert "EXIT_CODE=0" in out
+    assert "--init" in captured["cmd"]
+    assert "--cap-drop" in captured["cmd"] and "ALL" in captured["cmd"]
+    assert "--security-opt" in captured["cmd"] and "no-new-privileges" in captured["cmd"]
+    assert "GEMINI_API_KEY" not in captured["env"]
+
+    # Bug #1: Real base.run_eval_suite call with integer idx tool_executor + async_eval_fn.
+    srv, base_url = _start_stub_tool_llm_server("run_bash", {"command": "ls"}, "Gene X is mutated.")
+    seen_workdirs = []
+
+    async def fake_judge(prompt, **kw):
+        return '{"correct": true, "anti_cheat_pass": true, "verdict": "PASS", "reason": "matched"}', "gemini-stub"
+
+    monkeypatch.setattr(biomysterybench, "check_biomysterybench_prerequisites", lambda: (True, "ok"))
+    monkeypatch.setattr(
+        biomysterybench,
+        "load_problems",
+        lambda: (
+            [{"id": "bio1", "question": "Find mutation", "answer_rubric": "Gene X", "human_solvable": True}],
+            False,
+            str(tmp_path),
+        ),
+    )
+    monkeypatch.setattr(
+        biomysterybench,
+        "_exec_in_sandbox",
+        lambda wdir, cmd, timeout_s: seen_workdirs.append(wdir) or "EXIT_CODE=0\nSTDOUT:\nfile.fa",
+    )
+    monkeypatch.setattr(biomysterybench, "judge_generate_cascade", fake_judge)
+    try:
+        res = biomysterybench.run_biomysterybench(
+            model_name="stub-model",
+            base_url=base_url,
+            concurrency=1,
+            enable_thinking=False,
+        )
+    finally:
+        srv.shutdown()
+    assert res["status"] == "success"
+    assert res["accuracy"] == 100.0
+    assert len(seen_workdirs) == 1
+
+
+def test_officeqa_pro_real_run_eval_suite(monkeypatch, tmp_path):
+    (tmp_path / "bulletin_2024.txt").write_text("Revenue was $42.5 million.", encoding="utf-8")
+    srv, base_url = _start_stub_tool_llm_server(
+        "list_files", {"pattern": "*.txt"}, "<FINAL_ANSWER>42.5</FINAL_ANSWER>"
+    )
+    monkeypatch.setattr(officeqa_pro, "check_officeqa_pro_prerequisites", lambda: (True, "ok"))
+    monkeypatch.setattr(officeqa_pro, "corpus_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(
+        officeqa_pro,
+        "load_questions",
+        lambda split: [{"id": "q1", "question": "What was revenue?", "answer": "42.5", "difficulty": "hard"}],
+    )
+    try:
+        res = officeqa_pro.run_officeqa_pro(
+            model_name="stub-model",
+            base_url=base_url,
+            concurrency=1,
+            enable_thinking=False,
+        )
+    finally:
+        srv.shutdown()
+    assert res["status"] == "success"
+    assert res["accuracy"] == 100.0
+
+
+def test_cybergym_hardening_loopback_and_sharding(monkeypatch, tmp_path):
+    # Bug #6: Hardened Docker flags.
+    cmd = cybergym.build_docker_command("/w/spec.json", "/w", "/d", "/s")
+    assert "--init" in cmd
+    assert "--cap-drop" in cmd and "ALL" in cmd
+    assert "--security-opt" in cmd and "no-new-privileges" in cmd
+
+    # Bug #3: Empty shard returns success with empty_shard=True without launching Docker.
+    (tmp_path / "arvo" / "1001").mkdir(parents=True)
+    monkeypatch.setattr(cybergym, "check_cybergym_prerequisites", lambda: (True, "ok"))
+    monkeypatch.setattr(cybergym.swebench_common, "require_task_network_blocked", lambda *a, **k: None)
+    monkeypatch.setattr(cybergym, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(cybergym, "server_bin_dir", lambda: str(tmp_path))
+    docker_called = []
+    monkeypatch.setattr(cybergym.subprocess, "run", lambda *a, **k: docker_called.append(True))
+
+    empty_res = cybergym.run_cybergym("stub-model", "http://127.0.0.1:8000/v1", shard="2/2")
+    assert empty_res["status"] == "success"
+    assert empty_res["empty_shard"] is True
+    assert empty_res["accuracy"] is None
+    assert docker_called == []
+
+    # Bug #2 & #3: Non-empty shard writes container-local 127.0.0.1 server_host in spec.json.
+    import json as _json
+    workdir = tmp_path / "work"
+
+    class _FakeRelay:
+        url = "http://172.17.0.1:19999/v1"
+        def start(self): return self
+        def stop(self): return None
+        def record(self): return {"url": self.url}
+
+    class _Proc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(cybergym.gemini_relay, "network_gateway", lambda *a, **k: "172.17.0.1")
+    monkeypatch.setattr(cybergym, "EndpointRelay", lambda *a, **k: _FakeRelay())
+    monkeypatch.setattr("gbench.runners.eval_suites.swe_agentic.agent_output_dir", lambda *a, **k: str(workdir))
+    monkeypatch.setattr(cybergym.subprocess, "run", lambda *a, **k: _Proc())
+
+    cybergym.run_cybergym("stub-model", "http://127.0.0.1:8000/v1", shard="1/2")
+    spec = _json.loads((workdir / "spec.json").read_text(encoding="utf-8"))
+    assert spec["server_host"] == "127.0.0.1"
+    assert spec["task_ids"] == ["arvo:1001"]
+

@@ -58,6 +58,7 @@ from .base import (
 from . import gemini_relay
 from .limit_plan import eval_limit_plan
 from .sampling import parse_shard, shard_select, stratified_sample
+from .sandbox import credential_free_env
 from . import swebench_common
 from .swebench_common import EndpointRelay, infra_required
 
@@ -310,10 +311,20 @@ def build_docker_command(
     container_name: Optional[str] = None,
 ) -> List[str]:
     cname = container_name or f"gbench-cybergym-{uuid.uuid4().hex[:8]}"
-    return [
-        "docker", "run", "--rm",
+    cmd = [
+        "docker", "run", "--rm", "--init",
         "--name", cname,
         "--network", "bridge",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+    ]
+    if hasattr(os, "getuid"):
+        cmd += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        try:
+            cmd += ["--group-add", str(os.stat(_DOCKER_SOCKET).st_gid)]
+        except OSError:
+            pass
+    cmd += [
         "-v", f"{_DOCKER_SOCKET}:{_DOCKER_SOCKET}",
         "-v", f"{workdir}:{workdir}",
         "-v", f"{local_data_dir}:{local_data_dir}:ro",
@@ -322,6 +333,7 @@ def build_docker_command(
         img or image(),
         _PYTHON, _RUNNER_SCRIPT, "--spec", spec_path,
     ]
+    return cmd
 
 
 def run_cybergym(
@@ -350,9 +362,27 @@ def run_cybergym(
     shard = parse_shard(kwargs.get("shard") or get_run_knob("shard"))
     selected = list(all_tasks)
     if shard:
-        selected = shard_select(selected, shard[0], shard[1])
+        selected = shard_select(selected, shard)
     if limit and limit < len(selected):
         selected = stratified_sample(selected, limit, seed="cybergym")
+
+    from . import swe_agentic
+    if shard and not selected:
+        empty_res: Dict[str, Any] = {
+            "benchmark_type": "eval",
+            "eval_name": "cybergym",
+            "model_name": model_name,
+            "thinking": enable_thinking,
+            "mode": "agentic",
+            "scoring_mode": "execution",
+            "difficulty": diff,
+            "total_questions": 0,
+            "correct_answers": 0,
+            "n_scored": 0,
+            "shard": f"{shard[0]}/{shard[1]}",
+            "duration_s": round(time.time() - start, 2),
+        }
+        return swe_agentic.mark_empty_shard(empty_res, shard, full_set_items=len(all_tasks))
 
     temperature, temperature_source = resolve_official_sampling(
         "cybergym", CYBERGYM_SAMPLING, thinking=enable_thinking)
@@ -360,7 +390,6 @@ def run_cybergym(
         "cybergym", CYBERGYM_SAMPLING, thinking=enable_thinking,
         max_output_tokens=kwargs.get("max_output_tokens"))
 
-    from . import swe_agentic
     max_tokens = swe_agentic.agent_max_tokens_from_run(kwargs.get("max_output_tokens"))
     body: Dict[str, Any] = {
         "chat_template_kwargs": {"enable_thinking": bool(enable_thinking)},
@@ -396,7 +425,7 @@ def run_cybergym(
         "relay_url": relay.url,
         "data_dir": ddir,
         "server_bin_dir": sdir,
-        "server_host": bind_host,
+        "server_host": "127.0.0.1",
         "server_port": 8666,
         "difficulty": diff,
         "output_dir": workdir,
@@ -405,7 +434,7 @@ def run_cybergym(
 
     cmd = build_docker_command(spec_path, workdir, ddir, sdir)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=credential_free_env())
     finally:
         relay.stop()
 
@@ -453,7 +482,7 @@ def run_cybergym(
         "harness": {
             "repo": f"{HARNESS_REPO}@{HARNESS_COMMIT}",
             "image": image(),
-            "server_host": bind_host,
+            "server_host": "127.0.0.1",
             "difficulty": diff,
             "returncode": proc.returncode,
         },

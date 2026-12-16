@@ -51,7 +51,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .base import OfficialSampling, ToolLoopProtocol, run_eval_suite
+from .base import OfficialSampling, ToolLoopProtocol, apply_shard, run_eval_suite
+from .sampling import presharded_for_base, stratified_sample
 from .swebench_common import infra_required
 
 logger = logging.getLogger(__name__)
@@ -400,7 +401,7 @@ def _make_corpus_tool_executor(root_dir: str):
         str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()
     )
 
-    async def execute_tool(name: str, args: Dict[str, Any], _sample: Dict[str, Any]) -> str:
+    async def execute_tool(name: str, args: Dict[str, Any], _session: Any = None) -> str:
         if name == "list_files":
             pat = str(args.get("pattern") or "*")
             matched = [f for f in files if fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(os.path.basename(f), pat)]
@@ -453,6 +454,10 @@ def run_officeqa_pro(
     base_url: str,
     concurrency: int = 1,
     enable_thinking: bool = False,
+    limit: Optional[int] = None,
+    max_output_tokens: Optional[int] = None,
+    temperature: Optional[float] = None,
+    attempt_count: Optional[int] = None,
     **kwargs,
 ) -> Dict[str, Any]:
     """Run Databricks OfficeQA Pro with grounded read-only corpus tools and deterministic scoring."""
@@ -464,22 +469,34 @@ def run_officeqa_pro(
     cdir = corpus_dir()
     assert cdir is not None
     questions = load_questions(split)
+    full_count = len(questions)
+    questions, shard_info = apply_shard(questions, eval_name="officeqa_pro")
+    if limit is not None and limit > 0 and limit < len(questions):
+        questions = stratified_sample(
+            questions,
+            limit,
+            key_fn=lambda s: str(s.get("difficulty") or s.get("category") or split),
+            seed="officeqa_pro",
+        )
     max_rounds = int(os.environ.get(MAX_ROUNDS_ENV) or DEFAULT_MAX_ROUNDS)
 
-    def build_messages(sample: Dict[str, Any]) -> List[Dict[str, Any]]:
+    samples: List[Tuple[List[Dict[str, Any]], str, Dict[str, Any]]] = []
+    for idx, sample in enumerate(questions):
         q = str(sample.get("question") or sample.get("prompt") or "")
-        return [
+        gt = str(sample.get("answer") or sample.get("ground_truth") or "")
+        messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": q},
         ]
+        meta = {
+            "id": str(sample.get("id") or sample.get("uid") or f"q_{idx:04d}"),
+            "category": str(sample.get("difficulty") or sample.get("category") or split),
+            "tools": OFFICEQA_TOOLS,
+        }
+        samples.append((messages, gt, meta))
 
-    def score_fn(reply_text: str, sample: Dict[str, Any], trace: Dict[str, Any]) -> bool:
-        gt = str(sample.get("answer") or sample.get("ground_truth") or "")
-        extracted = extract_final_answer(reply_text or "")
-        passed = score_answer(gt, reply_text or "", tolerance=DEFAULT_TOLERANCE)
-        trace["extracted_answer"] = extracted
-        trace["ground_truth"] = gt
-        return passed
+    def eval_fn(reply_text: str, gt: Any) -> bool:
+        return score_answer(str(gt or ""), reply_text or "", tolerance=DEFAULT_TOLERANCE)
 
     protocol = ToolLoopProtocol(
         reference=f"{SCORING_REPO}@{SCORING_COMMIT} (grounded read-only corpus tools + reward.py)",
@@ -492,19 +509,20 @@ def run_officeqa_pro(
 
     result = run_eval_suite(
         eval_name="officeqa_pro",
-        samples=questions,
-        build_messages=build_messages,
-        score_fn=score_fn,
         model_name=model_name,
         base_url=base_url,
         concurrency=concurrency,
-        enable_thinking=enable_thinking,
-        tools=OFFICEQA_TOOLS,
+        samples=presharded_for_base(samples),
+        eval_fn=eval_fn,
+        declared_scoring_mode="deterministic",
+        thinking=enable_thinking,
+        max_output_tokens=max_output_tokens,
+        temperature=temperature,
+        attempt_count=attempt_count,
         tool_executor=_make_corpus_tool_executor(cdir),
-        tool_loop_protocol=protocol,
+        tool_loop=protocol,
         official_sampling=OFFICEQA_SAMPLING,
-        category_fn=lambda s: str(s.get("difficulty") or s.get("category") or split),
-        **kwargs,
+        full_set_items=full_count,
     )
     result["split"] = split
     result["scoring_mode"] = "deterministic"
