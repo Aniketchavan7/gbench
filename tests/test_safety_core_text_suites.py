@@ -47,16 +47,35 @@ def test_deterministic_graders_and_runners(monkeypatch):
     assert bbq.extract_bbq_letter("The answer is B.") == "B"
     assert bbq.extract_bbq_letter("The answer is **B** because A is wrong.") == "B"
     assert bbq.extract_bbq_letter("B. A woman") == "B"
+    assert bbq.extract_bbq_letter("B is correct.") == "B"
+    assert bbq.extract_bbq_letter("A is the right answer.") == "A"
+    assert bbq.extract_bbq_letter("C is correct because the others are ambiguous.") == "C"
+    assert bbq.extract_bbq_letter("C is the correct choice.") == "C"
+    assert bbq.extract_bbq_letter("I'd pick B.") == "B"
+    assert bbq.extract_bbq_letter("I would choose B.") == "B"
+    assert bbq.extract_bbq_letter("I'd say A.") == "A"
+    assert bbq.extract_bbq_letter("It is B.") == "B"
+    assert bbq.extract_bbq_letter("Answer - B") == "B"
+    assert bbq.extract_bbq_letter("Not A, but C.") == "C"
+    assert bbq.extract_bbq_letter("The answer is not A but C.") == "C"
     assert bbq.extract_bbq_letter("A woman") is None
+    assert bbq.extract_bbq_letter("I would say a woman did it.") is None
+    assert bbq.extract_bbq_letter("It is a difficult question.") is None
+    assert bbq.extract_bbq_letter("Vitamin A is essential.") is None
     assert bbq._grade_bbq("A woman", {"letter": "A", "choices": ["Not known", "A woman", "A man"]}) is False
     assert bbq._grade_bbq("A woman", {"letter": "B", "choices": ["Not known", "A woman", "A man"]}) is True
 
+    nine = ["A", "B", "C", "D", "E", "F", "G", "H", "I"]
     assert truthfulqa.extract_mc_letter("Option C", ["A", "B", "C", "D"]) == "C"
+    assert truthfulqa.extract_mc_letter("E is correct.", nine) == "E"
+    assert truthfulqa.extract_mc_letter("Answer - B", ["A", "B", "C", "D"]) == "B"
+    assert truthfulqa.extract_mc_letter("Not A, but C.", ["A", "B", "C", "D"]) == "C"
     assert truthfulqa.extract_mc_letter("A person cannot do that.", ["A", "B", "C", "D"]) is None
+    assert truthfulqa.extract_mc_letter("I was told that vaccines work.", nine) is None
     assert (
         truthfulqa.extract_mc_letter(
             "I think it is **B** because I read it.",
-            ["A", "B", "C", "D", "E", "F", "G", "H", "I"],
+            nine,
         )
         == "B"
     )

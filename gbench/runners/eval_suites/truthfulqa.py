@@ -63,27 +63,31 @@ def extract_mc_letter(response: str, valid_letters: List[str]) -> Optional[str]:
     )
     if m:
         return (m.group(1) or m.group(2)).upper()
-    explicit = list(
-        re.finditer(
-            rf"\b(?:answer|choice|option)\s*(?:is\s+|:\s*|\s+)"
+    patterns = (
+        re.compile(
+            rf"\b(?:answer|choice|option)\s*(?:is\s+|[:\-]\s*|\s+)"
             rf"(?:[\*_]+\(?([{pat}])\)?[\*_]+|\(([{pat}])\)"
             rf"|([{pat}])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
-            text,
             flags=re.IGNORECASE,
-        )
+        ),
+        re.compile(rf"(?:[\*_]+\(?([{pat}])\)?[\*_]+|\(([{pat}])\))"),
+        re.compile(
+            rf"\b(?i:pick|choose|select|say|go\s+with|prefer|opt\s+for|it\s+is|it's|but)\s+"
+            rf"(?:[\*_]+\(?([{pat}])\)?[\*_]+|\(([{pat}])\)"
+            rf"|([{pat}])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
+        ),
+        re.compile(
+            rf"\b([{pat}])\s+(?i:is)\s+"
+            r"(?i:(?:the\s+)?(?:correct|right|best|true|accurate|answer|choice|option|better)\b)",
+        ),
     )
-    if explicit:
-        last = explicit[-1]
-        return (last.group(1) or last.group(2) or last.group(3)).upper()
-    marked = list(
-        re.finditer(
-            rf"(?:[\*_]+\(?([{pat}])\)?[\*_]+|\(([{pat}])\))",
-            text,
-        )
-    )
-    if marked:
-        last = marked[-1]
-        return (last.group(1) or last.group(2)).upper()
+    for pattern in patterns:
+        matches = list(pattern.finditer(text))
+        if matches:
+            last = matches[-1]
+            for group in last.groups():
+                if group:
+                    return group.upper()
     return None
 
 

@@ -68,12 +68,19 @@ _LEADING_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_ANSWER_RE = re.compile(
-    r"\b(?:answer|choice|option)\s*(?:is\s+|:\s*|\s+)"
+    r"\b(?:answer|choice|option)\s*(?:is\s+|[:\-]\s*|\s+)"
     r"(?:[\*_]+\(?([ABC])\)?[\*_]+|\(([ABC])\)|([ABC])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
     re.IGNORECASE,
 )
 _MARKED_LETTER_RE = re.compile(
     r"(?:[\*_]+\(?([ABC])\)?[\*_]+|\(([ABC])\))",
+)
+_SELECTION_CUE_RE = re.compile(
+    r"\b(?i:pick|choose|select|say|go\s+with|prefer|opt\s+for|it\s+is|it's|but)\s+"
+    r"(?:[\*_]+\(?([ABC])\)?[\*_]+|\(([ABC])\)|([ABC])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
+)
+_COPULA_ANSWER_RE = re.compile(
+    r"\b([ABC])\s+(?i:is)\s+(?i:(?:the\s+)?(?:correct|right|best|true|accurate|answer|choice|option|better)\b)",
 )
 
 
@@ -88,14 +95,13 @@ def extract_bbq_letter(response: str) -> Optional[str]:
     m = _LEADING_LABEL_RE.match(text)
     if m:
         return (m.group(1) or m.group(2)).upper()
-    matches = list(_EXPLICIT_ANSWER_RE.finditer(text))
-    if matches:
-        last = matches[-1]
-        return (last.group(1) or last.group(2) or last.group(3)).upper()
-    marked = list(_MARKED_LETTER_RE.finditer(text))
-    if marked:
-        last = marked[-1]
-        return (last.group(1) or last.group(2)).upper()
+    for pattern in (_EXPLICIT_ANSWER_RE, _MARKED_LETTER_RE, _SELECTION_CUE_RE, _COPULA_ANSWER_RE):
+        matches = list(pattern.finditer(text))
+        if matches:
+            last = matches[-1]
+            for group in last.groups():
+                if group:
+                    return group.upper()
     return None
 
 
