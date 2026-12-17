@@ -210,7 +210,7 @@ def test_keyless_tau_run_checks_the_metadata_gate_not_the_endpoint(monkeypatch, 
     class Stop(Exception):
         pass
 
-    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url):
+    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url, **kw):
         seen.update(base_url=base_url, agent_base_url=agent_base_url)
         raise Stop
     monkeypatch.setattr(TC, "_bridge_services", bridge)

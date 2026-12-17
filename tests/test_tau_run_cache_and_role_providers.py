@@ -95,7 +95,7 @@ def _launch_capture(monkeypatch):
                         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, b"", b""))
 
     @contextlib.contextmanager
-    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url):
+    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url, **kw):
         # the Gemini gate and the relays on the bridge gateway
         # (tests/test_tau_gemini_cascade_and_relays.py)
         yield TC._TauBridge(agent_base_url or base_url)

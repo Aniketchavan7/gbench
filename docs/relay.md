@@ -23,8 +23,10 @@ This page covers five things the relay does for every relayed request since 2026
    neither `max_tokens` nor `max_completion_tokens` (**max tokens from the run**; on by default,
    `GBENCH_AGENT_MAX_TOKENS_FROM_RUN=0` turns it off).
 
-Apart from item 5 and the opt-in `GBENCH_RELAY_STREAM_UPSTREAM` below (off by default), none of
-them changes a request the agent sends or a reply it gets.
+Apart from item 5, the opt-in `GBENCH_RELAY_STREAM_UPSTREAM` below (off by default), and opt-in
+server-parser recovery (`server_parser_thinking`, enabled for `tau2`/`tau3` to recover text moved
+into `reasoning` with thinking off or deleted by a tool-call parser via `base.recover_server_parser_text`),
+none of them changes a request the agent sends or a reply it gets.
 
 ## Why
 

@@ -629,7 +629,7 @@ def test_a_real_endpoint_key_stays_with_the_endpoint_relay(relays, monkeypatch):
                              "docs/evals/tau2.md") as bridge:
         (ep,) = _EndpointRelay.made
         assert ep.upstream == "https://models.example.com/v1" and ep.key == ENDPOINT_KEY
-        assert ep.kw == {"smoke_from_env": False}   # a tau relay is no smoke relay
+        assert ep.kw == {"smoke_from_env": False, "server_parser_thinking": False}   # a tau relay is no smoke relay
         assert bridge.agent_base_url == "http://172.17.0.1:4568/v1"
         assert _Relay.started[0].kw["native_methods"] == ["generateContent"]
         env = bridge.env
@@ -671,7 +671,7 @@ def test_run_tau_suite_with_a_real_endpoint_key_checks_only_the_metadata_server(
                         subprocess.CompletedProcess(cmd, 0, "", ""))
 
     @contextlib.contextmanager
-    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url):
+    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url, **kw):
         assert agent_base_url is None
         b = TC._TauBridge("http://172.17.0.1:4568/v1")
         b.env = {"GEMINI_API_KEY": PLACEHOLDER, TC._AGENT_KEY_ENV: "EMPTY"}

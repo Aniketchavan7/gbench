@@ -461,6 +461,17 @@ applied: smoke run `smoke-10-12-235114` tapped 86 tau2 and 133 tau3 agent reques
 `max_tokens`. Under `gbench --smoke` the tau relay serves every reply (it is no smoke relay:
 a tau2 domain whose every simulation ended at the relay's `GBENCH_SMOKE_STOP` would have no
 evaluable simulation and hard-error), so a smoke episode runs to its own end, as before.
+The tau endpoint relay also applies gbench's server-parser policy
+(`base.recover_server_parser_text`): when a server's reasoning parser moves text into
+`reasoning`/`reasoning_content` while thinking is off (`server_parser_moved_text`) or its
+tool-call parser swallows malformed call tokens leaving empty `content`, `reasoning`, and
+`tool_calls` despite `completion_tokens > 0` (`server_parser_dropped_text`), the relay recovers
+the model's generation from `token_ids` (via the loaded local tokenizer or vLLM's `/detokenize`)
+so tau2's `AssistantMessage.validate()` does not crash the simulation. Truly empty
+zero-visible-token replies are left untouched (no fabrication) and stay `agent_turn_errors`.
+Any server-parser recovery event is recorded in `server_parser_events` / `server_parser_note`
+(and summed across shards by `gbench --merge`), and unrecoverable `server_parser_text_lost`
+events are recorded in `harness_errors` with `status: completed_with_errors`.
 
 ## Reading the result
 - **`accuracy`** is the headline: tau2's pass^1 in %, averaged over retail, airline and telecom

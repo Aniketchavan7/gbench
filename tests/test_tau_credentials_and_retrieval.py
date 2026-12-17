@@ -512,7 +512,7 @@ def test_host_redacts_what_comes_back_from_the_image(monkeypatch, tmp_path, clea
     monkeypatch.setattr(container_guard, "require_metadata_blocked", lambda *a, **k: None)
 
     @contextlib.contextmanager
-    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url):
+    def bridge(eval_name, image, base_url, agent_base_url, domains, docs_url, **kw):
         b = TC._TauBridge("http://172.17.0.1:4001/v1")
         b.env = {"GEMINI_API_KEY": "gbench-gemini-relay-" + "0" * 48, TC._AGENT_KEY_ENV: "EMPTY"}
         yield b

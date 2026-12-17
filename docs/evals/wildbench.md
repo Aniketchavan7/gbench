@@ -56,7 +56,9 @@ pool plus the tested model), computed as the official pipeline computes them.
   `placeholder_generation()` builds it (checked byte-identical against upstream's own function
   on 4,096 prompts: 1,024 score and 3 x 1,024 pairwise), and every judge reply is read as
   `batch_results_format.py` reads it. The judge call follows `src/eval.py`: temperature 0 and JSON
-  mode, as upstream's `response_format json_object`; the result records these under
+  mode, as upstream's `response_format json_object`, plus Gemini `response_schema` structured output
+  matching each template's JSON keys (score mode: `strengths`, `weaknesses`, integer `score`;
+  pairwise mode: the five analysis/reason fields plus `choice` enum); the result records these under
   `judge_sampling`.
 
 ### WB-Score (`--mode score --max_words_to_eval -1`)
@@ -118,18 +120,21 @@ pool plus the tested model), computed as the official pipeline computes them.
 
 ### WB-Elo (`leaderboard/wb_elo.py`)
 - The pool: the published replies of the 63 models above, score-graded exactly as the tested
-  model's replies are (`eval_template.score.v2.md`, JSON mode, the same judge cascade), because
+  model's replies are (`eval_template.score.v2.md`, JSON mode with the score `response_schema`, the
+  same judge cascade), because
   WB-Elo compares scores given by one judge. A pool reply that is empty or ends with
   `... (truncated)` in the score prompt is not sent to the judge: `get_all_votes` skips such a
   reply before it looks at the score, so its score could not change WB-Elo. A pool judge reply
   without a JSON `"score"` is dropped (no vote), as the batch pipeline drops it; it is a
   judge-side harness error, counted in `wb_elo_detail.pool_judge_failures` and
-  `judge_failures_dropped.wb_elo_pool` (a cached dropped verdict counts on every run that reuses
-  it), sets `status` to `completed_with_errors` (`wb_elo_pool_judge_failures N` in
-  `status_reason`) and is named in `leaderboard_comparable_reason`. Verdicts are
+  `judge_failures_dropped.wb_elo_pool` (unreadable verdicts with `score: null` are not persisted to
+  disk and are skipped on cache read so a transient judge formatting error never poisons future
+  runs), sets `status` to `completed_with_errors` (`wb_elo_pool_judge_failures N` in
+  `status_reason`) and is named in `leaderboard_comparable_reason`. Verdicts with a parsed score are
   cached as JSON lines under `$GBENCH_CACHE_DIR/wildbench/wb_elo_pool/<key>/<config>.jsonl`
   (default `~/.cache/gbench/...`); `<key>` hashes the judge cascade, the judge config the score
-  calls send (temperature 0, JSON mode), the outputs revision and the score template, so another
+  calls send (temperature 0, JSON mode, `response_schema`, `max_output_tokens`), the outputs
+  revision and the score template, so another
   judge or judge setting never reuses them, and a verdict is reused only for the same prompt
   (sha256). An interrupted run resumes from the cache. A pool judge outage is not cached; it is
   counted in `wb_elo_detail.pool_judge_outages`, sets `status` to `completed_with_errors` and is
@@ -239,7 +244,8 @@ pool plus the tested model), computed as the official pipeline computes them.
   `max_output_tokens_note` says which budget each request carried and why;
   `official_max_tokens_sent` and `replies_at_official_max_tokens` count the requests sent the
   4,096 cap and the replies that stopped there.
-- `judge_sampling` records the judge call: `src/eval.py`'s reference, temperature 0, JSON mode
+- `judge_sampling` records the judge call: `src/eval.py`'s reference, temperature 0, JSON mode,
+  `score_response_schema`, `pairwise_response_schema`,
   and `max_output_tokens` 9216: upstream's 1024 for the verdict plus 8192 for the Gemini judge's
   thinking (with `max_output_tokens_note`).
 - **Judge-side failures are harness errors**, never the tested model's outcome. A judge outage

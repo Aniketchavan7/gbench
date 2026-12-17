@@ -293,7 +293,11 @@ endpoint relay puts the run's `--max-output-tokens` on every agent request (tau3
 `swe_agentic.AGENT_MAX_TOKENS_SUITES`); the Gemini user simulator, judge and embeddings are never
 capped. The result records it in `max_tokens_sent`, `max_output_tokens_note`,
 `official_sampling.agent_max_tokens_from_run` and `tau2_report.endpoint_relay.max_tokens_from_run`,
-and names it in `leaderboard_comparable_reason`. Until 2026-10-13 the relay did not start on a
+and names it in `leaderboard_comparable_reason`. The same endpoint relay applies gbench's
+server-parser recovery policy (`server_parser_events` / `server_parser_note` /
+`server_parser_text_lost`, see [tau2.md](tau2.md#token-budget)) so server-parser text relocation or
+deletion never silently drops simulations as empty `AssistantMessage` errors. Until 2026-10-13 the
+relay did not start on a
 keyless endpoint: smoke run `smoke-10-12-235114` tapped 133 tau3 agent requests, none with
 `max_tokens`.
 

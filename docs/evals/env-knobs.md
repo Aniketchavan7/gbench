@@ -286,7 +286,8 @@ at its start and records it in its result as `eval_limit_plan`.
     denominators), the model's outcome (`over_context_steps`); a prompt built from the dataset
     alone that the window cannot hold is a harness error (`over_context`); any other
     400/422 is a harness error.
-- The server-parser policy (`base.recover_server_parser_text`; every request base sends, and the
+- The server-parser policy (`base.recover_server_parser_text`; every request base sends, opt-in
+  via `EndpointRelay(server_parser_thinking=...)` for `tau2`/`tau3`, and the
   reference for suites with their own model client). A served model runs behind the server's
   reasoning parser and tool-call parser (vLLM `--reasoning-parser` / `--tool-call-parser`, as the
   model's serving recipe sets them, e.g. `--reasoning-parser gemma4 --enable-auto-tool-choice

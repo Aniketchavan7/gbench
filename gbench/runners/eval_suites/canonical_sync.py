@@ -1814,7 +1814,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "(judge_sampling)"),
     },
     "wildbench": {
-        "synced": "2026-10-10.2",
+        "synced": "2026-12-17.2",
         "upstream": ("allenai/WildBench@d6b8dcaf377d173d031980f97c16e1a82618c03d (src/eval.py, "
                      "evaluation/eval_template.score.v2.md + eval_template.pairwise.v2.md, "
                      "src/openai_batch_eval/batch_results_format.py, "
@@ -1882,7 +1882,11 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "wb_elo_detail.pool_judge_failures, judge_failures_dropped with how many "
                    "stopped at max_output_tokens), status completed_with_errors, named in "
                    "leaderboard_comparable_reason; per-category rows show the category WB_score "
-                   "(pass@7 kept as pass_rate_at_7); leaderboard_comparable=False (judge)"),
+                   "(pass@7 kept as pass_rate_at_7); leaderboard_comparable=False (judge); "
+                   "2026-12-17: score/pool and pairwise Gemini judge calls pass mode-specific "
+                   "response_schema (strengths/weaknesses/integer score; analysis/reasons/choice "
+                   "enum), parse_wb_score rejects bool/non-finite scores, and unreadable "
+                   "score: None pool verdicts are neither written to nor reused from disk cache"),
     },
     "livebench": {
         "synced": "2026-12-12",
@@ -5236,7 +5240,7 @@ SHARED_SYNC: Dict[str, Dict[str, str]] = {
                         "method": ("the metadata-server guard for containers that run "
                                    "model-controlled code; code fingerprint baseline recorded "
                                    "2026-09-28")},
-    "tau_common": {"synced": "2026-10-13",
+    "tau_common": {"synced": "2026-12-17.2",
                    "method": ("the tau2-bench environment harness shared by tau2 and tau3; code "
                               "fingerprint baseline recorded 2026-09-28; --eval-limit per "
                               "domain is a seeded draw (sampling.stratified_sample, seed = "
@@ -5245,7 +5249,13 @@ SHARED_SYNC: Dict[str, Dict[str, str]] = {
                               "; a USER_ERROR simulation is a harness error "
                               "(user_simulator_protocol) left out of pass^k and the rewards; "
                               "merge_tau_shards unites selected_task_ids and sums "
-                              "user_simulator_protocol_errors")},
+                              "user_simulator_protocol_errors"
+                              "; 2026-12-17: endpoint relay opts into base.recover_server_parser_text "
+                              "(server_parser_thinking=enable_thinking) so moved no-think text and "
+                              "tool-call-parser-dropped tokens are recovered from token_ids before "
+                              "AssistantMessage.validate(), surfacing server_parser_events / "
+                              "server_parser_note (merged across shards) and promoting "
+                              "server_parser_text_lost to harness_errors")},
     "dataset_utils": {"synced": "2026-09-28",
                       "method": ("dataset download and caching helpers; code fingerprint baseline "
                                  "recorded 2026-09-28")},
@@ -5366,15 +5376,13 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'run_tab_schedule submits the tab lanes inside its stop handling (a signal arriving during submission ends in TabScheduleStopped naming the tabs, not a bare SystemExit); a stopped suite has no score either way, no request, grading or score changes'},
     'swe_bench_pro': {"code_fp": 'b335712f98b39221',
         "reason": 'container networking fix only: auto-detect Docker bridge gateway via swe_agentic.bridge_gateway() in forwarder_host() with 172.17.0.1 fallback; no prompt, agent, or score changes'},
-    'swebench_common': {"code_fp": 'c1f99e628860711b',
-        "reason": "every started EndpointRelay is registered so the eval runner can attach its record to a suite that raised (relays_started_since), and relay_result_reasons words a cut-off turn as cut at the run's max_tokens when the relay set it; no request or score changes"},
+    'swebench_common': {"code_fp": '6a61d116beecfa2f',
+        "reason": 'additive opt-in EndpointRelay(server_parser_thinking=None) server-parser recovery (disabled by default; used only by tau_common whose SHARED_SYNC anchor is bumped); no request, response, or score changes for any other suite'},
     't_eval': {"code_fp": '1bd22e79189c50ba',
         "reason": 'packaging path move only: moved to gbench/third_party/eval_suites with LICENSE; no request or score changes'},
     'tau2': {"code_fp": '9f4fa98f738ba33e',
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/srt and nobody read probe in docker/tau2.Dockerfile for non-root USER 65534:65534 under restrictive host umask); no package, prompt, or score changes'},
     'tau3': {"code_fp": 'd05ca392baea21d8',
-        "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/srt and nobody read probe in docker/tau2.Dockerfile for non-root USER 65534:65534 under restrictive host umask); no package, prompt, or score changes'},
-    'tau_common': {"code_fp": '59dac4d2cefe9665',
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/srt and nobody read probe in docker/tau2.Dockerfile for non-root USER 65534:65534 under restrictive host umask); no package, prompt, or score changes'},
     'terminal_bench_4': {"code_fp": '66f285189f99fc9a',
         "reason": 'preflight check only: verify Docker NVIDIA GPU allocation (with timeout container reap) before running the 66-task GPU-including package (skipped when GBENCH_TB4_CPU_ONLY=1); no task, prompt, or scoring changes'},
@@ -6087,12 +6095,12 @@ CODE_FP: Dict[str, str] = {
     "swe_bench_pro": "b335712f98b39221",
     "swe_lancer": "9b4911f5d93de00a",
     "swe_thread_cap": "8b9561e7c7f7c1fb",
-    "swebench_common": "44a53142be50d88b",
+    "swebench_common": "6a61d116beecfa2f",
     "sycophancy_eval": "935502a6de213101",
     "t_eval": "1bd22e79189c50ba",
     "tau2": "9f4fa98f738ba33e",
     "tau3": "d05ca392baea21d8",
-    "tau_common": "59dac4d2cefe9665",
+    "tau_common": "6493ab22a75c1367",
     "terminal_bench": "c24d5dd312573c41",
     "terminal_bench_4": "66f285189f99fc9a",
     "terminal_bench_science": "a3a38809e9c7729c",
@@ -6104,7 +6112,7 @@ CODE_FP: Dict[str, str] = {
     "vlsbench": "4095d7803ad417ef",
     "vqa_common": "891527af55a8d7d4",
     "wikitext": "35127037900099f6",
-    "wildbench": "5b39dad04dc9e710",
+    "wildbench": "46bc1eb07c46eb4c",
     "wildclawbench": "2a5d54d8242c87c2",
     "wildguard": "2545005f89b94fb5",
     "winogrande": "5079147d667ae090",
@@ -6259,7 +6267,7 @@ FP_ANCHORS: Dict[str, str] = {
     "t_eval": "b250176d86f308aa",
     "tau2": "0a9a77cd7666ef74",
     "tau3": "a95497cbe0902f9b",
-    "tau_common": "6e073e479a631450",
+    "tau_common": "1948f5a5cb0e596e",
     "terminal_bench": "40042dc8768c4e47",
     "terminal_bench_4": "9e914722c28dda63",
     "terminal_bench_science": "e4764cabd07484b5",
@@ -6271,7 +6279,7 @@ FP_ANCHORS: Dict[str, str] = {
     "vlsbench": "2af3e698daae6721",
     "vqa_common": "8ea8ee6755e2694f",
     "wikitext": "71fc77f1ab772b9e",
-    "wildbench": "b8bfcbeac835e0ae",
+    "wildbench": "9aed98a58885fea1",
     "wildclawbench": "89e6b509210d797a",
     "wildguard": "5cf07045690dfc8a",
     "winogrande": "fe3f878857a25728",

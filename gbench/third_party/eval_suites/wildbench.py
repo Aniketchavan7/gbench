@@ -109,6 +109,7 @@ WB_score.task_macro, WB-Reward (it is not in any reference's total) and WB-Elo (
 import hashlib
 import json
 import logging
+import math
 import os
 import random
 from collections import Counter, defaultdict
@@ -194,6 +195,11 @@ def judge_sampling_record() -> Dict[str, Any]:
     """The `judge_sampling` block of a WildBench result (score, pairwise and pool calls)."""
     return {"reference": JUDGE_REFERENCE, "temperature": 0.0,
             "response_mime_type": "application/json",
+            "score_response_schema": "strengths (str), weaknesses (str), score (int)",
+            "pairwise_response_schema": ("analysis of A (str), analysis of B (str), "
+                                         "reason of A=B (str), reason of A>B (str), "
+                                         "reason of B>A (str), "
+                                         "choice (enum: A++, A+, A=B, B+, B++)"),
             "max_output_tokens": JUDGE_OUTPUT_LIMIT,
             "max_output_tokens_note": (
                 f"src/eval.py's max_tokens={JUDGE_MAX_TOKENS} for the verdict plus "
@@ -982,12 +988,84 @@ def wb_elo_pool_items(samples: List[Tuple[List[Dict[str, Any]], List[str], Dict[
     return items
 
 
+_SCORE_SCHEMA_FIELDS = ("strengths", "weaknesses", "score")
+_PAIRWISE_SCHEMA_FIELDS = (
+    "analysis of A", "analysis of B",
+    "reason of A=B", "reason of A>B", "reason of B>A",
+    "choice",
+)
+
+
+def _score_judge_schema() -> Any:
+    """Gemini response schema for WildBench score-mode & WB-Elo pool grading.
+
+    Pins the three keys of eval_template.score.v2.md (strengths, weaknesses, score) via
+    constrained decoding so Gemini cannot emit missing-comma JSON or omit the score key without
+    modifying the vendored upstream template.
+    """
+    try:
+        from google.genai import types
+    except ImportError:
+        return None
+    return types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "strengths": types.Schema(type=types.Type.STRING),
+            "weaknesses": types.Schema(type=types.Type.STRING),
+            "score": types.Schema(type=types.Type.INTEGER),
+        },
+        required=list(_SCORE_SCHEMA_FIELDS),
+        property_ordering=list(_SCORE_SCHEMA_FIELDS),
+    )
+
+
+def _pairwise_judge_schema() -> Any:
+    """Gemini response schema for WildBench WB-Reward pairwise grading.
+
+    Pins the six keys of eval_template.pairwise.v2.md and constrains `choice` to the five
+    canonical PAIRWISE_CHOICES strings without modifying the vendored upstream template.
+    """
+    try:
+        from google.genai import types
+    except ImportError:
+        return None
+    return types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "analysis of A": types.Schema(type=types.Type.STRING),
+            "analysis of B": types.Schema(type=types.Type.STRING),
+            "reason of A=B": types.Schema(type=types.Type.STRING),
+            "reason of A>B": types.Schema(type=types.Type.STRING),
+            "reason of B>A": types.Schema(type=types.Type.STRING),
+            "choice": types.Schema(
+                type=types.Type.STRING,
+                enum=["A++", "A+", "A=B", "B+", "B++"],
+            ),
+        },
+        required=list(_PAIRWISE_SCHEMA_FIELDS),
+        property_ordering=list(_PAIRWISE_SCHEMA_FIELDS),
+    )
+
+
 def _pool_judge_config() -> Any:
-    """The judge config of every call, score and pairwise (upstream's batch body: temperature
+    """The judge config of score-mode and WB-Elo pool calls (upstream's batch body: temperature
     0, response_format json_object, max_tokens 1024), plus JUDGE_THINKING_ALLOWANCE for the
-    Gemini judge's thinking."""
+    Gemini judge's thinking and the score response_schema."""
+    schema = _score_judge_schema()
+    extra: Dict[str, Any] = {"response_schema": schema} if schema is not None else {}
     return judge_config(response_mime_type="application/json",
-                        max_output_tokens=JUDGE_OUTPUT_LIMIT)
+                        max_output_tokens=JUDGE_OUTPUT_LIMIT,
+                        **extra)
+
+
+def _pairwise_judge_config() -> Any:
+    """The judge config of WB-Reward pairwise calls (temperature 0, JSON mode,
+    max_output_tokens JUDGE_OUTPUT_LIMIT, and the pairwise response_schema)."""
+    schema = _pairwise_judge_schema()
+    extra: Dict[str, Any] = {"response_schema": schema} if schema is not None else {}
+    return judge_config(response_mime_type="application/json",
+                        max_output_tokens=JUDGE_OUTPUT_LIMIT,
+                        **extra)
 
 
 def _config_fingerprint(cfg: Any) -> Any:
@@ -1026,6 +1104,8 @@ def _read_pool_cache(path: str) -> Dict[Tuple[str, str], Dict[str, Any]]:
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue                   # a line cut by an interrupted run: graded again
+            if not isinstance(rec, dict) or rec.get("score") is None:
+                continue                   # never reuse an unreadable verdict from disk
             cached[(rec.get("session_id"), rec.get("prompt_sha256"))] = rec
     return cached
 
@@ -1044,11 +1124,13 @@ async def grade_wb_elo_pool(
         judge_concurrency: int = 32) -> Dict[str, Any]:
     """Score-grade the pool replies with the gbench judge (eval_template.score.v2, JSON mode).
 
-    Each verdict is appended to the cache as it arrives (one JSONL file per pool model under
-    wb_elo_cache_dir()), so a rerun or an interrupted run only grades what is missing; a cached
-    verdict is reused only for the same prompt (sha256). A reply the batch pipeline would drop
-    (no JSON "score") is kept as score None, so it casts no vote, as upstream. A judge outage and
-    a judge refusal are not cached and are counted. Returns {"grades": {config: {session_id:
+    Each verdict with a parsed score is appended to the cache as it arrives (one JSONL file per
+    pool model under wb_elo_cache_dir()), so a rerun or an interrupted run only grades what is
+    missing; a cached verdict is reused only for the same prompt (sha256). A reply the batch
+    pipeline would drop (no JSON "score") is kept in memory as score None so it casts no vote and
+    is counted in `failures`, but is not persisted to disk so a transient judge formatting failure
+    does not poison future runs. A judge outage and a judge refusal are not cached and are counted.
+    Returns {"grades": {config: {session_id:
     record}}, "outages", "refusals", "refused_sessions" ({session_id: count}), "block_reasons"
     ({reason: count}), "failures", "cached", "judge_models"}.
 
@@ -1121,9 +1203,10 @@ async def grade_wb_elo_pool(
                "judge_model": judge_used, "judge_reply": text.strip(),
                "judge_finish_reason": info.get("finish_reason"),
                "score": parse_wb_score(text)}
-        path = os.path.join(cache_dir, f"{item['config']}.jsonl")
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if rec["score"] is not None:
+            path = os.path.join(cache_dir, f"{item['config']}.jsonl")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
         grades.setdefault(item["config"], {})[item["session_id"]] = rec
 
     if todo:
@@ -1303,10 +1386,14 @@ def parse_wb_score(result_str: Optional[str]) -> Optional[float]:
     parsed = _parse_judge_json(result_str)
     if parsed is None or "score" not in parsed:
         return None
+    raw = parsed["score"]
+    if isinstance(raw, bool):
+        return None
     try:
-        return float(parsed["score"])
+        val = float(raw)
     except (TypeError, ValueError):
         return None
+    return val if math.isfinite(val) else None
 
 
 def parse_wb_choice(result_str: Optional[str]) -> Optional[str]:
@@ -1501,8 +1588,9 @@ async def _async_judge_wildbench(
 
     semaphore = asyncio.Semaphore(judge_concurrency)
     # Upstream's judge request: temperature 0, json_mode=True (response_format json_object),
-    # max_tokens 1024.
-    cfg = _pool_judge_config()
+    # max_tokens 1024, plus mode-specific Gemini response_schema.
+    score_cfg = _pool_judge_config()
+    pairwise_cfg = _pairwise_judge_config()
 
     def _record(trace: Dict[str, Any], score: float) -> None:
         trace["wb_score"] = round((score - 5.0) * 2.0, 4)
@@ -1525,7 +1613,7 @@ async def _async_judge_wildbench(
         trace["wb_output_chars"] = len(in_prompt)
         trace["wb_output_truncated"] = in_prompt.endswith(TRUNCATED_SUFFIX)
         async with semaphore:
-            text, judge_used, info = await judge_generate_cascade_detailed(prompt, config=cfg)
+            text, judge_used, info = await judge_generate_cascade_detailed(prompt, config=score_cfg)
         if trace.get("status") == "PENDING_JUDGE":   # keep EMPTY_RESPONSE etc.
             trace["status"] = "OK"
         if text is None:
@@ -1580,7 +1668,7 @@ async def _async_judge_wildbench(
         prompt = build_wb_pairwise_prompt(trace.get("messages", []),
                                           trace.get("gold_answer") or [], cand_a, cand_b)
         async with semaphore:
-            text, judge_used, info = await judge_generate_cascade_detailed(prompt, config=cfg)
+            text, judge_used, info = await judge_generate_cascade_detailed(prompt, config=pairwise_cfg)
         rec: Dict[str, Any] = {"reference_model": REFERENCE_MODELS[prefix][0],
                                "target_side": "A" if target_is_a else "B"}
         refusal = judge_refusal(info) if text is None else None

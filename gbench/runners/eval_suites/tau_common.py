@@ -3503,7 +3503,17 @@ def merge_tau_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:
     shard_prefix = SHARD_REASON.split("{", 1)[0]
     kept: List[str] = []
     for r in results:
-        for reason in str(r.get("leaderboard_comparable_reason") or "").split("; "):
+        raw_reason = str(r.get("leaderboard_comparable_reason") or "")
+        sp_note_shard = r.get("server_parser_note")
+        if not sp_note_shard and r.get("server_parser_events"):
+            from .base import server_parser_note as _sp_note_shard
+            sp_note_shard = _sp_note_shard(
+                r["server_parser_events"], r.get("server_parser_recovered_from") or None
+            )
+        if sp_note_shard and isinstance(sp_note_shard, str) and sp_note_shard in raw_reason:
+            raw_reason = raw_reason.replace(sp_note_shard, "")
+        for reason in raw_reason.split("; "):
+            reason = reason.strip()
             if (reason and not reason.startswith(shard_prefix) and not reason.startswith("shard ")
                     and not reason.startswith("empty shard ") and reason not in kept):
                 kept.append(reason)
@@ -3523,6 +3533,29 @@ def merge_tau_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:
         if isinstance(report.get("endpoint_relay"), dict):
             report["endpoint_relay"] = dict(report["endpoint_relay"], max_tokens_from_run=dict(
                 fill, summed_over_shards=len(results)))
+    sp_events: Dict[str, int] = {}
+    sp_sources: Dict[str, int] = {}
+    for r in results:
+        for k_ev, v_ev in (r.get("server_parser_events") or {}).items():
+            if int(v_ev or 0) > 0:
+                sp_events[str(k_ev)] = sp_events.get(str(k_ev), 0) + int(v_ev)
+        for k_src, v_src in (r.get("server_parser_recovered_from") or {}).items():
+            if int(v_src or 0) > 0:
+                sp_sources[str(k_src)] = sp_sources.get(str(k_src), 0) + int(v_src)
+    if sp_events:
+        from .base import server_parser_note as _sp_note
+        note = _sp_note(sp_events, sp_sources or None)
+        merged["server_parser_events"] = dict(sorted(sp_events.items()))
+        if sp_sources:
+            merged["server_parser_recovered_from"] = dict(sorted(sp_sources.items()))
+        else:
+            merged.pop("server_parser_recovered_from", None)
+        merged["server_parser_note"] = note
+        if note not in kept:
+            kept.append(note)
+    else:
+        for k_sp in ("server_parser_events", "server_parser_recovered_from", "server_parser_note"):
+            merged.pop(k_sp, None)
     merged["leaderboard_comparable"] = not kept
     merged["leaderboard_comparable_reason"] = "; ".join(kept) or None
     merged["status"] = ("completed_with_errors"
@@ -4284,7 +4317,7 @@ def agent_always_relayed() -> bool:
 
 @contextlib.contextmanager
 def _bridge_services(eval_name: str, image: str, base_url: str, agent_base_url: Optional[str],
-                     domains: List[str], docs_url: str):
+                     domains: List[str], docs_url: str, *, enable_thinking: bool = False):
     """The relays the tau2 container uses instead of keys, for the duration of the block (yields
     a _TauBridge; the relays stop at the end).
 
@@ -4340,7 +4373,8 @@ def _bridge_services(eval_name: str, image: str, base_url: str, agent_base_url: 
             try:
                 relay = EndpointRelay(base_url, gateway, key=key or None,
                                       name=f"{eval_name}-endpoint-relay",
-                                      smoke_from_env=False)
+                                      smoke_from_env=False,
+                                      server_parser_thinking=bool(enable_thinking))
                 # outlasts the agent's own request timeout (agent_client_timeout)
                 relay.TIMEOUT_S = max(int(getattr(relay, "TIMEOUT_S", 0) or 0),
                                       agent_client_timeout()["timeout_s"] + 120)
@@ -4464,14 +4498,61 @@ def run_tau_suite(
                              f"({type(e).__name__}: {e}); set GBENCH_TAU2_SAVE_TRACES to a "
                              "writable directory", docs_url) from e
     with _bridge_services(eval_name, image, base_url, agent_base_url, list(domains),
-                          docs_url) as bridge:
+                          docs_url, enable_thinking=bool(enable_thinking)) as bridge:
         result = _run_in_image(eval_name, image, domains, model_name, bridge, concurrency, limit,
                                docs_url, enable_thinking, trace_root, cache_dir, get_run_knob,
                                shard=shard)
         result.setdefault("tau2_report", {}).update(bridge.record())
-    record_agent_max_tokens(result, bridge.record().get("endpoint_relay"),
-                            get_run_knob("max_output_tokens"))
+    relay_rec = bridge.record().get("endpoint_relay")
+    record_agent_max_tokens(result, relay_rec, get_run_knob("max_output_tokens"))
+    record_server_parser_events(result, relay_rec)
     return result
+
+
+def record_server_parser_events(result: Dict[str, Any],
+                                relay_record: Optional[Dict[str, Any]]) -> None:
+    """Propagate EndpointRelay's server-parser recovery counts onto a tau2/tau3 result.
+
+    Follows gbench's server-parser policy (base.server_parser_note): non-empty events are recorded
+    on the result and named in leaderboard_comparable_reason (setting leaderboard_comparable=False);
+    unrecoverable SERVER_PARSER_TEXT_LOST events are also recorded in harness_errors and upgrade a
+    success status to completed_with_errors.
+    """
+    if not isinstance(result, dict) or not isinstance(relay_record, dict):
+        return
+    raw_events = relay_record.get("server_parser_events") or {}
+    events = {str(k): int(v) for k, v in raw_events.items() if int(v or 0) > 0}
+    if not events:
+        return
+    from .base import SERVER_PARSER_TEXT_LOST, server_parser_note as _sp_note
+    raw_sources = relay_record.get("server_parser_recovered_from") or {}
+    sources = {str(k): int(v) for k, v in raw_sources.items() if int(v or 0) > 0}
+    note = _sp_note(events, sources or None)
+    result["server_parser_events"] = dict(sorted(events.items()))
+    if sources:
+        result["server_parser_recovered_from"] = dict(sorted(sources.items()))
+    result["server_parser_note"] = note
+    result["leaderboard_comparable"] = False
+    existing = str(result.get("leaderboard_comparable_reason") or "").strip()
+    if note not in existing:
+        result["leaderboard_comparable_reason"] = f"{existing}; {note}" if existing else note
+    lost = int(events.get(SERVER_PARSER_TEXT_LOST, 0))
+    if lost > 0:
+        errs = [
+            e for e in (result.get("harness_errors") or [])
+            if not (isinstance(e, dict) and e.get("kind") == "server_parser_text_lost")
+        ]
+        errs.append({
+            "error": (
+                f"{lost} agent reply(ies) lost to server-parser text deletion without "
+                "recoverable token_ids (server_parser_text_lost)"
+            ),
+            "kind": "server_parser_text_lost",
+            "replies": lost,
+        })
+        result["harness_errors"] = errs
+        if result.get("status") == "success":
+            result["status"] = "completed_with_errors"
 
 
 #: The comparability reason evals._stamp_agent_max_tokens gives a result whose relays filled the

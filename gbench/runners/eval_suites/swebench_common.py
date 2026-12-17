@@ -2398,7 +2398,8 @@ class EndpointRelay:
                  stream_upstream: Optional[bool] = None,
                  idle_timeout_s: Optional[float] = None,
                  client_timeout_suspect_s: Optional[Sequence[float]] = None,
-                 smoke_from_env: bool = True):
+                 smoke_from_env: bool = True,
+                 server_parser_thinking: Optional[bool] = None):
         import urllib.parse
         parts = urllib.parse.urlsplit((upstream or "").strip())
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -2562,6 +2563,17 @@ class EndpointRelay:
         self.smoke_stops = 0
         self.smoke_second_requests = 0
         self.smoke_unkeyed_requests = 0
+        # -- opt-in server-parser policy (base.recover_server_parser_text): disabled when
+        # server_parser_thinking is None so existing relays are untouched; when bool, recovers
+        # text moved into reasoning with thinking off or deleted by the tool-call parser from
+        # token_ids before the client reads the reply.
+        self._server_parser_thinking: Optional[bool] = (
+            None if server_parser_thinking is None else bool(server_parser_thinking)
+        )
+        self._server_parser_events: Dict[str, int] = {}
+        self._server_parser_sources: Dict[str, int] = {}
+        self.server_parser_samples: List[Dict[str, Any]] = []
+        self._no_detokenize = False
 
     @property
     def url(self) -> str:
@@ -3207,7 +3219,8 @@ class EndpointRelay:
 
     def reask_reply(self, req: Any, path: str, buffered: bytes, fingerprint: Optional[str],
                     watch: Any, opener: Any, deadline: Optional[float] = None,
-                    assemble: bool = False) -> Optional[bytes]:
+                    assemble: bool = False,
+                    sent: Optional[Dict[str, Any]] = None) -> Optional[bytes]:
         """The upstream harness's re-ask of a reply (the `reask` rule given to the relay, e.g.
         simple-evals' sampler asking a null `content` again, only for a reply the model ended
         itself): while the 2xx completions reply `buffered` matches the rule, the same request
@@ -3269,6 +3282,9 @@ class EndpointRelay:
                     self.count_failure("connection", fingerprint)
                 self._reask_cut_short()
                 break
+            if 200 <= int(status) < 300:
+                body = self.apply_server_parser_policy(path, body, sent=sent,
+                                                       fingerprint=fingerprint)
             self.observe(path, int(status), body, fingerprint)
             if not 200 <= int(status) < 300:
                 self._reask_cut_short()
@@ -3311,6 +3327,194 @@ class EndpointRelay:
                     "reasks_sent": self.reasks_sent, "reasks_exhausted": self.reasks_exhausted,
                     "reasks_cut_short": self.reasks_cut_short,
                     "cut_off_not_reasked": self.cut_off_not_reasked}
+
+    def _detokenize_ids(self, ids: List[int], model: Optional[str] = None) -> Optional[str]:
+        """Decode generated token ids with special tokens kept: prefer the run's local tokenizer
+        when loaded, else POST to the relayed upstream server's /detokenize (vLLM returns
+        {"prompt": ...}). Never called while holding self._lock."""
+        from .base import _TOKENIZER_LOCK, _run_tokenizer, get_run_knob
+        if not ids or not all(isinstance(t, int) and not isinstance(t, bool) for t in ids):
+            return None
+        tok = _run_tokenizer()
+        if tok is not None:
+            try:
+                with _TOKENIZER_LOCK:
+                    out = tok.decode(list(ids), skip_special_tokens=False)
+                if isinstance(out, str):
+                    return out
+            except Exception:                                               # noqa: BLE001
+                pass
+        if self._no_detokenize:
+            return None
+        import urllib.error
+        import urllib.request
+        url = f"{self._scheme}://{self._netloc}{self._base_path}/detokenize"
+        payload_req: Dict[str, Any] = {"tokens": [int(t) for t in ids]}
+        eff_model = model or get_run_knob("served_model")
+        if eff_model:
+            payload_req["model"] = eff_model
+        headers = {"Content-Type": "application/json"}
+        if self._key:
+            headers["Authorization"] = f"Bearer {self._key}"
+        try:
+            req = urllib.request.Request(url, data=json.dumps(payload_req).encode("utf-8"),
+                                         headers=headers)
+            opener = urllib.request.build_opener(_NoRedirect.build())
+            with opener.open(req, timeout=60) as resp:
+                parsed = json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            try:
+                detail = e.read().decode("utf-8", "replace")
+            except Exception:                                               # noqa: BLE001
+                detail = ""
+            if e.code in (405, 501) or (e.code == 404 and "does not exist" not in detail):
+                self._no_detokenize = True
+            return None
+        except Exception:                                                   # noqa: BLE001
+            return None
+        if not isinstance(parsed, dict):
+            self._no_detokenize = True
+            return None
+        text = parsed.get("prompt")
+        if not isinstance(text, str):
+            text = parsed.get("text")
+        if not isinstance(text, str):
+            self._no_detokenize = True
+            return None
+        return text
+
+    def apply_server_parser_policy(
+        self,
+        path: str,
+        body: Optional[bytes],
+        *,
+        sent: Optional[Dict[str, Any]] = None,
+        fingerprint: Optional[str] = None,
+    ) -> Optional[bytes]:
+        """Apply gbench's server-parser policy (base.recover_server_parser_text) to a non-streamed
+        2xx /chat/completions reply when opted in (`server_parser_thinking` is bool).
+
+        Runs before observe(), reask_reply(), and strip_token_ids() so token_ids are available for
+        /detokenize recovery and recovered no-think text is never miscounted as empty-after-reasoning.
+        A truly empty 0-visible-token reply is left untouched (no fabrication).
+        """
+        if (self._server_parser_thinking is None or body is None
+                or not path.partition("?")[0].endswith("/chat/completions")):
+            return body
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return body
+        choices = data.get("choices") if isinstance(data, dict) else None
+        if not isinstance(choices, list) or not choices:
+            return body
+
+        from .base import (
+            SERVER_PARSER_DROPPED_TEXT,
+            SERVER_PARSER_MOVED_TEXT,
+            generation_text_from_token_ids,
+            recover_server_parser_text,
+            redact_text as _redact,
+            server_parser_residue,
+            server_parser_signal,
+        )
+
+        ctk = (sent.get("chat_template_kwargs") if isinstance(sent, dict) else None)
+        if isinstance(ctk, dict) and "enable_thinking" in ctk:
+            thinking = bool(ctk.get("enable_thinking"))
+        else:
+            thinking = bool(self._server_parser_thinking)
+        has_tools = bool(isinstance(sent, dict) and sent.get("tools"))
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        completion_tokens = usage.get("completion_tokens")
+        model = data.get("model") if isinstance(data.get("model"), str) else None
+
+        changed = False
+        for ch in choices:
+            if not isinstance(ch, dict):
+                continue
+            msg = ch.get("message")
+            if not isinstance(msg, dict):
+                continue
+            content = msg.get("content")
+            reasoning = msg.get("reasoning_content") or msg.get("reasoning")
+            tool_calls = msg.get("tool_calls")
+            signal = server_parser_signal(
+                content=content,
+                reasoning=reasoning,
+                tool_calls=tool_calls,
+                thinking=thinking,
+                completion_tokens=completion_tokens,
+            )
+            tids = ch.get("token_ids")
+            gen_text: Optional[str] = None
+            need_decode = (
+                signal is not None
+                or (not has_tools and not tool_calls and isinstance(tids, list) and bool(tids))
+            )
+            if need_decode and isinstance(tids, list) and tids and not any(
+                isinstance(t, bool) for t in tids
+            ):
+                gen_text = generation_text_from_token_ids(
+                    tids,
+                    lambda ids: self._detokenize_ids(ids, model=model),
+                    finish_reason=ch.get("finish_reason"),
+                    stop_reason=ch.get("stop_reason"),
+                )
+            if signal is not None:
+                recovery = recover_server_parser_text(
+                    content=content,
+                    reasoning=reasoning,
+                    tool_calls=tool_calls,
+                    thinking=thinking,
+                    completion_tokens=completion_tokens,
+                    generation_text=gen_text,
+                )
+            elif not has_tools:
+                recovery = server_parser_residue(
+                    content=content,
+                    reasoning=reasoning,
+                    tool_calls=tool_calls,
+                    thinking=thinking,
+                    generation_text=gen_text,
+                )
+            else:
+                continue
+
+            if recovery.event is None:
+                continue
+
+            if recovery.event in (SERVER_PARSER_MOVED_TEXT, SERVER_PARSER_DROPPED_TEXT) and recovery.text:
+                msg["content"] = recovery.text
+                if recovery.event == SERVER_PARSER_MOVED_TEXT:
+                    if "reasoning" in msg:
+                        msg["reasoning"] = None
+                    if "reasoning_content" in msg:
+                        msg["reasoning_content"] = None
+                changed = True
+
+            sample = {
+                "event": recovery.event,
+                "recovered_from": recovery.recovered_from,
+                "finish_reason": ch.get("finish_reason"),
+                "stop_reason": ch.get("stop_reason"),
+                "completion_tokens": completion_tokens,
+                "recovered_chars": len(recovery.text) if recovery.text else 0,
+                "recovered_tail": _redact(recovery.text[-500:]) if recovery.text else None,
+                "conversation": fingerprint,
+            }
+            with self._lock:
+                self._server_parser_events[recovery.event] = (
+                    self._server_parser_events.get(recovery.event, 0) + 1
+                )
+                if recovery.recovered_from:
+                    self._server_parser_sources[recovery.recovered_from] = (
+                        self._server_parser_sources.get(recovery.recovered_from, 0) + 1
+                    )
+                if len(self.server_parser_samples) < self.EMPTY_SAMPLE_LIMIT:
+                    self.server_parser_samples.append(sample)
+
+        return json.dumps(data).encode("utf-8") if changed else body
 
     def tool_call_token_id(self) -> Optional[int]:
         """The served tokenizer's tool-call token id (served_token_id of TOOL_CALL_TOKEN_TEXT on
@@ -3475,7 +3679,8 @@ class EndpointRelay:
                     self._forward(req, fingerprint, watch, asked_ids, deadline,
                                   received=received, total_s=total_s, assemble=assemble,
                                   streamed_request=bool(sent and sent.get("stream")),
-                                  messages=relay.message_count(sent))
+                                  messages=relay.message_count(sent),
+                                  sent=sent)
                 finally:
                     watch.stop()
 
@@ -3530,7 +3735,7 @@ class EndpointRelay:
                          asked_ids: bool = False, deadline: Optional[float] = None,
                          received: Optional[float] = None, total_s: Optional[float] = None,
                          assemble: bool = False, streamed_request: bool = False,
-                         messages: int = 0) -> None:
+                         messages: int = 0, sent: Optional[Dict[str, Any]] = None) -> None:
                 path = self.path.partition("?")[0]
                 completion = path.endswith(relay.PATCHED_SUFFIXES)
                 received = time.monotonic() if received is None else received
@@ -3620,10 +3825,15 @@ class EndpointRelay:
                             ok = 200 <= int(status) < 300
                         else:
                             buffered = b"".join(parts)
+                        if ok and completion:
+                            buffered = relay.apply_server_parser_policy(
+                                path, buffered, sent=sent, fingerprint=fingerprint
+                            )
                         relay.observe(path, int(status), buffered, fingerprint)
                         if ok and completion and relay._reask is not None:
                             again = relay.reask_reply(req, path, buffered, fingerprint, watch,
-                                                      opener, deadline, assemble=assemble)
+                                                      opener, deadline, assemble=assemble,
+                                                      sent=sent)
                             if again is None:           # the client left
                                 _gone()
                                 return
@@ -3772,6 +3982,13 @@ class EndpointRelay:
             })
             if self.empty_after_reasoning_samples:
                 rec["empty_after_reasoning_samples"] = list(self.empty_after_reasoning_samples)
+            if self._server_parser_thinking is not None:
+                rec["server_parser_events"] = dict(sorted(self._server_parser_events.items()))
+                rec["server_parser_recovered_from"] = dict(
+                    sorted(self._server_parser_sources.items())
+                )
+                if self.server_parser_samples:
+                    rec["server_parser_samples"] = list(self.server_parser_samples)
         rec["client_close_ages"] = self.client_close_record()
         if self._expected_shape is not None:
             rec["shape_check"] = self.shape_record()

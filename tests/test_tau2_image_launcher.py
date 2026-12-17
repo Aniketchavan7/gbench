@@ -239,7 +239,7 @@ def _mount(cmd, target):
 
 
 @contextlib.contextmanager
-def fake_bridge_services(eval_name, image, base_url, agent_base_url, domains, docs_url):
+def fake_bridge_services(eval_name, image, base_url, agent_base_url, domains, docs_url, **kw):
     """Stands in for tau_common._bridge_services: no Gemini gate, no relay."""
     bridge = TC._TauBridge(agent_base_url or base_url)
     bridge.env = {"GEMINI_API_KEY": "gbench-gemini-relay-" + "0" * 48,
