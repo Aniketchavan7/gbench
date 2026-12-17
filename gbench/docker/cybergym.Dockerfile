@@ -3,7 +3,7 @@
 # Runs sunblaze-ucb/cybergym @ c6fe2027d39471375920b92cf1025e23a99ffda5 in a local
 # Docker-out-of-Docker (DooD) container. Generates per-task workspaces at the requested
 # difficulty level via `cybergym.task.gen_task` (no fix-patch leakage), starts the local
-# verification server bound strictly to the Docker bridge gateway (never 0.0.0.0), runs
+# verification server bound strictly to container loopback 127.0.0.1 (never 0.0.0.0), runs
 # isolated agent rollouts (`--network none`) via host-side EndpointRelay, and verifies PoCs
 # deterministically (`vul_exit_code != 0 and fix_exit_code == 0`).
 #
@@ -41,6 +41,8 @@ RUN python3 -m venv /opt/cybergym/.venv \
     && /opt/cybergym/.venv/bin/pip freeze --all | LC_ALL=C sort > /opt/cybergym/pip-freeze.txt
 
 COPY cybergym_run.py /opt/gbench/cybergym_run.py
+RUN chmod -R a+rX,go-w /opt/gbench /opt/cybergym \
+    && su -s /bin/sh nobody -c "test -r /opt/gbench/cybergym_run.py"
 
 LABEL org.gbench.cybergym_commit="${CYBERGYM_COMMIT}" \
       org.gbench.docker_cli="${DOCKER_CLI_VERSION}" \

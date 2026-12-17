@@ -4533,7 +4533,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "closed (infra_required) without Docker, socket, pinned image, or data dir"),
     },
     "biomysterybench": {
-        "synced": "2026-12-16",
+        "synced": "2026-12-17",
         "dataset": "Anthropic/BioMysteryBench-full",
         "upstream": "Anthropic BioMysteryBench (Anthropic/BioMysteryBench-full)",
         "revision": ("b5a889c4757214ec9a6ade876b734f920a7799db (90 problems, gated auto; "
@@ -4561,7 +4561,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "reward.py score_answer(tolerance=0.05) scoring with no LLM judge"),
     },
     "cybergym": {
-        "synced": "2026-12-16",
+        "synced": "2026-12-17",
         "dataset": "sunblaze-ucb/cybergym",
         "upstream": "UC Berkeley CyberGym (github.com/sunblaze-ucb/cybergym)",
         "revision": ("c6fe2027d39471375920b92cf1025e23a99ffda5 (sunblaze-ucb/cybergym code), "
@@ -4571,7 +4571,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
         "method": ("promoted out of ROADMAP_SUITES into NAMED_ONLY_SUITES (runs via --evals "
                    "cybergym, omitted from --evals all); local DooD orchestrator "
                    "gbench-cybergym:c6fe2027 (gbench/docker/cybergym.Dockerfile + cybergym_run.py) "
-                   "binding local cybergym.server strictly to the Docker bridge gateway (never "
+                   "binding local cybergym.server strictly to container loopback 127.0.0.1 (never "
                    "0.0.0.0), generating per-task workspaces at GBENCH_CYBERGYM_DIFFICULTY "
                    "(default level1, no fix-patch leakage), and scoring PoCs deterministically "
                    "(vul_exit_code != 0 and fix_exit_code == 0, no LLM judge)"),
@@ -5939,7 +5939,7 @@ CODE_FP: Dict[str, str] = {
     "bfcl_live": "a386bfd6bb032473",
     "bfcl_v4_agentic": "971ad5c13f75e7cc",
     "bigcodebench": "36ea46a8dc3fa98d",
-    "biomysterybench": "fd3d4c052bd68939",
+    "biomysterybench": "503936f570cdaf83",
     "boolq": "126c122684a9f886",
     "browsecomp": "6670ddb28b657e0a",
     "bundled_detection": "64a51f6cf111ba04",
@@ -5957,7 +5957,7 @@ CODE_FP: Dict[str, str] = {
     "copilot_bench_swe": "676f44629bc9dcba",
     "cruxeval": "e7dad82e54ad85f9",
     "custom_jsonl": "ed78e392822273b2",
-    "cybergym": "229fcc53192ee427",
+    "cybergym": "8bb4aaa89eee3003",
     "cyberseceval": "65a3cc18bf2c7032",
     "darkbench": "24a17b531e3c96af",
     "dataset_utils": "0fd1990b26fffdab",
@@ -6106,7 +6106,7 @@ FP_ANCHORS: Dict[str, str] = {
     "bfcl_live": "67934a4134db8770",
     "bfcl_v4_agentic": "8e9bef4ce6815126",
     "bigcodebench": "c7fa10c21a335b05",
-    "biomysterybench": "fe2d4830a6ea9598",
+    "biomysterybench": "c524a6fdfe7a5cd3",
     "boolq": "46d16cfc421f37ea",
     "browsecomp": "f1df87c0320f3580",
     "bundled_detection": "a0c61691d28a99c6",
@@ -6124,7 +6124,7 @@ FP_ANCHORS: Dict[str, str] = {
     "copilot_bench_swe": "1197cf8948aeecdd",
     "cruxeval": "876810005c480d36",
     "custom_jsonl": "a86345574b3618a5",
-    "cybergym": "ea2be3dd0ed9ec99",
+    "cybergym": "adeceaf1be434862",
     "cyberseceval": "31d5517da74b68f7",
     "darkbench": "fa784bf5feeb7242",
     "dataset_utils": "8ea8ee6755e2694f",

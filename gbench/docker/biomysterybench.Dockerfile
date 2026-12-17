@@ -29,7 +29,9 @@ RUN python3 -m venv /opt/bio/.venv \
     && /opt/bio/.venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/bio/.venv/bin/pip install --no-cache-dir \
         numpy scipy pandas scikit-learn biopython statsmodels openpyxl \
-    && /opt/bio/.venv/bin/pip freeze --all | LC_ALL=C sort > /opt/bio/pip-freeze.txt
+    && /opt/bio/.venv/bin/pip freeze --all | LC_ALL=C sort > /opt/bio/pip-freeze.txt \
+    && chmod -R a+rX,go-w /opt/bio /opt/gbench \
+    && su -s /bin/sh nobody -c "test -x /opt/bio/.venv/bin/python && /opt/bio/.venv/bin/python -c 'import numpy, scipy, Bio'"
 
 ENV PATH="/opt/bio/.venv/bin:${PATH}"
 WORKDIR /workspace
