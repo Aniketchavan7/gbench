@@ -4596,7 +4596,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "Terminus-2 temperature 1.0, json parser, no max_tokens"),
     },
     "programbench": {
-        "synced": "2026-12-17",
+        "synced": "2026-12-17.2",
         "dataset": "programbench/ProgramBench-Tests",
         "upstream": "Meta ProgramBench (github.com/facebookresearch/ProgramBench)",
         "revision": ("895f65916bc5ba34a915d36da321fde0301125ad (v1.2.5); tests dataset "
@@ -6051,7 +6051,7 @@ CODE_FP: Dict[str, str] = {
     "or_bench": "f9715c95800c2d1a",
     "paloma": "04d72520ffd0978b",
     "piqa": "b0731e58bbe4fb69",
-    "programbench": "f093908254757256",
+    "programbench": "cabac31b52684c45",
     "putnam": "fda2daa44212e435",
     "putnam_formal": "d3fddf828c75c269",
     "ruler": "7c6fe9e3def1379c",
@@ -6218,7 +6218,7 @@ FP_ANCHORS: Dict[str, str] = {
     "or_bench": "affbae9d9f1e70ef",
     "paloma": "c30e4134df09fca6",
     "piqa": "106693691347d342",
-    "programbench": "2efc48c1545bae30",
+    "programbench": "052ad1c1eecdaa4f",
     "putnam": "a6e0f63cbce722e4",
     "putnam_formal": "1cce16349eea2c5b",
     "ruler": "c7a742d8bf6b7e3a",

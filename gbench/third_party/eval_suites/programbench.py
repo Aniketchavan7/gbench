@@ -473,7 +473,7 @@ def run_programbench(
         "cost_limit": 0.0,
         "temperature": temperature,
         "enable_thinking": bool(enable_thinking),
-        "max_tokens": max_tokens,
+        "max_output_tokens": max_tokens,
         "client_kwargs": swe_agentic.litellm_client_kwargs(timeouts),
         "tests_dataset": TESTS_DATASET,
         "tests_ref": TESTS_DATASET_REF,
