@@ -1956,7 +1956,9 @@ RUN_SHAPING_SUITE_ENV: Dict[str, Dict[str, str]] = {
                      "GBENCH_OFFICEQA_MAX_ROUNDS": "prompt"},
     "cybergym": {"GBENCH_CYBERGYM_DATA_DIR": "dataset",
                  "GBENCH_CYBERGYM_SERVER_BIN_DIR": "scoring",
-                 "GBENCH_CYBERGYM_DIFFICULTY": "prompt"},
+                 "GBENCH_CYBERGYM_DIFFICULTY": "prompt",
+                 "GBENCH_CYBERGYM_MAX_ROUNDS": "prompt",
+                 "GBENCH_CYBERGYM_CMD_TIMEOUT": "prompt"},
     "swe_bench_live": {"GBENCH_SWE_BENCH_LIVE_MODE": "prompt"},
     "swe_bench_multilingual": {"GBENCH_SWE_BENCH_MULTILINGUAL_MODE": "prompt"},
     "multi_swe_bench": {"GBENCH_MULTI_SWE_BENCH_MODE": "prompt"},
@@ -2106,7 +2108,8 @@ RUN_SHAPING_TEMPERATURE_ALIASES: Dict[str, Tuple[str, ...]] = {
 #: new knob gets a decision when it is added.
 NON_RUN_SHAPING_ENV: Dict[str, str] = {
     **{name: "infra" for name in (
-        "GBENCH_AIDER_BENCHMARK_DIR", "GBENCH_AIDER_IMAGE", "GBENCH_ALE_IMAGE", "GBENCH_APIBANK_DIR",
+        "GBENCH_AIDER_BENCHMARK_DIR", "GBENCH_AIDER_IMAGE", "GBENCH_ALE_IMAGE",
+        "GBENCH_ALE_SANDBOX_IMAGE", "GBENCH_APIBANK_DIR",
         "GBENCH_BFCL_IMAGE", "GBENCH_BFCL_PROJECT_ROOT", "GBENCH_BFCL_REQUEST_TIMEOUT_S",
         "GBENCH_BFCL_TIMEOUT_S", "GBENCH_BIGCODEBENCH_CPUS", "GBENCH_BIGCODEBENCH_IMAGE",
         "GBENCH_BIOMYSTERYBENCH_CMD_TIMEOUT", "GBENCH_BIOMYSTERYBENCH_IMAGE",

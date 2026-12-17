@@ -250,7 +250,7 @@ address you give (`127.0.0.1` works: the harness container shares the host netwo
 waits for one request as long as the agent's own request timeout plus 120 s (below), and at least
 6 hours.
 
-### Request timeout of the agent's model calls
+### Request timeout and context window (`model_info`) of the agent's model calls
 Harbor's LiteLLM wrapper calls `litellm.acompletion` without a timeout, and LiteLLM 1.113.2 (the
 harness image's) then gives each request 600 s (`COMPLETION_HTTP_FALLBACK_SECONDS`), with the OpenAI
 SDK's 2 retries; Harbor retries a failed call 3 times itself. Terminus-2 sends no `max_tokens`, so
@@ -265,6 +265,14 @@ the SDK's default retries), a 9,392 s timeout getting the reply, and LiteLLM's d
 600 s. The task's own agent timeout still bounds each trial. The result records
 `model_client_timeout` (`{client, version, timeout_s, retries, outer_attempts, source, replaces,
 hidden_cap_removed}`); results from before 2026-10-11 are not comparable on long turns.
+
+Additionally, for local/vLLM models not in LiteLLM's static model table, Harbor 0.28.0 falls back
+to a 1,000,000-token context limit, preventing Terminus-2's proactive summarization and reactive
+unwinding from firing before vLLM rejects overflowing prompts with HTTP 400. When the served
+endpoint reports `max_model_len`, gbench passes `--agent-kwarg model_info=...` (applied across all
+Harbor suites via `run_harbor_suite`) with `max_input_tokens` equal to `max_model_len` minus the
+per-turn output budget (`GBENCH_TB_TURN_MAX_TOKENS` or the relay's `--max-output-tokens`) and
+`max_output_tokens` equal to that budget, recorded under `model_info` on the result.
 
 ### Concurrency Separation (`--sandboxes` vs `--batch-sizes`)
 When running mixed evaluation campaigns (e.g. `--evals all` or combining academic QA evals with agent benchmarks):

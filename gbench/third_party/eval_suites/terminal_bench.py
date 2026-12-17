@@ -616,6 +616,37 @@ def model_client_timeout(turn_cap: int) -> Dict[str, Any]:
             "hidden_cap_removed": True}
 
 
+def harbor_model_info(
+    turn_cap: int,
+    relay_max_tokens: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Build Harbor `--agent-kwarg model_info` from the served model's real `max_model_len`.
+
+    Harbor 0.28.0 falls back to a 1,000,000-token context limit for unmapped local/vLLM models,
+    preventing Terminus-2's proactive summarization and reactive unwinding from triggering before
+    the server rejects requests with HTTP 400. Subtracting the per-turn output budget (`turn_cap`
+    or `EndpointRelay._fill_max_tokens`) aligns `max_input_tokens` with vLLM's
+    `prompt_tokens + max_tokens <= max_model_len` invariant. Returns None when `max_model_len` is
+    unknown (e.g. remote hosted APIs that use LiteLLM's built-in model table).
+    """
+    raw_window = get_run_knob("max_model_len")
+    if isinstance(raw_window, bool) or not isinstance(raw_window, int) or raw_window <= 0:
+        return None
+    window = int(raw_window)
+    reserved_output = int(turn_cap) if turn_cap else int(relay_max_tokens or 0)
+    if reserved_output > 0 and window > reserved_output + 1024:
+        max_input_tokens = window - reserved_output
+    else:
+        max_input_tokens = window
+    max_output_tokens = min(reserved_output, window) if reserved_output > 0 else window
+    return {
+        "max_input_tokens": max_input_tokens,
+        "max_output_tokens": max_output_tokens,
+        "input_cost_per_token": 0.0,
+        "output_cost_per_token": 0.0,
+    }
+
+
 #: The canonical agent-timeout multiplier (leaderboard/SUBMIT.md: unset or 1.0).
 CANONICAL_TIMEOUT_MULTIPLIER = "1.0"
 
@@ -1856,6 +1887,7 @@ def run_terminal_bench(
                            f"max_tokens={turn_cap} (an opt-in deviation; Terminus-2 sends none)")
         else:
             tokens_note = plan.note
+        model_info = harbor_model_info(turn_cap, getattr(relay, "_fill_max_tokens", None))
         thread_env = container_thread_env()
         dataset_args = ["-p", local_dir] if local_dir else ["-d", dataset_spec]
         cmd = [
@@ -1879,6 +1911,8 @@ def run_terminal_bench(
             "--agent-kwarg",
             f"llm_call_kwargs={json.dumps(llm_call_kwargs)}",
         ]
+        if model_info is not None:
+            cmd.extend(["--agent-kwarg", f"model_info={json.dumps(model_info)}"])
         for vkey, vvalue in thread_env.items():
             # `--agent-env`, NOT `--agent-kwarg extra_env={...}` (AgentFactory already fills
             # extra_env= from config.env and splats agent_kwargs on top).
@@ -2257,6 +2291,7 @@ def run_terminal_bench(
             "agent_timeout_multiplier": tmult,
             "turn_max_tokens": turn_cap or None,
             "model_client_timeout": client_timeout,
+            "model_info": model_info,
             "official_sampling": official,
             "max_output_tokens_note": tokens_note,
             "salvage_patch": terminus_salvage_patch.enabled(),

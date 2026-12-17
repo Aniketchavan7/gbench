@@ -45,7 +45,7 @@ which the task containers fill with root-owned files, is removed (with a throwaw
 orchestrator image for what this user cannot remove).
 
 HARD-ERRORS (infra_required, never skips) if Docker, the locally-built image (or one that
-predates the current adapter: label org.gbench.skillsbench-harness=7), or a reachable /v1 endpoint
+predates the current adapter: label org.gbench.skillsbench-harness=10), or a reachable /v1 endpoint
 is missing. There is NO GEMINI dependency here (no judge). Heavy external provisioning
 (Docker daemon, network egress for ~28 task builds + the agent install, a served model reachable
 from task containers) - see docs/evals/skillsbench.md.
@@ -152,7 +152,7 @@ logger = logging.getLogger(__name__)
 PILLAR = "Tool Use & Agentic Workflows"
 DOCS_URL = "docs/evals/skillsbench.md"
 
-_IMAGE_DEFAULT = "gbench-skillsbench:9a1f4dd5-h9"
+_IMAGE_DEFAULT = "gbench-skillsbench:9a1f4dd5-h10"
 _FULL_TASK_COUNT = 87
 #: What the orchestrator, and through it the agent in each task container, gets as
 #: GBENCH_MODEL_API_KEY: a placeholder, never a key. An endpoint key (GBENCH_SKILLSBENCH_API_KEY)
@@ -175,7 +175,7 @@ RELAY_PATHS = tuple(EndpointRelay.ALLOWED_PATHS) + ("/v1/responses",)
 #: hash-pinned deepagents 0.7.26 / langchain-openai 1.7.2). Bump it with every change to the
 #: adapter files (a test pins their fingerprint to this value).
 HARNESS_LABEL = "org.gbench.skillsbench-harness"
-HARNESS_VERSION = "9"
+HARNESS_VERSION = "10"
 #: The paths on which the relay sets the temperature and the chat template's thinking switch
 #: (EndpointRelay.PATCHED_SUFFIXES): chat completions and completions, what deepagents (langchain
 #: ChatOpenAI) calls. The Responses API (/v1/responses, BenchFlow's codex agent) is relayed but

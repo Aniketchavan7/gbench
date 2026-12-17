@@ -545,8 +545,8 @@ def test_skillsbench_refuses_a_limited_run_without_the_draw(monkeypatch):
     res, seen = _sb_run(monkeypatch, summary, limit=2)
     assert "SKILLSBENCH_TASK_LIMIT=2" in seen["cmd"]
     assert res["selection"]["limit_draw"] == SRUN.LIMIT_DRAW
-    assert SB.HARNESS_VERSION == "9"
-    assert f'LABEL {SB.HARNESS_LABEL}="9"' in (
+    assert SB.HARNESS_VERSION == "10"
+    assert f'LABEL {SB.HARNESS_LABEL}="10"' in (
         REPO / "gbench" / "docker" / "skillsbench.Dockerfile").read_text()
 
 

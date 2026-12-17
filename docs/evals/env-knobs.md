@@ -1274,7 +1274,7 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
   `BAAI/bge-large-en-v1.5`), `GBENCH_COMPLEXFUNCBENCH_EMBED_DEVICE` (default `cpu`),
   `GBENCH_COMPLEXFUNCBENCH_RAPIDAPI_TIMEOUT_S` (the timeout
   of one RapidAPI request of the response-based tier, 60 s by default; upstream sets none).
-- skillsbench: `GBENCH_SKILLSBENCH_IMAGE` (default `gbench-skillsbench:9a1f4dd5-h8`, built locally,
+- skillsbench: `GBENCH_SKILLSBENCH_IMAGE` (default `gbench-skillsbench:9a1f4dd5-h10`, built locally,
   never pulled), `GBENCH_SKILLSBENCH_AGENT` (default `deepagents`), `GBENCH_SKILLSBENCH_TASKS`,
   `GBENCH_SKILLSBENCH_CONDITIONS` (default `without-skills`), `GBENCH_SKILLSBENCH_TIMEOUT_S`
   (default 86400), `GBENCH_SKILLSBENCH_API_KEY`,

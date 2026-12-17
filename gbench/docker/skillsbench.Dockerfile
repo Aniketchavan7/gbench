@@ -10,7 +10,7 @@
 # provider; the deterministic verifier produces the reward. No judge, no GEMINI key.
 #
 # Build (context = gbench/docker):
-#   docker build -t gbench-skillsbench:9a1f4dd5-h9 -f gbench/docker/skillsbench.Dockerfile gbench/docker
+#   docker build -t gbench-skillsbench:9a1f4dd5-h10 -f gbench/docker/skillsbench.Dockerfile gbench/docker
 #
 # A graded run needs: a reachable Docker daemon (socket mounted), network egress (the ~28 tasks
 # that fetch public toolchains/data at build + the OpenCode agent install), and a served model at
@@ -102,8 +102,7 @@ RUN cd /app/skillsbench/.venv/lib/python3.12/site-packages \
     && /app/skillsbench/.venv/bin/python -c "import benchflow.agents.registry as r; c = r.AGENTS['deepagents'].install_cmd; assert '--require-hashes' in c and 'GBENCH_MODEL_REQUEST_TIMEOUT_S' in r._DEEPAGENTS_SHIM, c"
 LABEL org.gbench.deepagents="${DEEPAGENTS_VERSION}" \
       org.gbench.langchain_openai="${LANGCHAIN_OPENAI_VERSION}" \
-      org.gbench.benchflow_shim_sha256="${BENCHFLOW_SHIM_SHA256}" \
-      org.gbench.benchflow_registry_sha256="${BENCHFLOW_REGISTRY_UPSTREAM_SHA256}"
+      org.gbench.benchflow_shim_sha256="${BENCHFLOW_SHIM_SHA256}"
 
 # gbench's fix to BenchFlow's docker sandbox (skillsbench_benchflow_build_retry.patch), applied the
 # same way with the file's sha256 checked before and after: BenchFlow re-runs a task environment's
@@ -122,6 +121,25 @@ RUN cd /app/skillsbench/.venv/lib/python3.12/site-packages \
     && /app/skillsbench/.venv/bin/python -c "from benchflow.sandbox.docker import _is_retryable_docker_build_error as r; assert r('failed to export layer: CreateDiff: x: failed to commit: rename /var/lib/containerd/io.containerd.content.v1.content/ingest/1/data /var/lib/containerd/io.containerd.content.v1.content/blobs/sha256/2: no such file or directory') and not r('returned a non-zero code: 1')"
 LABEL org.gbench.benchflow_docker_sandbox_sha256="${BENCHFLOW_DOCKER_SANDBOX_SHA256}"
 
+# gbench's fix to BenchFlow's /opt/runtime creation under host dockerd umask 0000
+# (skillsbench_benchflow_runtime_umask.patch): prepends `umask 022 && ` before `mkdir -p` in
+# benchflow/agents/install.py and benchflow/agents/registry.py (_NODE_INSTALL) so newly created
+# /opt/runtime directories get mode 0755 instead of 0777, while leaving pre-existing tampered
+# directories untouched so root_only_tree_check still rejects them.
+ARG BENCHFLOW_INSTALL_UPSTREAM_SHA256=b24b8c41c27cdac65b4fab7acbf9dd3cc462c9392c31ad4d8dd677ba6a1f6269
+ARG BENCHFLOW_INSTALL_SHA256=cba9aca64cd44739efd9e988af86c6a7cb8df2e1b70bc6bf633a570e91d78a75
+ARG BENCHFLOW_REGISTRY_PATCHED_SHA256=7595d5f5f7d9d08b45c575ff7334d6d78efa2d2645e51b8b8982d81c865221b6
+COPY skillsbench_benchflow_runtime_umask.patch /opt/gbench/skillsbench-benchflow-runtime-umask.patch
+RUN cd /app/skillsbench/.venv/lib/python3.12/site-packages \
+    && echo "${BENCHFLOW_INSTALL_UPSTREAM_SHA256}  benchflow/agents/install.py" | sha256sum -c - \
+    && echo "${BENCHFLOW_REGISTRY_UPSTREAM_SHA256}  benchflow/agents/registry.py" | sha256sum -c - \
+    && git -C /app/skillsbench apply --directory=.venv/lib/python3.12/site-packages /opt/gbench/skillsbench-benchflow-runtime-umask.patch \
+    && echo "${BENCHFLOW_INSTALL_SHA256}  benchflow/agents/install.py" | sha256sum -c - \
+    && echo "${BENCHFLOW_REGISTRY_PATCHED_SHA256}  benchflow/agents/registry.py" | sha256sum -c - \
+    && /app/skillsbench/.venv/bin/python -c "import inspect, benchflow.agents.install as i, benchflow.agents.registry as r; assert 'umask 022 && mkdir -p' in inspect.getsource(i); assert 'umask 022 && mkdir -p /opt/runtime && ' in r._NODE_INSTALL"
+LABEL org.gbench.benchflow_install_sha256="${BENCHFLOW_INSTALL_SHA256}" \
+      org.gbench.benchflow_registry_sha256="${BENCHFLOW_REGISTRY_PATCHED_SHA256}"
+
 # gbench adapter: the launcher (delegates to the upstream runner with a gbench model target +
 # parses rewards) and the entrypoint.
 RUN mkdir -p /app/adapter
@@ -139,10 +157,12 @@ RUN chmod +x /app/adapter/skillsbench_entrypoint.sh
 # re-ran (sandbox_build_retries; with the build-retry patch above); since 8 it runs BenchFlow
 # 0.10.5 (`uv run --no-sync bench`, upstream hash-pinned deepagents 0.7.26 / langchain-openai 1.7.2);
 # since 9 it defaults BENCHFLOW_BFX_DELIVERY=volume (for Docker-out-of-Docker bfx delivery) and
-# chmods rollout files readable by the host process.
+# chmods rollout files readable by the host process; since 10 it applies
+# skillsbench_benchflow_runtime_umask.patch so /opt/runtime creation uses umask 022 under host
+# dockerd umask 0000 while keeping root_only_tree_check intact.
 # The gbench runner refuses an image without this label at this value (skillsbench.HARNESS_VERSION),
 # so a stale image is rebuilt instead of silently ignoring a shard or taking the head of the task list.
-LABEL org.gbench.skillsbench-harness="9"
+LABEL org.gbench.skillsbench-harness="10"
 
 ENV SKILLSBENCH_DIR=/app/skillsbench
 ENV ADAPTER_DIR=/app/adapter

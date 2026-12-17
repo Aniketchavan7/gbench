@@ -326,7 +326,7 @@ SUITES = {
 #: (suite_requires_tool_calling).
 TOOL_CALLING_SUITES = frozenset({
     "agent_dojo", "bfcl", "bfcl_live", "bfcl_v4_agentic", "biomysterybench", "complexfuncbench",
-    "copilot_bench_swe", "deepsearch_qa", "gaia", "mcp_atlas", "mobilegym_pp", "nestful",
+    "copilot_bench_swe", "cybergym", "deepsearch_qa", "gaia", "mcp_atlas", "mobilegym_pp", "nestful",
     "officeqa_pro", "screenspot", "swe_bench_live", "swe_bench_multilingual", "swe_bench_pro",
     "tau2", "tau3", "toolbench", "wildclawbench",
 })

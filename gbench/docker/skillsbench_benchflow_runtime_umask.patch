@@ -1,0 +1,22 @@
+--- a/benchflow/agents/install.py
++++ b/benchflow/agents/install.py
+@@ -409,7 +409,7 @@
+                 raise RuntimeError("Invalid agent requirements-file recipe")
+             prepared = await exec_raw(
+                 env.exec,
+-                f"mkdir -p {_AGENT_UV_ROOT} && "
++                f"umask 022 && mkdir -p {_AGENT_UV_ROOT} && "
+                 + root_only_tree_check(BENCHFLOW_ROOT, "agent requirements upload"),
+                 timeout_sec=30,
+             )
+--- a/benchflow/agents/registry.py
++++ b/benchflow/agents/registry.py
+@@ -384,7 +384,7 @@
+ # (``WORKDIR /opt``) can hand it to the agent user, whose Node or npm root
+ # would run next. The install then stops instead.
+ _NODE_INSTALL = (
+-    "mkdir -p /opt/runtime && "
++    "umask 022 && mkdir -p /opt/runtime && "
+     + root_only_tree_check("/opt/runtime", "BenchFlow's agent runtime folder")
+     + " || exit 1; "
+     "export DEBIAN_FRONTEND=noninteractive; "

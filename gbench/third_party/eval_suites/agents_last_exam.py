@@ -51,6 +51,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .base import (
     OfficialSampling,
+    endpoint_api_key,
     get_run_knob,
     resolve_official_sampling,
     resolve_token_budget,
@@ -73,22 +74,36 @@ DATA_REPOS = (
 )
 FULL_TASK_COUNT = 122
 CPU_TASK_COUNT = 119
+DOCKER_TASK_COUNT = 78
 GPU_TASK_COUNT = 3
 
 _IMAGE_DEFAULT = "gbench-agents-last-exam:2e91edd3"
 _DOCKER_SOCKET = "/var/run/docker.sock"
-_PYTHON = "/opt/ale/.venv/bin/python"
+_PYTHON = "/opt/ale/agents-last-exam/.venv/bin/python"
 _RUNNER_SCRIPT = "/opt/gbench/agents_last_exam_run.py"
+_ALE_WORKDIR = "/opt/ale/agents-last-exam"
+HARNESS_LABEL = "org.gbench.ale_harness"
+HARNESS_VERSION = "2"
 
 IMAGE_ENV = "GBENCH_ALE_IMAGE"
 DATA_DIR_ENV = "GBENCH_ALE_DATA_DIR"
 TASK_SET_ENV = "GBENCH_ALE_TASK_SET"
+SANDBOX_IMAGE_ENV = "GBENCH_ALE_SANDBOX_IMAGE"
+SANDBOX_IMAGE_DEFAULT = (
+    "agentslastexam/ale-ubuntu22-docker:v1.1"
+    "@sha256:0b223c5042bedfa78f37f17881f6b410aa3d745310b667e5dff62637363c5085"
+)
 VALID_TASK_SETS = ("v1.1", "cpu", "docker")
+_TASK_SET_FILES = {
+    "v1.1": ("full.txt", "v1.1.txt"),
+    "cpu": ("cpu.txt",),
+    "docker": ("docker_support.txt", "docker.txt"),
+}
 
 ALE_SAMPLING = OfficialSampling(
-    reference=(f"{HARNESS_REPO}@{HARNESS_COMMIT} (ale_run with terminus_2, "
-               "temperature=1.0, no max_tokens)"),
-    temperature=1.0,
+    reference=(f"{HARNESS_REPO}@{HARNESS_COMMIT} (python -m ale_run run with terminus_2, "
+               "temperature=0.7 default, no max_tokens)"),
+    temperature=0.7,
     send_max_tokens=False,
 )
 
@@ -128,8 +143,53 @@ def _image_labels(img: str) -> Tuple[bool, Dict[str, Any]]:
         return True, {}
 
 
-def discover_tasks(root_dir: str, selected_set: str = "v1.1") -> List[str]:
-    """Discover ALE task IDs under `root_dir`, filtered by `selected_set` (`v1.1`, `cpu`, `docker`)."""
+def sandbox_image() -> str:
+    return (os.environ.get(SANDBOX_IMAGE_ENV) or "").strip() or SANDBOX_IMAGE_DEFAULT
+
+
+def _image_task_list(selected_set: str) -> Optional[List[str]]:
+    """Read upstream `selected_tasks/{full,cpu,docker_support}.txt` from the local orchestrator image."""
+    filenames = _TASK_SET_FILES.get(selected_set, ())
+    if not filenames:
+        return None
+    target = f"{_ALE_WORKDIR}/selected_tasks/{filenames[0]}"
+    try:
+        r = subprocess.run(
+            ["docker", "run", "--rm", "--pull", "never", "--network", "none",
+             "--entrypoint", "cat", image(), target],
+            capture_output=True, text=True, timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    ids = [
+        ln.strip() for ln in (r.stdout or "").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    return ids or None
+
+
+def _is_task_leaf_dir(path: Path) -> bool:
+    """True when `path` is a real ALE task leaf (contains `<variant>/input/`, `main.py`, or `task_card.json`)."""
+    if (path / "main.py").is_file() or (path / "task_card.json").is_file() or (path / "input").is_dir():
+        return True
+    try:
+        for child in path.iterdir():
+            if child.is_dir() and not child.name.startswith(".") and (child / "input").is_dir():
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def discover_tasks(
+    root_dir: str,
+    selected_set: str = "v1.1",
+    *,
+    allowlist: Optional[Sequence[str]] = None,
+) -> List[str]:
+    """Discover ALE 2-level `<domain>/<task>` IDs under `root_dir`, filtered by `selected_set`."""
     root = Path(root_dir)
     gpu_file = root / "selected_tasks" / "gpu.txt"
     gpu_ids = set()
@@ -137,13 +197,44 @@ def discover_tasks(root_dir: str, selected_set: str = "v1.1") -> List[str]:
         gpu_ids = {ln.strip() for ln in gpu_file.read_text(encoding="utf-8").splitlines()
                    if ln.strip() and not ln.strip().startswith("#")}
 
-    set_file = root / "selected_tasks" / f"{selected_set}.txt"
-    if set_file.is_file():
-        ids = [ln.strip() for ln in set_file.read_text(encoding="utf-8").splitlines()
-               if ln.strip() and not ln.strip().startswith("#")]
-        return ids
+    set_ids: Optional[List[str]] = None
+    for fname in _TASK_SET_FILES.get(selected_set, (f"{selected_set}.txt",)):
+        set_file = root / "selected_tasks" / fname
+        if set_file.is_file():
+            set_ids = [ln.strip() for ln in set_file.read_text(encoding="utf-8").splitlines()
+                       if ln.strip() and not ln.strip().startswith("#")]
+            break
 
     tasks_root = root / "tasks" if (root / "tasks").is_dir() else root
+    two_level: List[str] = []
+    if tasks_root.is_dir():
+        for dom in sorted(tasks_root.iterdir()):
+            if not dom.is_dir() or dom.name.startswith(".") or dom.name == "selected_tasks":
+                continue
+            for task_dir in sorted(dom.iterdir()):
+                if not task_dir.is_dir() or task_dir.name.startswith("."):
+                    continue
+                if _is_task_leaf_dir(task_dir):
+                    two_level.append(f"{dom.name}/{task_dir.name}")
+
+    if two_level:
+        ids = two_level
+        effective_allow = list(allowlist) if allowlist is not None else set_ids
+        if effective_allow is None and selected_set in ("v1.1", "cpu", "docker"):
+            effective_allow = _image_task_list(selected_set)
+        if effective_allow is not None:
+            allowed = set(effective_allow)
+            ids = [tid for tid in ids if tid in allowed]
+        elif selected_set == "cpu":
+            ids = [tid for tid in ids if tid not in gpu_ids]
+        elif selected_set == "docker":
+            ids = [tid for tid in ids if tid not in gpu_ids and not (tasks_root / tid / "vm.qcow2").exists()]
+        return ids
+
+    if set_ids is not None:
+        return set_ids
+
+    # Fallback for flat synthetic directories in unit tests.
     ids = sorted(
         p.name for p in tasks_root.iterdir()
         if p.is_dir() and not p.name.startswith(".") and p.name != "selected_tasks"
@@ -156,7 +247,7 @@ def discover_tasks(root_dir: str, selected_set: str = "v1.1") -> List[str]:
 
 
 def check_agents_last_exam_prerequisites() -> Tuple[bool, str]:
-    """Docker, socket, pinned local gbench-agents-last-exam image, and provisioned GBENCH_ALE_DATA_DIR."""
+    """Docker, socket, pinned local orchestrator + sandbox images, and provisioned GBENCH_ALE_DATA_DIR."""
     if not shutil.which("docker"):
         return False, f"Docker CLI is not found on PATH (see {DOCS_URL})."
     try:
@@ -173,6 +264,9 @@ def check_agents_last_exam_prerequisites() -> Tuple[bool, str]:
     if labels.get("org.gbench.ale_commit") != HARNESS_COMMIT:
         return False, (f"Image {img!r} carries {HARNESS_REPO} {labels.get('org.gbench.ale_commit')!r}, "
                        f"not {HARNESS_COMMIT}; rebuild it. {_build_hint()}")
+    if str(labels.get(HARNESS_LABEL) or "") != HARNESS_VERSION:
+        return False, (f"Image {img!r} carries {HARNESS_LABEL}={labels.get(HARNESS_LABEL)!r}, "
+                       f"not {HARNESS_VERSION!r}; rebuild it. {_build_hint()}")
     local_dir = data_dir()
     if not local_dir:
         return False, (f"{DATA_DIR_ENV} is not set. Provision ALE tasks/data locally and set "
@@ -186,23 +280,49 @@ def check_agents_last_exam_prerequisites() -> Tuple[bool, str]:
     tasks = discover_tasks(local_dir, tset)
     if not tasks:
         return False, f"{DATA_DIR_ENV}={local_dir!r} contains no ALE tasks for task set {tset!r} (see {DOCS_URL})."
+    simg = sandbox_image()
+    if not _image_labels(simg)[0]:
+        return False, (
+            f"ALE task sandbox image {simg!r} is not present locally. Pull it before running: "
+            f"`docker pull {simg}` (see {DOCS_URL})."
+        )
     return True, ""
 
 
 def parse_ale_record(task_id: str, raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Normalize one ALE `result.json` payload into a scored or harness-error record."""
+    """Normalize one ALE `run.json` + `eval_result.json` (or legacy dict) into a scored/error record."""
+    default_domain = task_id.split("/", 1)[0] if "/" in task_id else "general"
     if not isinstance(raw, dict):
         return {"task_id": task_id, "score": 0.0, "passed": False, "harness_error": "missing_result"}
-    if raw.get("harness_error") or raw.get("infra_error") or raw.get("status") == "error":
+    if raw.get("harness_error") or raw.get("infra_error"):
         return {
             "task_id": task_id,
             "score": 0.0,
             "passed": False,
-            "harness_error": str(raw.get("harness_error") or raw.get("infra_error") or raw.get("error") or "ale_error"),
+            "harness_error": str(raw.get("harness_error") or raw.get("infra_error")),
         }
-    if "score" in raw and isinstance(raw["score"], (int, float)):
-        score = max(0.0, min(1.0, float(raw["score"])))
+    status = str(raw.get("status") or "").strip().lower()
+    eval_status = str(raw.get("eval_status") or "").strip().lower()
+    if status in ("error", "failed", "cancelled"):
+        term = raw.get("termination") if isinstance(raw.get("termination"), dict) else {}
+        reason = term.get("category") or term.get("reason") or raw.get("error") or f"ale_{status}"
+        return {"task_id": task_id, "score": 0.0, "passed": False, "harness_error": str(reason)}
+    if eval_status and eval_status != "success":
+        eval_err = raw.get("eval_error")
+        if isinstance(eval_err, dict):
+            err_detail = eval_err.get("message") or eval_err.get("type") or eval_status
+        else:
+            err_detail = eval_err or f"eval_{eval_status}"
+        return {"task_id": task_id, "score": 0.0, "passed": False, "harness_error": str(err_detail)}
+
+    raw_score = raw.get("score")
+    if raw_score is None and raw.get("eval_score") is not None:
+        raw_score = raw.get("eval_score")
+    if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+        score = max(0.0, min(1.0, float(raw_score)))
         passed = bool(raw.get("passed", score >= 1.0))
+    elif eval_status == "success":
+        return {"task_id": task_id, "score": 0.0, "passed": False, "harness_error": "missing_score"}
     else:
         passed = bool(raw.get("passed") or raw.get("success") or raw.get("resolved"))
         score = 1.0 if passed else 0.0
@@ -210,7 +330,7 @@ def parse_ale_record(task_id: str, raw: Optional[Dict[str, Any]]) -> Dict[str, A
         "task_id": task_id,
         "score": score,
         "passed": passed,
-        "domain": str(raw.get("domain") or "general"),
+        "domain": str(raw.get("domain") or default_domain),
         "harness_error": None,
     }
 
@@ -300,18 +420,32 @@ def build_docker_command(
     img: Optional[str] = None,
     container_name: Optional[str] = None,
 ) -> List[str]:
+    """Build hardened `--network host` DooD command for ALE orchestrator (sibling sandboxes stay on bridge)."""
     cname = container_name or f"gbench-ale-{uuid.uuid4().hex[:8]}"
-    return [
-        "docker", "run", "--rm",
+    cmd = [
+        "docker", "run", "--rm", "--init",
         "--name", cname,
-        "--network", "bridge",
+        "--network", "host",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+    ]
+    if hasattr(os, "getuid"):
+        cmd.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
+        try:
+            cmd.extend(["--group-add", str(os.stat(_DOCKER_SOCKET).st_gid)])
+        except OSError:
+            pass
+    cmd.extend([
         "-v", f"{_DOCKER_SOCKET}:{_DOCKER_SOCKET}",
-        "-v", f"{workdir}:{workdir}",
+        "-v", f"{workdir}:{workdir}:rw",
         "-v", f"{local_data_dir}:{local_data_dir}:ro",
-        "-w", workdir,
+        "-w", _ALE_WORKDIR,
+        "-e", "HOME=/ale-home",
+        "-e", "MPLBACKEND=Agg",
         img or image(),
         _PYTHON, _RUNNER_SCRIPT, "--spec", spec_path,
-    ]
+    ])
+    return cmd
 
 
 def run_agents_last_exam(
@@ -357,15 +491,19 @@ def run_agents_last_exam(
     body = swe_agentic.with_run_max_tokens(body, max_tokens)
 
     bind_host = gemini_relay.network_gateway("agents_last_exam", "bridge", docs_url=DOCS_URL)
-    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    key = endpoint_api_key()
+    timeouts = swe_agentic.agent_request_timeouts(max_tokens)
     workdir = swe_agentic.agent_output_dir("agents_last_exam")
     os.makedirs(workdir, exist_ok=True)
 
     try:
         relay = EndpointRelay(
             base_url, bind_host,
-            key=key if key and key != "EMPTY" else None,
-            body_fields=body, name="agents-last-exam-relay",
+            key=key,
+            body_fields=body,
+            timeout_s=timeouts.relay_s,
+            client_timeout_suspect_s=timeouts.suspect_s(),
+            name="agents-last-exam-relay",
         ).start()
     except OSError as e:
         raise infra_required(
@@ -383,6 +521,8 @@ def run_agents_last_exam(
         "output_dir": workdir,
         "workers": max(1, int(concurrency or 1)),
         "agent": "terminus_2",
+        "temperature": temperature,
+        "sandbox_image": sandbox_image(),
     }, indent=2), encoding="utf-8")
 
     cmd = build_docker_command(spec_path, workdir, local_dir)

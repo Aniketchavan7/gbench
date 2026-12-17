@@ -43,6 +43,7 @@ def test_pr3b_suites_registered_and_named_only():
     assert "cybergym" not in smoke.GEMINI_SUITES
     assert "biomysterybench" in TOOL_CALLING_SUITES
     assert "officeqa_pro" in TOOL_CALLING_SUITES
+    assert "cybergym" in TOOL_CALLING_SUITES
     for name in ("agents_last_exam", "biomysterybench", "cybergym"):
         assert name in SANDBOXED_SUITES
 
@@ -52,14 +53,40 @@ def test_pr3b_suites_registered_and_named_only():
 # --------------------------------------------------------------------------- #
 def test_ale_discover_tasks_respects_cpu_and_docker_sets(tmp_path):
     (tmp_path / "selected_tasks").mkdir()
-    (tmp_path / "selected_tasks" / "gpu.txt").write_text("gpu_task_1\n", encoding="utf-8")
-    for tid in ("cpu_task_1", "vm_task_1", "gpu_task_1"):
-        (tmp_path / "tasks" / tid).mkdir(parents=True)
-    (tmp_path / "tasks" / "vm_task_1" / "vm.qcow2").write_text("fake", encoding="utf-8")
+    (tmp_path / "selected_tasks" / "full.txt").write_text(
+        "business_finance/american_option_pricing_ls\n"
+        "business_finance/ar_full_1500\n"
+        "ml/gpu_task_1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "selected_tasks" / "cpu.txt").write_text(
+        "business_finance/american_option_pricing_ls\n"
+        "business_finance/ar_full_1500\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "selected_tasks" / "docker_support.txt").write_text(
+        "business_finance/american_option_pricing_ls\n",
+        encoding="utf-8",
+    )
+    for rel in (
+        "business_finance/american_option_pricing_ls",
+        "business_finance/ar_full_1500",
+        "ml/gpu_task_1",
+    ):
+        (tmp_path / "tasks" / rel / "base" / "input").mkdir(parents=True)
 
-    assert agents_last_exam.discover_tasks(str(tmp_path), "v1.1") == ["cpu_task_1", "gpu_task_1", "vm_task_1"]
-    assert agents_last_exam.discover_tasks(str(tmp_path), "cpu") == ["cpu_task_1", "vm_task_1"]
-    assert agents_last_exam.discover_tasks(str(tmp_path), "docker") == ["cpu_task_1"]
+    assert agents_last_exam.discover_tasks(str(tmp_path), "v1.1") == [
+        "business_finance/american_option_pricing_ls",
+        "business_finance/ar_full_1500",
+        "ml/gpu_task_1",
+    ]
+    assert agents_last_exam.discover_tasks(str(tmp_path), "cpu") == [
+        "business_finance/american_option_pricing_ls",
+        "business_finance/ar_full_1500",
+    ]
+    assert agents_last_exam.discover_tasks(str(tmp_path), "docker") == [
+        "business_finance/american_option_pricing_ls",
+    ]
 
 
 def test_ale_aggregate_and_merge_shards():
@@ -90,6 +117,7 @@ def test_ale_prereqs_fail_closed_without_data_dir(monkeypatch):
          mock.patch("os.path.exists", return_value=True), \
          mock.patch.object(agents_last_exam, "_image_labels", return_value=(True, {
              "org.gbench.ale_commit": agents_last_exam.HARNESS_COMMIT,
+             agents_last_exam.HARNESS_LABEL: agents_last_exam.HARNESS_VERSION,
          })):
         ok, reason = agents_last_exam.check_agents_last_exam_prerequisites()
     assert not ok and agents_last_exam.DATA_DIR_ENV in reason

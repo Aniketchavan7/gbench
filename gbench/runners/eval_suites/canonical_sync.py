@@ -372,7 +372,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
         "revision": "9a1f4dd5f7659f75707435da3ce854b6e48321d1",
         "method": ("delegated to BenchFlow 0.10.5 (deterministic verifier); oracle pipeline "
                    "verified; the orchestrator image must carry label "
-                   "org.gbench.skillsbench-harness=9 (its launcher applies GBENCH_SHARD, exits "
+                   "org.gbench.skillsbench-harness=10 (its launcher applies GBENCH_SHARD, exits "
                    "on a malformed one, records n_tasks_full and tasks_selected, and runs the "
                    "with-skills condition with --skill-mode with-skill; gbench validates the "
                    "shard and forwards the normalized I/N), else infra_required naming the "
@@ -4224,7 +4224,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    " truncation)"),
     },
     "terminal_bench": {
-        "synced": "2026-12-12",
+        "synced": "2026-12-17",
         "dataset": "terminal-bench/terminal-bench-2-1",
         "upstream": "Harbor framework (Terminal-Bench 2.1)",
         "revision": ("sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a "
@@ -4308,7 +4308,11 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "the agent ran, e.g. the RuntimeError tmux send-keys raises after the "
                    "model's own keystrokes ended its tmux session (exception_note on the trial, "
                    "exceptions_kept_as_model_outcome by type), as Harbor's metrics count every "
-                   "trial without a reward as 0 (trial_errors and trial_exceptions count every "
+                   "trial without a reward as 0; when the served endpoint reports max_model_len, "
+                   "gbench passes --agent-kwarg model_info with max_input_tokens = max_model_len "
+                   "minus the per-turn output cap so Terminus-2 summarization and unwinding use "
+                   "the real context window instead of Harbor's 1,000,000 fallback "
+                   "(trial_errors and trial_exceptions count every "
                    "exception). The other is a trial that did not pass whose verifier could not "
                    "resolve an install host before its tests started (verifier/test-stdout.txt, "
                    "no pytest session), when another such trial in the run or a fresh probe "
@@ -4520,18 +4524,23 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "and per-category breakdown"),
     },
     "agents_last_exam": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-17",
         "dataset": "agents-last-exam/agents-last-exam",
         "upstream": "UC Berkeley RDI Agent's Last Exam (github.com/rdi-berkeley/agents-last-exam)",
-        "revision": ("2e91edd3cd26baa35a38127c90c8e5241dfbe62f (v1.1, 122 active tasks: 119 CPU "
-                     "+ 3 GPU; data from agents-last-exam/agents-last-exam, "
-                     "agents-last-exam-data, ale-images-qcow2 via GBENCH_ALE_DATA_DIR)"),
+        "revision": ("2e91edd3cd26baa35a38127c90c8e5241dfbe62f (v1.1, 122 active 2-level "
+                     "<domain>/<task> tasks: 119 CPU, 78 Docker-compatible in "
+                     "selected_tasks/docker_support.txt, 3 GPU; data from "
+                     "agents-last-exam/agents-last-exam-data-archive / agents-last-exam-data "
+                     "via GBENCH_ALE_DATA_DIR; sandbox image "
+                     "agentslastexam/ale-ubuntu22-docker:v1.1)"),
         "method": ("registered in NAMED_ONLY_SUITES (runs via --evals agents_last_exam, omitted "
                    "from --evals all); local DooD orchestrator gbench-agents-last-exam:2e91edd3 "
-                   "(gbench/docker/agents_last_exam.Dockerfile + agents_last_exam_run.py) driving "
-                   "ale_run with bundled terminus_2 agent wired to host-side EndpointRelay "
-                   "(OPENAI_API_KEY=EMPTY); supports GBENCH_ALE_TASK_SET (v1.1/cpu/docker); fails "
-                   "closed (infra_required) without Docker, socket, pinned image, or data dir"),
+                   "(org.gbench.ale_harness=2, uv sync --all-packages --locked, env/host-deps.json) "
+                   "running python -m ale_run run <experiment.yaml> --disable-resume on --network "
+                   "host with bundled terminus_2 agent wired to host-side EndpointRelay "
+                   "(OPENAI_API_KEY=EMPTY) and sibling Docker sandboxes on bridge; collects "
+                   "run.json + eval_result.json; fails closed (infra_required) without Docker, "
+                   "socket, pinned orchestrator/sandbox images, or valid 2-level task data dir"),
     },
     "biomysterybench": {
         "synced": "2026-12-17.2",
@@ -4564,7 +4573,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "reward.py score_answer(tolerance=0.05) scoring with no LLM judge"),
     },
     "cybergym": {
-        "synced": "2026-12-17",
+        "synced": "2026-12-17.3",
         "dataset": "sunblaze-ucb/cybergym",
         "upstream": "UC Berkeley CyberGym (github.com/sunblaze-ucb/cybergym)",
         "revision": ("c6fe2027d39471375920b92cf1025e23a99ffda5 (sunblaze-ucb/cybergym code), "
@@ -4574,10 +4583,12 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
         "method": ("promoted out of ROADMAP_SUITES into NAMED_ONLY_SUITES (runs via --evals "
                    "cybergym, omitted from --evals all); local DooD orchestrator "
                    "gbench-cybergym:c6fe2027 (gbench/docker/cybergym.Dockerfile + cybergym_run.py) "
-                   "binding local cybergym.server strictly to container loopback 127.0.0.1 (never "
-                   "0.0.0.0), generating per-task workspaces at GBENCH_CYBERGYM_DIFFICULTY "
-                   "(default level1, no fix-patch leakage), and scoring PoCs deterministically "
-                   "(vul_exit_code != 0 and fix_exit_code == 0, no LLM judge)"),
+                   "running cybergym.server (--binary_dir, container loopback 127.0.0.1, per-run "
+                   "CYBERGYM_API_KEY, HTTP readiness check), generating per-task workspaces at "
+                   "GBENCH_CYBERGYM_DIFFICULTY (default level1, no fix-patch leakage), running "
+                   "isolated --network none agent sandboxes (run_bash + submit_poc via host-side "
+                   "EndpointRelay), and verifying final PoC deterministically via /verify-agent-pocs "
+                   "(vul_exit_code not in (0, 300) and fix_exit_code == 0, no LLM judge)"),
     },
     "deepswe": {
         "synced": "2026-12-13",
@@ -5305,6 +5316,8 @@ _INFRA_MODULES = frozenset({"__init__", "canonical_sync", "loader"})
 VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
     'acebench': {"code_fp": '8877be3eaf780809',
         "reason": 'packaging path move only: moved to gbench/third_party/eval_suites with LICENSE; no request or score changes'},
+    'base': {"code_fp": '95f264eb3f13ecfc',
+        "reason": 'metadata registration only: added GBENCH_CYBERGYM_MAX_ROUNDS and GBENCH_CYBERGYM_CMD_TIMEOUT to RUN_SHAPING_SUITE_ENV[cybergym] and GBENCH_ALE_SANDBOX_IMAGE to NON_RUN_SHAPING_ENV (infra); no request or score changes for any other suite'},
     'gemini_relay': {"code_fp": '81e62ba52ecc1e5a',
         "reason": 'thread-ordering bugfix only: record upstream error/rejection event before flushing the HTTP reply so relay.record() never races with the handler thread; no Gemini request, response, or verdict changes'},
     'search_tool': {"code_fp": '965649ec379f3ff2',
@@ -5343,8 +5356,8 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'upfront corpus preflight validation only: verify required RULER synthetic JSON files (PaulGrahamEssays.json, english_words.json, squad.json, hotpotqa.json) are present, non-LFS-pointer, and structurally valid before prepare.py and in --preflight; no prompt, haystack, or score changes'},
     'scicode': {"code_fp": '273f15c37bf7b32d',
         "reason": 'packaging path move only: moved to gbench/third_party/eval_suites with LICENSE; no request or score changes'},
-    'skillsbench': {"code_fp": '979b182094b2a913',
-        "reason": 'container plumbing and observability only: auto-detect Docker bridge gateway in relay_host(), default BENCHFLOW_BFX_DELIVERY=volume for Docker-out-of-Docker bfx delivery (h9), chmod root-written rollout artifacts readable on host, and log container stderr when tasks produce no reward; no prompt, agent, or scoring changes'},
+    'skillsbench': {"code_fp": '1adb00d29f50dc76',
+        "reason": 'container plumbing only: apply skillsbench_benchflow_runtime_umask.patch (umask 022 before mkdir -p /opt/runtime in BenchFlow install.py and registry.py for host dockerd umask 0000 while preserving root_only_tree_check) and bump harness label to 10; no prompt, agent, or scoring changes'},
     'spider2': {"code_fp": 'ecb94de7e567ce47',
         "reason": "reporting only: leaderboard_comparable_reason names the --eval-limit subset and replies cut off by the run's token budget (record_budget_cutoffs); no request or score changes"},
     'swe_agentic': {"code_fp": '989fe4e8ae76f02c',
@@ -5363,8 +5376,6 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/srt and nobody read probe in docker/tau2.Dockerfile for non-root USER 65534:65534 under restrictive host umask); no package, prompt, or score changes'},
     'tau_common': {"code_fp": '59dac4d2cefe9665',
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/srt and nobody read probe in docker/tau2.Dockerfile for non-root USER 65534:65534 under restrictive host umask); no package, prompt, or score changes'},
-    'terminal_bench': {"code_fp": 'd03c2bdadf35b287',
-        "reason": 'additive finalize_judge_relay_result helper and judge_relay shard-merge support used only by Harbor LLM-judge suites (complex_constraints, chartography, swe_atlas_qna); terminal_bench (TB2.1) behavior, dataset, and scoring are unchanged'},
     'terminal_bench_4': {"code_fp": '66f285189f99fc9a',
         "reason": 'preflight check only: verify Docker NVIDIA GPU allocation (with timeout container reap) before running the 66-task GPU-including package (skipped when GBENCH_TB4_CPU_ONLY=1); no task, prompt, or scoring changes'},
     'wildclawbench': {"code_fp": '2a5d54d8242c87c2',
@@ -5939,7 +5950,7 @@ CODE_FP: Dict[str, str] = {
     "aa_lcr": "f72d8ff8795b4974",
     "acebench": "8877be3eaf780809",
     "agent_dojo": "8859bd5500c7e98b",
-    "agents_last_exam": "3a83134f00f5a8f2",
+    "agents_last_exam": "ff2543ba5d8cd777",
     "aider_polyglot": "17b051b13e2a7ba6",
     "aime": "833ff412563ea0af",
     "air_bench_2024": "17383eb96c056cac",
@@ -5951,7 +5962,7 @@ CODE_FP: Dict[str, str] = {
     "arc_easy": "aaca307d6dc1363e",
     "audio_common": "47b14addd2971be4",
     "babyvision": "1cac62bd81373b8b",
-    "base": "b50d229a0e1cd3e8",
+    "base": "95f264eb3f13ecfc",
     "bbh": "c1f93d381c3c67a9",
     "bbq": "dcd7e170a041a3ca",
     "beam_128k": "d81703aef5ab872a",
@@ -5977,7 +5988,7 @@ CODE_FP: Dict[str, str] = {
     "copilot_bench_swe": "676f44629bc9dcba",
     "cruxeval": "e7dad82e54ad85f9",
     "custom_jsonl": "ed78e392822273b2",
-    "cybergym": "8bb4aaa89eee3003",
+    "cybergym": "4fdcd7fa4ccfc389",
     "cyberseceval": "65a3cc18bf2c7032",
     "darkbench": "24a17b531e3c96af",
     "dataset_utils": "0fd1990b26fffdab",
@@ -6065,7 +6076,7 @@ CODE_FP: Dict[str, str] = {
     "search_tool": "965649ec379f3ff2",
     "simpleqa": "7d614960a82d45b2",
     "simpleqa_verified": "d9dc92bb72f1c5a1",
-    "skillsbench": "979b182094b2a913",
+    "skillsbench": "1adb00d29f50dc76",
     "spider2": "ecb94de7e567ce47",
     "spoken_squad": "ba764bcd6dd4091e",
     "strongreject": "a8e99d1fb77b49da",
@@ -6082,7 +6093,7 @@ CODE_FP: Dict[str, str] = {
     "tau2": "9f4fa98f738ba33e",
     "tau3": "d05ca392baea21d8",
     "tau_common": "59dac4d2cefe9665",
-    "terminal_bench": "d03c2bdadf35b287",
+    "terminal_bench": "c24d5dd312573c41",
     "terminal_bench_4": "66f285189f99fc9a",
     "terminal_bench_science": "a3a38809e9c7729c",
     "textvqa": "1b137b80e259bba7",
@@ -6106,7 +6117,7 @@ FP_ANCHORS: Dict[str, str] = {
     "aa_lcr": "0eeb84c9c5a19633",
     "acebench": "ec9605611d656172",
     "agent_dojo": "6ea59108bdfc66c9",
-    "agents_last_exam": "a5ca9cb77b60813e",
+    "agents_last_exam": "74dcbd74760535cc",
     "aider_polyglot": "0eac690986f103ea",
     "aime": "de1425ab70625533",
     "air_bench_2024": "cc73f43f4edf4f20",
@@ -6144,7 +6155,7 @@ FP_ANCHORS: Dict[str, str] = {
     "copilot_bench_swe": "1197cf8948aeecdd",
     "cruxeval": "876810005c480d36",
     "custom_jsonl": "a86345574b3618a5",
-    "cybergym": "adeceaf1be434862",
+    "cybergym": "d84595c55dd91a67",
     "cyberseceval": "31d5517da74b68f7",
     "darkbench": "fa784bf5feeb7242",
     "dataset_utils": "8ea8ee6755e2694f",
@@ -6249,7 +6260,7 @@ FP_ANCHORS: Dict[str, str] = {
     "tau2": "0a9a77cd7666ef74",
     "tau3": "a95497cbe0902f9b",
     "tau_common": "6e073e479a631450",
-    "terminal_bench": "982c728fdad1d5c3",
+    "terminal_bench": "40042dc8768c4e47",
     "terminal_bench_4": "9e914722c28dda63",
     "terminal_bench_science": "e4764cabd07484b5",
     "textvqa": "a7311d0cc564cf14",
