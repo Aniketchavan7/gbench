@@ -265,6 +265,7 @@ def _ruler(monkeypatch, limit):
     from gbench.runners.eval_suites import ruler as R
     monkeypatch.setattr(R, "_ruler_dir", lambda: "/ruler")
     monkeypatch.setattr(R, "_verify_revision", lambda d: R._RULER_REVISION)
+    monkeypatch.setattr(R, "_verify_ruler_data_files", lambda *a, **k: None)
     monkeypatch.setattr(R, "_require_context", lambda u, b: None)
     monkeypatch.setattr(R, "_served_chat_template", lambda tok, think: ("<t>", 7))
     monkeypatch.delenv("GBENCH_RULER_LENGTHS", raising=False)

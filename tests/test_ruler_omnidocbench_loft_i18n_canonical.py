@@ -171,6 +171,7 @@ def _run_ruler(monkeypatch, temperature=0.0, status="OK", limit=None, thinking=F
     monkeypatch.setattr(B, "_RUN_KNOBS", {})        # no window known: the pre-flight has nothing to check
     monkeypatch.setattr(R, "_ruler_dir", lambda: "/ruler")
     monkeypatch.setattr(R, "_verify_revision", lambda d: R._RULER_REVISION)
+    monkeypatch.setattr(R, "_verify_ruler_data_files", lambda *a, **k: None)
     monkeypatch.setattr(R, "_require_context", lambda u, b: None)
     monkeypatch.setattr(R, "_served_chat_template", lambda tok, think: ("<t>{task_template}", 7))
     monkeypatch.delenv("GBENCH_RULER_LENGTHS", raising=False)
@@ -252,6 +253,7 @@ def _ruler_on_a_131072_window(monkeypatch, served_count, tokenize=True, thinking
     monkeypatch.setattr(R, "_get_server_max_model_len", lambda u: 131072)
     monkeypatch.setattr(R, "_ruler_dir", lambda: "/ruler")
     monkeypatch.setattr(R, "_verify_revision", lambda d: R._RULER_REVISION)
+    monkeypatch.setattr(R, "_verify_ruler_data_files", lambda *a, **k: None)
     monkeypatch.setattr(R, "_served_chat_template", lambda tok, think: ("<t>{task_template}", 7))
     monkeypatch.delenv("GBENCH_RULER_LENGTHS", raising=False)
     monkeypatch.delenv("GBENCH_RULER_NUM_SAMPLES", raising=False)
