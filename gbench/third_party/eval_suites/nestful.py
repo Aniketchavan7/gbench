@@ -198,13 +198,20 @@ def _git_blob_sha1(path: str) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
+#: Surviving IBM Research fork network hosting the pinned IBM/NESTFUL commit
+#: (`github.com/IBM/NESTFUL` now returns 404; commit `NESTFUL_COMMIT` is GitHub GPG-verified and
+#: matches all `_PINNED_BLOBS` hashes verbatim, fetched explicitly by SHA because `main` diverged).
+_NESTFUL_FETCH_REPO = "github.com/TathagataChakraborti/NESTFUL"
+
+
 def _check_pinned(data_v2: str, rel: str) -> None:
     path = os.path.join(data_v2, rel)
     if _git_blob_sha1(path) != _PINNED_BLOBS[rel]:
         raise infra_required(
             "nestful",
             f"data_v2/{rel} does not match the pinned IBM/NESTFUL revision {NESTFUL_COMMIT}. "
-            f"Check out that commit (git -C <NESTFUL checkout> checkout {NESTFUL_COMMIT}).",
+            f"Fetch and check out that commit (git -C <NESTFUL checkout> fetch origin "
+            f"{NESTFUL_COMMIT} && git -C <NESTFUL checkout> checkout FETCH_HEAD).",
             DOCS_URL,
         )
 
@@ -243,14 +250,17 @@ def _func_dir() -> str:
         raise WinRateUnavailable(
             f"the executable Win Rate needs IBM/NESTFUL's reference functions. Set {_FUNC_DIR_ENV} "
             "to the checkout's data_v2/executable_functions directory (contains basic_functions.py, "
-            "func_file_map.json and py_code_file_*.py). Clone github.com/IBM/NESTFUL and check out "
-            f"{NESTFUL_COMMIT} to obtain it.")
+            "func_file_map.json and py_code_file_*.py). Fetch commit "
+            f"{NESTFUL_COMMIT} from {_NESTFUL_FETCH_REPO} (git init NESTFUL && git -C NESTFUL "
+            f"remote add origin https://{_NESTFUL_FETCH_REPO}.git && git -C NESTFUL fetch "
+            f"--depth 1 origin {NESTFUL_COMMIT} && git -C NESTFUL checkout FETCH_HEAD) to obtain it.")
     data_v2 = os.path.dirname(d)
     for rel in ("executable_functions/basic_functions.py", "executable_functions/func_file_map.json"):
         if _git_blob_sha1(os.path.join(data_v2, rel)) != _PINNED_BLOBS[rel]:
             raise WinRateUnavailable(
                 f"data_v2/{rel} does not match the pinned IBM/NESTFUL revision {NESTFUL_COMMIT}. "
-                f"Check out that commit (git -C <NESTFUL checkout> checkout {NESTFUL_COMMIT}).")
+                f"Fetch and check out that commit (git -C <NESTFUL checkout> fetch origin "
+                f"{NESTFUL_COMMIT} && git -C <NESTFUL checkout> checkout FETCH_HEAD).")
     return d
 
 
@@ -295,10 +305,12 @@ def _checkout_data_file() -> str:
                 "nestful",
                 "no IBM/NESTFUL checkout: NESTFUL's rows are read only from the checkout's "
                 "data_v2/nestful_data.jsonl (upstream run.sh --dataset), and neither "
-                f"{_FUNC_DIR_ENV} nor $GBENCH_PREREQS_DIR/NESTFUL provides it. Clone "
-                f"github.com/IBM/NESTFUL, check out {NESTFUL_COMMIT}, and set {_FUNC_DIR_ENV} to "
-                "its data_v2/executable_functions (or GBENCH_PREREQS_DIR to the directory that "
-                "holds NESTFUL/).",
+                f"{_FUNC_DIR_ENV} nor $GBENCH_PREREQS_DIR/NESTFUL provides it. Fetch commit "
+                f"{NESTFUL_COMMIT} from {_NESTFUL_FETCH_REPO} (git init NESTFUL && git -C NESTFUL "
+                f"remote add origin https://{_NESTFUL_FETCH_REPO}.git && git -C NESTFUL fetch "
+                f"--depth 1 origin {NESTFUL_COMMIT} && git -C NESTFUL checkout FETCH_HEAD), and set "
+                f"{_FUNC_DIR_ENV} to its data_v2/executable_functions (or GBENCH_PREREQS_DIR to the "
+                "directory that holds NESTFUL/).",
                 DOCS_URL,
             )
     path = os.path.normpath(os.path.abspath(os.path.expanduser(path)))

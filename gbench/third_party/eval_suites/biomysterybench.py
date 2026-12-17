@@ -18,7 +18,7 @@
 BioMysteryBench (`Anthropic/BioMysteryBench-full` @
 `b5a889c4757214ec9a6ade876b734f920a7799db`, 90 problems, gated `auto`; preview subset
 `Anthropic/BioMysteryBench-preview` @ `51c9024021b8989a0cb06ae623b02f90d14c2da3`, 5 problems,
-ungated) evaluates agentic biological/bioinformatics investigation over per-problem data
+gated `auto`) evaluates agentic biological/bioinformatics investigation over per-problem data
 archives (`data/<id>.zip`).
 
 Architecture:
@@ -42,16 +42,18 @@ Sampling: follows gbench's rule (1.0 with `--thinking`, 0.0 without; override gl
 """
 
 import asyncio
+import csv
 import json
 import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import uuid
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
 from .base import (
@@ -234,21 +236,70 @@ def parse_judge_verdict(raw_text: Optional[str]) -> Tuple[bool, bool, str]:
     return False, False, f"unparseable judge response: {cleaned[:200]}"
 
 
+def _parse_bool(val: Any) -> bool:
+    """Normalize CSV/Parquet string booleans ('yes'/'no', 'true'/'false') and native bools."""
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _normalize_problem_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(row)
+    if "human_solvable" in out:
+        out["human_solvable"] = _parse_bool(out["human_solvable"])
+    return out
+
+
+def _read_problems_file(path: Path) -> List[Dict[str, Any]]:
+    """Read BioMysteryBench problem rows from .jsonl, .json, .parquet, or .csv."""
+    suffix = path.suffix.lower()
+    if suffix == ".jsonl":
+        raw_rows = [
+            json.loads(ln)
+            for ln in path.read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+    elif suffix == ".json":
+        raw_rows = json.loads(path.read_text(encoding="utf-8"))
+    elif suffix == ".parquet":
+        import pyarrow.parquet as pq
+        raw_rows = pq.read_table(path).to_pylist()
+    elif suffix == ".csv":
+        with path.open("r", encoding="utf-8", newline="") as fh:
+            raw_rows = list(csv.DictReader(fh))
+    else:
+        raise ValueError(f"Unsupported BioMysteryBench problems file format: {path.name}")
+    return [_normalize_problem_row(r) for r in raw_rows if isinstance(r, dict)]
+
+
 def load_problems() -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
     """Load BioMysteryBench problems from local dir or HuggingFace.
 
-    Returns `(problems, is_preview, base_data_dir)`. Fails closed (`infra_required`) on gated
-    HF auth errors unless `GBENCH_BIOMYSTERYBENCH_ALLOW_PREVIEW=1` is set.
+    Returns `(problems, is_preview, base_data_dir)`. Reads `problems.parquet` (or `problems.csv`)
+    directly via `huggingface_hub.hf_hub_download` instead of `datasets.load_dataset`, because
+    upstream repos also store `data/*.zip` / `data.zip` archives that confuse HF auto-discovery.
+    Fails closed (`infra_required`) on missing/gated HF auth errors unless a local dir is provided.
     """
     local_dir = data_dir()
     if local_dir:
         root = Path(local_dir)
-        for candidate in (root / "problems.jsonl", root / "dataset.jsonl", root / "problems.json"):
+        for name in (
+            "problems.jsonl",
+            "dataset.jsonl",
+            "problems.json",
+            "problems.parquet",
+            "problems.csv",
+        ):
+            candidate = root / name
             if candidate.is_file():
-                if candidate.suffix == ".jsonl":
-                    rows = [json.loads(ln) for ln in candidate.read_text(encoding="utf-8").splitlines() if ln.strip()]
-                else:
-                    rows = json.loads(candidate.read_text(encoding="utf-8"))
+                try:
+                    rows = _read_problems_file(candidate)
+                except Exception as e:
+                    raise infra_required(
+                        "biomysterybench",
+                        f"Could not read {candidate} ({type(e).__name__}: {e}).",
+                        DOCS_URL,
+                    ) from e
                 is_prev = len(rows) < FULL_TASK_COUNT
                 if is_prev and not allow_preview():
                     raise infra_required(
@@ -260,44 +311,169 @@ def load_problems() -> Tuple[List[Dict[str, Any]], bool, Optional[str]]:
                 return rows, is_prev, local_dir
         raise infra_required(
             "biomysterybench",
-            f"{DATA_DIR_ENV}={local_dir!r} does not contain problems.jsonl/dataset.jsonl/problems.json.",
+            f"{DATA_DIR_ENV}={local_dir!r} does not contain problems.jsonl/dataset.jsonl/"
+            "problems.json/problems.parquet/problems.csv.",
             DOCS_URL,
         )
 
-    from datasets import load_dataset
+    from huggingface_hub import hf_hub_download
     use_preview = allow_preview()
     repo = PREVIEW_DATASET if use_preview else FULL_DATASET
     rev = PREVIEW_DATASET_REF if use_preview else FULL_DATASET_REF
+    last_err: Optional[Exception] = None
+    for filename in ("problems.parquet", "problems.csv"):
+        try:
+            downloaded = hf_hub_download(
+                repo, filename, repo_type="dataset", revision=rev
+            )
+            rows = _read_problems_file(Path(downloaded))
+            if rows:
+                return rows, use_preview, None
+        except Exception as e:
+            last_err = e
+    raise infra_required(
+        "biomysterybench",
+        f"Could not load {repo}@{rev} ({type(last_err).__name__}: {last_err}). "
+        f"Authenticate with HF_TOKEN (both {FULL_DATASET} and {PREVIEW_DATASET} are auto-gated "
+        f"on HuggingFace) or point {DATA_DIR_ENV} at a local checkout.",
+        DOCS_URL,
+    ) from last_err
+
+
+def _validate_pid(pid: str) -> str:
+    if not pid or "/" in pid or "\\" in pid or ".." in pid or "\x00" in pid:
+        raise infra_required(
+            "biomysterybench",
+            f"Invalid BioMysteryBench problem id {pid!r} for archive extraction.",
+            DOCS_URL,
+        )
+    return pid
+
+
+def _safe_extract_zip(
+    zip_path: Path,
+    workdir: Path,
+    *,
+    strip_prefix: Optional[str] = None,
+) -> int:
+    """Safely extract regular files/dirs from `zip_path` into `workdir`, rejecting Zip-Slip & symlinks."""
+    resolved_root = workdir.resolve()
+    extracted_files = 0
     try:
-        ds = load_dataset(repo, split="test", revision=rev)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for member in zf.infolist():
+                # Reject symlinks inside zip archives.
+                if stat.S_ISLNK(member.external_attr >> 16):
+                    continue
+                raw_name = member.filename.replace("\\", "/")
+                if raw_name.startswith("/") or re.match(r"^[A-Za-z]:", raw_name):
+                    continue
+                posix_parts = [p for p in PurePosixPath(raw_name).parts if p not in ("", ".")]
+                if not posix_parts or any(p == ".." for p in posix_parts):
+                    continue
+                norm = "/".join(posix_parts)
+                if strip_prefix is not None:
+                    if not norm.startswith(strip_prefix):
+                        continue
+                    rel = norm[len(strip_prefix):]
+                    if not rel:
+                        continue
+                else:
+                    rel = norm
+                dest = (resolved_root / rel).resolve()
+                if not dest.is_relative_to(resolved_root) or dest == resolved_root:
+                    continue
+                if member.is_dir():
+                    dest.mkdir(parents=True, exist_ok=True)
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as src, dest.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                extracted_files += 1
+    except (zipfile.BadZipFile, OSError) as e:
+        raise infra_required(
+            "biomysterybench",
+            f"Failed to extract archive {zip_path} ({type(e).__name__}: {e}).",
+            DOCS_URL,
+        ) from e
+    return extracted_files
+
+
+def _extract_problem_archive(
+    problem: Dict[str, Any],
+    workdir: Path,
+    base_dir: Optional[str],
+    *,
+    is_preview: bool = False,
+    preview_zip_cache: Optional[Dict[str, Path]] = None,
+) -> None:
+    """Extract problem data files into `workdir` from local checkout or pinned HF archive."""
+    raw_pid = str(problem.get("id") or problem.get("problem_id") or "").strip()
+    if not raw_pid:
+        return
+    pid = _validate_pid(raw_pid)
+
+    if base_dir:
+        root = Path(base_dir)
+        for direct in (root / "data" / f"{pid}.zip", root / f"{pid}.zip"):
+            if direct.is_file():
+                _safe_extract_zip(direct, workdir)
+                return
+        preview_zip = root / "data.zip"
+        if preview_zip.is_file():
+            count = _safe_extract_zip(preview_zip, workdir, strip_prefix=f"{pid}/")
+            if count == 0:
+                logger.warning("biomysterybench: no entries under %s/ in %s", pid, preview_zip)
+            return
+        logger.warning("biomysterybench: no data archive found for %s under %s", pid, root)
+        return
+
+    from huggingface_hub import hf_hub_download
+    repo = PREVIEW_DATASET if is_preview else FULL_DATASET
+    rev = PREVIEW_DATASET_REF if is_preview else FULL_DATASET_REF
+    if is_preview:
+        zip_path: Optional[Path] = (preview_zip_cache or {}).get("path")
+        if zip_path is None:
+            try:
+                zip_path = Path(
+                    hf_hub_download(repo, "data.zip", repo_type="dataset", revision=rev)
+                )
+            except Exception as e:
+                raise infra_required(
+                    "biomysterybench",
+                    f"Could not download preview data.zip from {repo}@{rev} "
+                    f"({type(e).__name__}: {e}).",
+                    DOCS_URL,
+                ) from e
+            if preview_zip_cache is not None:
+                preview_zip_cache["path"] = zip_path
+        count = _safe_extract_zip(zip_path, workdir, strip_prefix=f"{pid}/")
+        if count == 0:
+            raise infra_required(
+                "biomysterybench",
+                f"Preview archive data.zip from {repo}@{rev} contained 0 files for {pid!r}.",
+                DOCS_URL,
+            )
+        return
+
+    archive_rel = f"data/{pid}.zip"
+    try:
+        zip_path = Path(
+            hf_hub_download(repo, archive_rel, repo_type="dataset", revision=rev)
+        )
     except Exception as e:
         raise infra_required(
             "biomysterybench",
-            f"Could not load {repo}@{rev} ({type(e).__name__}: {e}). "
-            f"Authenticate with HF_TOKEN for the gated full dataset or set {ALLOW_PREVIEW_ENV}=1 "
-            f"for the 5-problem ungated preview.",
+            f"Could not download {archive_rel} from {repo}@{rev} ({type(e).__name__}: {e}).",
             DOCS_URL,
         ) from e
-    return [dict(row) for row in ds], use_preview, None
-
-
-def _extract_problem_archive(problem: Dict[str, Any], workdir: Path, base_dir: Optional[str]) -> None:
-    """Extract `data/<id>.zip` (if present) into `workdir` safely (rejecting path traversal)."""
-    pid = str(problem.get("id") or problem.get("problem_id") or "")
-    candidates: List[Path] = []
-    if base_dir and pid:
-        candidates.append(Path(base_dir) / "data" / f"{pid}.zip")
-        candidates.append(Path(base_dir) / f"{pid}.zip")
-    zip_path = next((p for p in candidates if p.is_file()), None)
-    if not zip_path:
-        return
-    resolved_root = workdir.resolve()
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        for member in zf.infolist():
-            dest = (resolved_root / member.filename).resolve()
-            if not str(dest).startswith(str(resolved_root) + os.sep) and dest != resolved_root:
-                continue
-            zf.extract(member, resolved_root)
+    count = _safe_extract_zip(zip_path, workdir)
+    if count == 0:
+        raise infra_required(
+            "biomysterybench",
+            f"Archive {archive_rel} from {repo}@{rev} extracted 0 files for {pid!r}.",
+            DOCS_URL,
+        )
 
 
 def _exec_in_sandbox(workdir: str, command: str, timeout_s: int) -> str:
@@ -374,10 +550,14 @@ def run_biomysterybench(
     temp_root = Path(tempfile.mkdtemp(prefix="gbench-biomysterybench-"))
     workdirs: Dict[int, Path] = {}
     samples: List[Tuple[List[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]] = []
+    preview_zip_cache: Dict[str, Path] = {}
     for idx, prob in enumerate(problems):
         wdir = temp_root / f"p_{idx:03d}"
         wdir.mkdir(parents=True, exist_ok=True)
-        _extract_problem_archive(prob, wdir, base_dir)
+        _extract_problem_archive(
+            prob, wdir, base_dir,
+            is_preview=is_preview, preview_zip_cache=preview_zip_cache,
+        )
         workdirs[idx] = wdir
         q = str(prob.get("question") or "")
         messages = [

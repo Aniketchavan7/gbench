@@ -1222,7 +1222,8 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
 - gaia: `GBENCH_GAIA_SPLIT` (`validation`, the default, scored locally; `test` writes the
   leaderboard submission JSONL under `<results dir>/gaia_submission/` and ends `infra_required`).
 - nestful: `GBENCH_NESTFUL_FUNC_DIR` (data_v2/executable_functions of an IBM/NESTFUL checkout at
-  fc2c4123e73500a56185a5fb354f05d1c8b4890c; the dataset is read from the same checkout's
+  fc2c4123e73500a56185a5fb354f05d1c8b4890c, fetched by SHA from github.com/TathagataChakraborti/NESTFUL
+  as IBM/NESTFUL now returns 404; the dataset is read from the same checkout's
   data_v2/nestful_data.jsonl, the only data source: without it the whole suite is infra_required,
   without the functions, or with functions that differ from the pinned revision, only the Win Rate
   is (win_rate_metric) and the other metrics run; a data file that differs from the pinned

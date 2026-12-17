@@ -51,6 +51,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .base import (
     OfficialSampling,
+    endpoint_api_key,
     get_run_knob,
     resolve_official_sampling,
     resolve_token_budget,
@@ -143,40 +144,133 @@ def check_programbench_prerequisites() -> Tuple[bool, str]:
     return True, ""
 
 
-def load_instance_ids() -> List[str]:
-    """Load the 200 pinned ProgramBench instance IDs from HuggingFace (`programbench/ProgramBench-Tests`)."""
-    from datasets import load_dataset
+#: Model-attributable error_code values from upstream `programbench.eval.eval` (scored 0%, not harness error).
+_MODEL_ERROR_CODES = frozenset({"compile_failed", "copy_executable_failed"})
+#: Clean / model-attributable mini-swe-agent exit statuses (anything else is an agent/endpoint harness error).
+_CLEAN_AGENT_EXIT_STATUSES = frozenset({
+    "Submitted",
+    "LimitsExceeded",
+    "TimeExceeded",
+    "RepeatedFormatError",
+    "ContextWindowExceededError",
+})
 
-    ds = load_dataset(TESTS_DATASET, split="test", revision=TESTS_DATASET_REF)
-    ids: List[str] = []
-    for row in ds:
-        inst_id = row.get("instance_id") or row.get("task_id") or row.get("id")
-        if inst_id:
-            ids.append(str(inst_id))
+
+def load_instance_ids() -> List[str]:
+    """Load the 200 pinned ProgramBench instance IDs from `programbench/ProgramBench-Tests`.
+
+    `programbench/ProgramBench-Tests` stores per-instance `<instance_id>/tests/*.tar.gz` archives
+    rather than Parquet/WebDataset shards, so enumerate task directories via `HfApi.list_repo_files`.
+    """
+    try:
+        from huggingface_hub import HfApi
+        files = HfApi().list_repo_files(
+            TESTS_DATASET, repo_type="dataset", revision=TESTS_DATASET_REF
+        )
+    except Exception as e:
+        raise infra_required(
+            "programbench",
+            f"Could not list {TESTS_DATASET}@{TESTS_DATASET_REF} from HuggingFace "
+            f"({type(e).__name__}: {e}).",
+            DOCS_URL,
+        ) from e
+    ids = sorted({f.split("/", 1)[0] for f in files if "/tests/" in f})
+    if not ids:
+        raise infra_required(
+            "programbench",
+            f"{TESTS_DATASET}@{TESTS_DATASET_REF} returned no ProgramBench task directories.",
+            DOCS_URL,
+        )
     return ids
 
 
 def parse_eval_record(instance_id: str, raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Parse one ProgramBench `<id>.eval.json` payload into a normalized trace record."""
-    if not isinstance(raw, dict):
+    """Parse one ProgramBench evaluation record (InstanceEvalSummary, raw EvaluationResult, or synthetic)."""
+    def _err(code: str) -> Dict[str, Any]:
         return {
             "instance_id": instance_id,
             "resolved": False,
             "tests_passed": 0,
             "tests_total": 0,
             "test_pass_rate": None,
-            "harness_error": "missing_eval_report",
-        }
-    if raw.get("harness_error") or raw.get("infra_error"):
-        return {
-            "instance_id": instance_id,
-            "resolved": False,
-            "tests_passed": 0,
-            "tests_total": 0,
-            "test_pass_rate": None,
-            "harness_error": str(raw.get("harness_error") or raw.get("infra_error")),
+            "harness_error": code,
         }
 
+    if not isinstance(raw, dict):
+        return _err("missing_eval_report")
+    if raw.get("harness_error") or raw.get("infra_error"):
+        return _err(str(raw.get("harness_error") or raw.get("infra_error")))
+
+    agent_exit = raw.get("agent_exit_status")
+    if agent_exit and str(agent_exit) not in _CLEAN_AGENT_EXIT_STATUSES:
+        return _err(f"agent_error:{agent_exit}")
+
+    error_code = raw.get("error_code")
+    if error_code:
+        code_str = str(error_code)
+        if code_str in _MODEL_ERROR_CODES:
+            total_i = int(raw.get("n_tests") or raw.get("tests_total") or 0)
+            return {
+                "instance_id": instance_id,
+                "resolved": False,
+                "tests_passed": 0,
+                "tests_total": total_i,
+                "test_pass_rate": 0.0,
+                "harness_error": None,
+            }
+        return _err(code_str)
+
+    branch_errors = raw.get("test_branch_errors")
+    if isinstance(branch_errors, dict) and any(branch_errors.values()):
+        return _err("test_branch_errors")
+    if int(raw.get("n_system_errors") or 0) > 0:
+        return _err("system_error")
+
+    # Schema 1: Upstream filtered InstanceEvalSummary (`n_resolved`, `n_tests`, `score`).
+    if "n_resolved" in raw or "n_tests" in raw:
+        passed_i = int(raw.get("n_resolved") or 0)
+        total_i = int(raw.get("n_tests") or 0)
+        if total_i <= 0:
+            return _err("empty_test_suite")
+        resolved = passed_i == total_i
+        raw_score = raw.get("score")
+        rate = (
+            round(float(raw_score) * 100.0, 2)
+            if isinstance(raw_score, (int, float))
+            else round(passed_i / total_i * 100.0, 2)
+        )
+        return {
+            "instance_id": instance_id,
+            "resolved": resolved,
+            "tests_passed": passed_i,
+            "tests_total": total_i,
+            "test_pass_rate": rate,
+            "harness_error": None,
+        }
+
+    # Schema 2: Raw upstream EvaluationResult (`test_results`: list[{name, branch, status, extra}]).
+    if isinstance(raw.get("test_results"), list):
+        test_results = raw["test_results"]
+        if any(isinstance(tr, dict) and tr.get("status") == "system_error" for tr in test_results):
+            return _err("system_error")
+        total_i = len(test_results)
+        if total_i <= 0:
+            return _err("empty_test_suite")
+        passed_i = sum(
+            1 for tr in test_results if isinstance(tr, dict) and tr.get("status") == "passed"
+        )
+        resolved = passed_i == total_i
+        rate = round(passed_i / total_i * 100.0, 2)
+        return {
+            "instance_id": instance_id,
+            "resolved": resolved,
+            "tests_passed": passed_i,
+            "tests_total": total_i,
+            "test_pass_rate": rate,
+            "harness_error": None,
+        }
+
+    # Schema 3: Legacy synthetic dicts (`tests_passed`/`tests_total` or `passed_tests`/`failed_tests`).
     passed = raw.get("tests_passed")
     total = raw.get("tests_total")
     if passed is None and isinstance(raw.get("passed_tests"), list):
@@ -344,7 +438,8 @@ def run_programbench(
     body = swe_agentic.with_run_max_tokens(body, max_tokens)
 
     bind_host = gemini_relay.network_gateway("programbench", "bridge", docs_url=DOCS_URL)
-    key = (os.environ.get("OPENAI_API_KEY") or "").strip()
+    key = endpoint_api_key()
+    timeouts = swe_agentic.agent_request_timeouts(max_tokens)
     workdir = swe_agentic.agent_output_dir("programbench")
     os.makedirs(workdir, exist_ok=True)
 
@@ -354,8 +449,11 @@ def run_programbench(
     try:
         relay = EndpointRelay(
             base_url, bind_host,
-            key=key if key and key != "EMPTY" else None,
-            body_fields=body, name="programbench-relay",
+            key=key,
+            body_fields=body,
+            timeout_s=timeouts.relay_s,
+            client_timeout_suspect_s=timeouts.suspect_s(),
+            name="programbench-relay",
         ).start()
     except OSError as e:
         raise infra_required(
@@ -373,6 +471,10 @@ def run_programbench(
         "workers": max(1, int(concurrency or 1)),
         "step_limit": step_limit,
         "cost_limit": 0.0,
+        "temperature": temperature,
+        "enable_thinking": bool(enable_thinking),
+        "max_tokens": max_tokens,
+        "client_kwargs": swe_agentic.litellm_client_kwargs(timeouts),
         "tests_dataset": TESTS_DATASET,
         "tests_ref": TESTS_DATASET_REF,
         "eval_timeout": eval_timeout,

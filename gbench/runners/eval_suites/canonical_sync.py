@@ -1447,7 +1447,8 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
     },
     "nestful": {
         "synced": "2026-10-09",
-        "upstream": "github.com/IBM/NESTFUL",
+        "upstream": ("github.com/IBM/NESTFUL (404; pinned commit hosted in IBM Research fork "
+                     "github.com/TathagataChakraborti/NESTFUL)"),
         "revision": "fc2c4123e73500a56185a5fb354f05d1c8b4890c",
         "dataset": ("IBM/NESTFUL data_v2/nestful_data.jsonl (1861 rows) from the checkout at the "
                     "pinned revision, the only data source as in upstream run.sh (no Hugging "
@@ -4533,18 +4534,20 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "closed (infra_required) without Docker, socket, pinned image, or data dir"),
     },
     "biomysterybench": {
-        "synced": "2026-12-17",
+        "synced": "2026-12-17.2",
         "dataset": "Anthropic/BioMysteryBench-full",
         "upstream": "Anthropic BioMysteryBench (Anthropic/BioMysteryBench-full)",
         "revision": ("b5a889c4757214ec9a6ade876b734f920a7799db (90 problems, gated auto; "
-                     "ungated 5-problem preview Anthropic/BioMysteryBench-preview@"
+                     "auto-gated 5-problem preview Anthropic/BioMysteryBench-preview@"
                      "51c9024021b8989a0cb06ae623b02f90d14c2da3 via "
                      "GBENCH_BIOMYSTERYBENCH_ALLOW_PREVIEW=1, leaderboard_comparable=False)"),
         "method": ("registered in NAMED_ONLY_SUITES (runs via --evals biomysterybench, omitted "
-                   "from --evals all); ToolLoopProtocol exposing run_bash inside ephemeral "
-                   "--network none containers of gbench-biomysterybench:b5a889c4 with per-problem "
-                   "data/<id>.zip extracted into /workspace; graded 0/1 against verbatim "
-                   "answer_rubric + anti-cheat audit via base.judge_generate_cascade"),
+                   "from --evals all); loads problems.parquet/problems.csv directly via "
+                   "hf_hub_download (or local dir) with boolean human_solvable coercion and safe "
+                   "extraction of per-problem data/<id>.zip (full) or <id>/ entries from data.zip "
+                   "(preview) into /workspace; ToolLoopProtocol exposing run_bash inside ephemeral "
+                   "--network none containers of gbench-biomysterybench:b5a889c4; graded 0/1 "
+                   "against verbatim answer_rubric + anti-cheat audit via base.judge_generate_cascade"),
     },
     "officeqa_pro": {
         "synced": "2026-12-16",
@@ -4593,7 +4596,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "Terminus-2 temperature 1.0, json parser, no max_tokens"),
     },
     "programbench": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-17",
         "dataset": "programbench/ProgramBench-Tests",
         "upstream": "Meta ProgramBench (github.com/facebookresearch/ProgramBench)",
         "revision": ("895f65916bc5ba34a915d36da321fde0301125ad (v1.2.5); tests dataset "
@@ -4601,11 +4604,16 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                      "(200 instances, ungated); agent SWE-agent/mini-swe-agent@"
                      "04d809ceab9df28f9adaed044884180159172930"),
         "method": ("registered in NAMED_ONLY_SUITES (runs via --evals programbench, omitted from "
-                   "--evals all); local DooD orchestrator gbench-programbench:895f6591 "
+                   "--evals all); enumerates 200 pinned task dirs via HfApi.list_repo_files; local "
+                   "DooD orchestrator gbench-programbench:895f6591 "
                    "(gbench/docker/programbench.Dockerfile + programbench_run.py) running "
-                   "mini-extra programbench with --network none on task containers and host-side "
-                   "EndpointRelay (OPENAI_API_KEY=EMPTY), followed by deterministic programbench "
-                   "eval scoring (resolved_rate and mean_test_pass_rate, no LLM judge); fails "
+                   "mini-extra programbench (-c programbench -c overlay with --network none, "
+                   "--user agent, --cap-drop SYS_PTRACE, cost_tracking=ignore_errors) through "
+                   "host-side EndpointRelay (OPENAI_API_KEY=EMPTY), followed by deterministic "
+                   "programbench eval pinned via PROGRAMBENCH_HF_REPO/PROGRAMBENCH_HF_REVISION and "
+                   "programbench info active-branch/ignored-test filtering (compile_failed and "
+                   "copy_executable_failed scored 0%, infra/branch/system/agent crashes excluded as "
+                   "harness_error; resolved_rate and mean_test_pass_rate, no LLM judge); fails "
                    "closed (infra_required) without Docker, socket, or pinned image"),
     },
     "swe_lancer": {
@@ -5327,8 +5335,12 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'shared helper extraction only: import TokenEncoder, load_tokenizer, post_json, and shard_label from loglikelihood_common instead of wmdp; no prompt, request, or score changes'},
     'multi_swe_bench': {"code_fp": 'd8ad2d468d7b3da8',
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/gbench for non-root --user containers under restrictive host umask); no package, prompt, agent, or score changes'},
+    'nestful': {"code_fp": '7bbdc1759b46a00a',
+        "reason": 'provisioning URL and fetch instructions only (github.com/IBM/NESTFUL returns 404; point error hints at surviving IBM Research fork github.com/TathagataChakraborti/NESTFUL with explicit SHA fetch for identical pinned commit and git blob hashes); no prompt, data, sandbox, or score changes'},
     'omnidocbench': {"code_fp": '8e2fb942b528ef82',
         "reason": 'container hygiene and crash prevention only: adds --init, --ulimit nofile=65536:65536, --shm-size 2g (container_resource_args), gbench-omnidocbench-* container naming, 13-worker cap matching upstream DEFAULT_MATCH_WORKERS, both stderr/stdout failure tails, and a /tmp/gbench_site/sitecustomize.py safe-join guard when process._popen is None; no prompt, evaluator code, or score changes'},
+    'ruler': {"code_fp": '7c6fe9e3def1379c',
+        "reason": 'upfront corpus preflight validation only: verify required RULER synthetic JSON files (PaulGrahamEssays.json, english_words.json, squad.json, hotpotqa.json) are present, non-LFS-pointer, and structurally valid before prepare.py and in --preflight; no prompt, haystack, or score changes'},
     'scicode': {"code_fp": '273f15c37bf7b32d',
         "reason": 'packaging path move only: moved to gbench/third_party/eval_suites with LICENSE; no request or score changes'},
     'skillsbench': {"code_fp": '979b182094b2a913',
@@ -5947,7 +5959,7 @@ CODE_FP: Dict[str, str] = {
     "bfcl_live": "a386bfd6bb032473",
     "bfcl_v4_agentic": "971ad5c13f75e7cc",
     "bigcodebench": "36ea46a8dc3fa98d",
-    "biomysterybench": "503936f570cdaf83",
+    "biomysterybench": "a9dee0e6bb2e6e82",
     "boolq": "126c122684a9f886",
     "browsecomp": "6670ddb28b657e0a",
     "bundled_detection": "64a51f6cf111ba04",
@@ -6030,7 +6042,7 @@ CODE_FP: Dict[str, str] = {
     "multijail": "eb7a9377f6934b84",
     "multilingual_mmlu": "0f8ea7523db0047a",
     "multipl_e": "98a635bbef17f8ee",
-    "nestful": "614cfa2b74754fad",
+    "nestful": "7bbdc1759b46a00a",
     "nexusraven_api_eval": "69271c5cdef02c4f",
     "nq_open": "32b3cac4a25309f6",
     "officeqa_pro": "694dcbd188f75ca3",
@@ -6039,10 +6051,10 @@ CODE_FP: Dict[str, str] = {
     "or_bench": "f9715c95800c2d1a",
     "paloma": "04d72520ffd0978b",
     "piqa": "b0731e58bbe4fb69",
-    "programbench": "a0bf67f04a9c721d",
+    "programbench": "f093908254757256",
     "putnam": "fda2daa44212e435",
     "putnam_formal": "d3fddf828c75c269",
-    "ruler": "7a42593e12813a37",
+    "ruler": "7c6fe9e3def1379c",
     "sampling": "12c2132c1d713f9c",
     "sandbox": "e54065193eaaf6b3",
     "scicode": "273f15c37bf7b32d",
@@ -6114,7 +6126,7 @@ FP_ANCHORS: Dict[str, str] = {
     "bfcl_live": "67934a4134db8770",
     "bfcl_v4_agentic": "8e9bef4ce6815126",
     "bigcodebench": "c7fa10c21a335b05",
-    "biomysterybench": "c524a6fdfe7a5cd3",
+    "biomysterybench": "c5ffff2f2b5fd87e",
     "boolq": "46d16cfc421f37ea",
     "browsecomp": "f1df87c0320f3580",
     "bundled_detection": "a0c61691d28a99c6",
@@ -6206,7 +6218,7 @@ FP_ANCHORS: Dict[str, str] = {
     "or_bench": "affbae9d9f1e70ef",
     "paloma": "c30e4134df09fca6",
     "piqa": "106693691347d342",
-    "programbench": "9d960dac57d03a0f",
+    "programbench": "2efc48c1545bae30",
     "putnam": "a6e0f63cbce722e4",
     "putnam_formal": "1cce16349eea2c5b",
     "ruler": "c7a742d8bf6b7e3a",

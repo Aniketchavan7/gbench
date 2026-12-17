@@ -71,7 +71,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .base import (DEFAULT_MIN_OUTPUT_TOKENS, SUITE_MIN_OUTPUT_TOKENS, clamp_to_context,
                    effective_chat_template_kwargs, gbench_cache_dir, get_run_knob, run_eval_suite,
@@ -169,8 +169,9 @@ def _ruler_dir() -> str:
     d = prereqs_path("RULER", (os.environ.get(_ENV) or "").strip()) or ""
     hint = (f"Set {_ENV} to an NVIDIA/RULER checkout at the pinned commit:\n"
             "  git clone https://github.com/NVIDIA/RULER   (needs git-lfs for its *.json data)\n"
-            f"  git -C RULER checkout {_RULER_REVISION}\n"
-            "  run its scripts/data/synthetic/json/{download_paulgraham_essay.py,download_qa_dataset.sh}\n"
+            f"  git -C RULER checkout {_RULER_REVISION} && git -C RULER lfs pull\n"
+            "  (cd RULER/scripts/data/synthetic/json && python download_paulgraham_essay.py"
+            " && bash download_qa_dataset.sh)\n"
             f"  export {_ENV}=<path>/RULER")
     if not d or not os.path.isfile(os.path.join(d, "scripts", "data", "prepare.py")):
         raise infra_required("ruler", f"RULER checkout not found ({_ENV}={d!r}). {hint}", DOCS_URL)
@@ -206,6 +207,118 @@ def _verify_revision(ruler_dir: str) -> str:
             f"({(dirty.stdout or dirty.stderr or '').strip()[:300]}); restore them "
             f"(git -C {ruler_dir} checkout -- .) so the pinned generators run unmodified.",
             DOCS_URL)
+    return rev
+
+
+#: Exact source JSON files read by RULER's synthetic generators under `scripts/data/synthetic/json/`
+#: (verified against NVIDIA/RULER @ db43f92ff634bbce1c33d1fb15858aec4bba509a synthetic.yaml).
+_TASK_DATA_FILES: Dict[str, Tuple[str, ...]] = {
+    "niah_single_2": ("PaulGrahamEssays.json",),
+    "niah_single_3": ("PaulGrahamEssays.json",),
+    "niah_multikey_1": ("PaulGrahamEssays.json",),
+    "niah_multivalue": ("PaulGrahamEssays.json",),
+    "niah_multiquery": ("PaulGrahamEssays.json",),
+    "cwe": ("english_words.json",),
+    "qa_1": ("squad.json",),
+    "qa_2": ("hotpotqa.json",),
+}
+_LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+
+
+def _valid_ruler_json_shape(filename: str, obj: Any) -> bool:
+    if filename == "PaulGrahamEssays.json":
+        return isinstance(obj, dict) and isinstance(obj.get("text"), str) and bool(obj["text"].strip())
+    if filename == "english_words.json":
+        return isinstance(obj, dict) and len(obj) > 0
+    if filename == "squad.json":
+        return isinstance(obj, dict) and isinstance(obj.get("data"), list) and len(obj["data"]) > 0
+    if filename == "hotpotqa.json":
+        return isinstance(obj, list) and len(obj) > 0
+    return bool(obj)
+
+
+def _verify_ruler_data_files(ruler_dir: str, tasks: Optional[Sequence[str]] = None) -> None:
+    """Fail closed upfront when RULER's synthetic corpus JSON files are missing, LFS pointers, or corrupt."""
+    task_list = list(_TASKS) if tasks is None else list(tasks)
+    needed: List[str] = []
+    for t in task_list:
+        for fn in _TASK_DATA_FILES.get(t, ()):
+            if fn not in needed:
+                needed.append(fn)
+    if not needed:
+        return
+    json_dir = Path(ruler_dir) / "scripts" / "data" / "synthetic" / "json"
+    problems: List[str] = []
+    need_lfs = False
+    need_pg = False
+    need_qa = False
+    for fn in needed:
+        path = json_dir / fn
+        if not path.is_file() or path.stat().st_size == 0:
+            problems.append(f"{fn} (missing or empty)")
+            if fn == "english_words.json":
+                need_lfs = True
+            elif fn == "PaulGrahamEssays.json":
+                need_pg = True
+            else:
+                need_qa = True
+            continue
+        try:
+            with path.open("rb") as fh:
+                head = fh.read(len(_LFS_POINTER_PREFIX) + 16)
+        except OSError as e:
+            problems.append(f"{fn} (unreadable: {e})")
+            continue
+        if head.startswith(_LFS_POINTER_PREFIX):
+            problems.append(f"{fn} (unpulled git-lfs pointer)")
+            need_lfs = True
+            continue
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                obj = json.load(fh)
+        except (OSError, ValueError) as e:
+            problems.append(f"{fn} (invalid JSON: {type(e).__name__})")
+            if fn == "english_words.json":
+                need_lfs = True
+            elif fn == "PaulGrahamEssays.json":
+                need_pg = True
+            else:
+                need_qa = True
+            continue
+        if not _valid_ruler_json_shape(fn, obj):
+            problems.append(f"{fn} (empty or malformed corpus)")
+            if fn == "english_words.json":
+                need_lfs = True
+            elif fn == "PaulGrahamEssays.json":
+                need_pg = True
+            else:
+                need_qa = True
+
+    if not problems:
+        return
+    steps: List[str] = []
+    if need_lfs:
+        steps.append(f"git -C {ruler_dir} lfs pull")
+    dl_cmds: List[str] = []
+    if need_pg:
+        dl_cmds.append("python download_paulgraham_essay.py")
+    if need_qa:
+        dl_cmds.append("bash download_qa_dataset.sh")
+    if dl_cmds:
+        steps.append(f"(cd {json_dir} && {' && '.join(dl_cmds)})")
+    remedy = "; then ".join(steps) if steps else f"provision {json_dir}"
+    raise infra_required(
+        "ruler",
+        f"RULER corpus file(s) under {json_dir} are not ready: {', '.join(problems)}. "
+        f"Provision them before running: {remedy}.",
+        DOCS_URL,
+    )
+
+
+def _verify_checkout(ruler_dir: str) -> str:
+    """Verify both pinned git revision and required corpus files (used by --preflight)."""
+    rev = _verify_revision(ruler_dir)
+    _verify_ruler_data_files(ruler_dir)
     return rev
 
 
@@ -410,16 +523,20 @@ def run_ruler(model_name: str, base_url: str, concurrency: int,
     tokenizer = kwargs.get("tokenizer") or os.environ.get("GBENCH_RULER_TOKENIZER") or model_name
     lengths = _lengths()
     num_samples = int(os.environ.get("GBENCH_RULER_NUM_SAMPLES", "500"))
-    _require_context(base_url, max(lengths))
-    # Rendered with the run's thinking flag, as the server will render it for every request.
-    chat_template, template_tokens = _served_chat_template(tokenizer, enable_thinking)
-
     # --eval-limit N is N samples for the suite, dealt over the task@band cells
     # (sampling.allocate_limit); a cell dealt 0 is neither generated nor run, and a cell's share
     # is a seeded random draw of its rows. No limit: every row of every cell.
     limit = kwargs.get("limit")
     cells = [f"{task}@{_band_label(band)}" for band in lengths for task in _TASKS]
     shares = allocate_limit(limit, cells, available={c: num_samples for c in cells}, seed="ruler")
+    selected_tasks = [
+        task for task in _TASKS
+        if any(shares[f"{task}@{_band_label(band)}"] != 0 for band in lengths)
+    ]
+    _verify_ruler_data_files(ruler_dir, selected_tasks)
+    _require_context(base_url, max(lengths))
+    # Rendered with the run's thinking flag, as the server will render it for every request.
+    chat_template, template_tokens = _served_chat_template(tokenizer, enable_thinking)
     samples: List[Tuple[List[Dict[str, Any]], str, Dict[str, Any]]] = []
     for band in lengths:
         for task in _TASKS:

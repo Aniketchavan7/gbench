@@ -37,7 +37,7 @@ under `--evals all` until access is granted.
 | `cais/hle-diamond` | `hle_diamond` | mit | Gated access; Diamond subset of Humanity's Last Exam. |
 | `gaia-benchmark/GAIA` | `gaia` | none declared | Gated; treat as all-rights-reserved (see below). The suite downloads 2023/validation, and with GBENCH_GAIA_SPLIT=test also 2023/test (gated; answers hidden). |
 | `jonathan-roberts1/zerobench` | `zerobench` | see upstream card | Gated HF dataset; missing/unauthorized credentials fail closed (`infra_required`). |
-| `Anthropic/BioMysteryBench-full` | `biomysterybench` | see upstream card | Gated (`auto`) full split; `Anthropic/BioMysteryBench-preview` (5 tasks) is ungated. Named-only. |
+| `Anthropic/BioMysteryBench-full` | `biomysterybench` | see upstream card | Gated (`auto`) full split; `Anthropic/BioMysteryBench-preview` (5 tasks) is also auto-gated. Named-only. |
 | `datacurve/deep-swe` | `deepswe` | see upstream card | Gated (`auto`) 113 Harbor-format tasks. Named-only. |
 | `databricks/officeqa` | `officeqa_pro` | see upstream card | Gated (`auto`) dataset (or local CSV via `GBENCH_OFFICEQA_DATASET_CSV`). Named-only. |
 | `surgeai/Chartography-v1.1` | `chartography` | private / restricted | Private Harbor dataset; named-only. |
@@ -114,7 +114,7 @@ attribution (and share-alike for cc-by-sa / gfdl); comply with each license's no
 | `THUDM/ComplexFuncBench` @5dc7739343f8c87aee465931ba66db13a0fb5dd4 (`ComplexFuncBench.jsonl`, sha256-checked at load; the Hub now redirects the repository to `zai-org/ComplexFuncBench`) | `complexfuncbench` | apache-2.0 (Hub license tag) |
 | GitHub `ShishirPatil/gorilla` @6ea5797: `berkeley-function-call-leaderboard/bfcl_eval/data` (downloaded from raw.githubusercontent.com, cached under `$GBENCH_CACHE_DIR/bfcl_data/<commit>/`; the multi-turn and agentic files are read from bfcl-eval 2026.3.23 in the local image gbench-bfcl:2026.3.23) and `gorilla/eval/eval-data/questions/*_{0_shot,bm25,gpt_index,oracle}.jsonl` | `bfcl`, `bfcl_live`, `bfcl_v4_agentic`, `gorilla_apibench` | apache-2.0 (repo LICENSE) |
 | Hugging Face `sentence-transformers/all-MiniLM-L6-v2` @1110a243fdf4706b3f48f1d95db1a4f5529b4d41 (memory_vector encoder downloaded into the locally built gbench-bfcl image) | `bfcl`, `bfcl_v4_agentic` | apache-2.0 (HF model card) |
-| GitHub `IBM/NESTFUL` @fc2c4123: `data_v2/nestful_data.jsonl` | `nestful` | apache-2.0 (repo LICENSE) |
+| GitHub `IBM/NESTFUL` @fc2c4123 (now 404; pinned commit fetched from `TathagataChakraborti/NESTFUL` @fc2c4123): `data_v2/nestful_data.jsonl` | `nestful` | apache-2.0 (repo LICENSE) |
 | GitHub `fchollet/ARC-AGI` @399030444e0ab0cc8b4e199870fb20b863846f34: `data/evaluation` (fetched at run time from codeload.github.com, verified against git tree 4a19f832, cached, not redistributed) | `arc_agi` | apache-2.0 (repo LICENSE) |
 | GitHub `arcprize/ARC-AGI-2` @f3283f727488ad98fe575ea6a5ac981e4a188e49: `data/evaluation/*.json` | `arc_agi_2` | apache-2.0 (repo LICENSE) |
 | GitHub `trishullab/PutnamBench` @97b5e945: `lean4/src` (downloaded as the commit tarball, cached under `$GBENCH_CACHE_DIR/putnambench/<commit>/`, git-tree-checked) | `putnam_formal` | apache-2.0 (lean4/LICENSE) |

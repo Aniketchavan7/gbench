@@ -144,9 +144,9 @@ hard-errors instead (see the pre-send context check above).
   cd RULER
   git checkout db43f92ff634bbce1c33d1fb15858aec4bba509a
   git lfs pull                           # fetch english_words.json (and other *.json blobs)
-  # corpora for niah + qa tasks (written as untracked files, which the revision check allows):
-  python scripts/data/synthetic/json/download_paulgraham_essay.py
-  bash   scripts/data/synthetic/json/download_qa_dataset.sh
+  # corpora for niah + qa tasks (must run inside scripts/data/synthetic/json;
+  # writes untracked PaulGrahamEssays.json, squad.json, hotpotqa.json, which the revision check allows):
+  (cd scripts/data/synthetic/json && python download_paulgraham_essay.py && bash download_qa_dataset.sh)
   export GBENCH_RULER_DIR=$PWD
   ```
 - `git` on `PATH` (the revision check runs it).

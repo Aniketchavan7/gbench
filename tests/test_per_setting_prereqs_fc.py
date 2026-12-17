@@ -258,7 +258,8 @@ def test_nestful_no_data_anywhere_names_the_checkout(monkeypatch):
     text = str(e.value)
     assert "[INFRA REQUIRED] nestful cannot run" in text
     assert N._FUNC_DIR_ENV in text and "GBENCH_PREREQS_DIR" in text
-    assert "github.com/IBM/NESTFUL" in text and N.NESTFUL_COMMIT in text
+    assert "github.com/TathagataChakraborti/NESTFUL" in text and "fetch" in text and N.NESTFUL_COMMIT in text
+    assert "github.com/IBM/NESTFUL" not in text
     assert "huggingface" not in text.lower() and "ibm-research" not in text
 
 

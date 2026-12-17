@@ -45,6 +45,8 @@ RUN python3 -m venv /opt/programbench/.venv \
     && /opt/programbench/.venv/bin/pip freeze --all | LC_ALL=C sort > /opt/programbench/pip-freeze.txt
 
 COPY programbench_run.py /opt/gbench/programbench_run.py
+RUN chmod -R a+rX,go-w /opt/gbench \
+    && su -s /bin/sh nobody -c "test -r /opt/gbench/programbench_run.py"
 
 LABEL org.gbench.programbench_commit="${PROGRAMBENCH_COMMIT}" \
       org.gbench.programbench_mini_swe_agent="${MINI_SWE_AGENT_COMMIT}" \

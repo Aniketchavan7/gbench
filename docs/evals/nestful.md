@@ -1,6 +1,8 @@
 # nestful
 
-NESTFUL (IBM, [IBM/NESTFUL](https://github.com/IBM/NESTFUL)): nested function calling, where the
+NESTFUL (IBM; original `IBM/NESTFUL` now returns 404, pinned commit hosted in the surviving IBM
+Research fork network [TathagataChakraborti/NESTFUL](https://github.com/TathagataChakraborti/NESTFUL)):
+nested function calling, where the
 output of one call feeds the arguments of the next. The model must write the whole sequence of
 calls for a question, referencing earlier outputs as `$<label>.<field>$`. gbench runs IBM's own
 pipeline (`src/eval.py` -> `src/instruct_data_prep.py` -> `src/scorer.py`) with its DeepSeek
@@ -192,10 +194,14 @@ compares by value and type). `dataset_source` (`checkout`) and `dataset_revision
 1. A running OpenAI-compatible `/v1` endpoint.
 2. An IBM/NESTFUL checkout at the pinned commit, the only data source, with
    `GBENCH_NESTFUL_FUNC_DIR` pointing at its `data_v2/executable_functions` directory (the dataset
-   is read from `data_v2/nestful_data.jsonl` next to it):
+   is read from `data_v2/nestful_data.jsonl` next to it). Because `github.com/IBM/NESTFUL` now
+   returns 404 and the surviving fork's `main` branch diverged before the pinned commit, fetch the
+   pinned commit explicitly by SHA:
    ```bash
-   git clone https://github.com/IBM/NESTFUL.git
-   git -C NESTFUL checkout fc2c4123e73500a56185a5fb354f05d1c8b4890c
+   git init NESTFUL
+   git -C NESTFUL remote add origin https://github.com/TathagataChakraborti/NESTFUL.git
+   git -C NESTFUL fetch --depth 1 origin fc2c4123e73500a56185a5fb354f05d1c8b4890c
+   git -C NESTFUL checkout FETCH_HEAD
    export GBENCH_NESTFUL_FUNC_DIR=$PWD/NESTFUL/data_v2/executable_functions
    ```
    With `GBENCH_PREREQS_DIR` set, `$GBENCH_PREREQS_DIR/NESTFUL/data_v2/executable_functions` (and
