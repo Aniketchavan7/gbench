@@ -42,7 +42,7 @@ from .audio_common import (
 )
 from .base import OfficialSampling, apply_shard, is_scored, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
-from .sampling import allocate_limit, presharded_for_base, stratified_sample
+from .sampling import allocate_limit, parse_shard, presharded_for_base, stratified_sample
 
 logger = logging.getLogger(__name__)
 
@@ -74,51 +74,81 @@ def _selected_langs() -> List[str]:
     raw = os.environ.get("GBENCH_FLEURS_LANGS", "").strip()
     if not raw:
         return list(DEFAULT_FLEURS_LANGS)
-    langs = [x.strip().lower() for x in raw.split(",") if x.strip()]
+    langs = list(dict.fromkeys(x.strip().lower() for x in raw.split(",") if x.strip()))
     return langs or list(DEFAULT_FLEURS_LANGS)
+
+
+def _load_fleurs_lang_rows(lang: str) -> List[Dict[str, Any]]:
+    from datasets import Audio, load_dataset
+
+    ds = load_dataset(DATASET_ID, lang, split="test")
+    ds = ds.cast_column("audio", Audio(decode=False))
+    rows: List[Dict[str, Any]] = []
+    for idx, item in enumerate(ds):
+        text = str(item.get("raw_transcription") or item.get("transcription") or "").strip()
+        if not text:
+            continue
+        rows.append({
+            "row_idx": idx,
+            "lang": lang,
+            "sample_id": str(item.get("id") or f"{lang}_{idx}"),
+            "text": text,
+            "audio": item["audio"],
+        })
+    return rows
 
 
 def _load_fleurs_samples(
     limit: Optional[int] = None,
 ) -> Tuple[List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]], Dict[str, int]]:
-    from datasets import Audio, load_dataset
-
     langs = _selected_langs()
-    by_lang: Dict[str, List[Dict[str, Any]]] = {}
-    for lang in langs:
-        ds = load_dataset(DATASET_ID, lang, split="test")
-        ds = ds.cast_column("audio", Audio(decode=False))
-        rows: List[Dict[str, Any]] = []
-        for idx, item in enumerate(ds):
-            text = str(item.get("raw_transcription") or item.get("transcription") or "").strip()
-            if not text:
-                continue
-            rows.append({
-                "row_idx": idx,
-                "lang": lang,
-                "sample_id": str(item.get("id") or f"{lang}_{idx}"),
-                "text": text,
-                "audio": item["audio"],
-            })
-        by_lang[lang] = rows
+    limited = limit is not None and limit > 0
+    sharded_by_lang: Dict[str, List[Dict[str, Any]]] = {}
 
-    if limit is not None and limit > 0:
-        shares = allocate_limit(
-            limit,
-            langs,
-            available={k: len(v) for k, v in by_lang.items()},
-            seed="fleurs_asr",
-        )
+    if limited:
+        # Phase 1: pre-allocate without downloading zero-share languages; fall back to
+        # full available counts only if any selected language fell short after sharding.
+        pre_shares = allocate_limit(limit, langs, seed="fleurs_asr")
+        active_langs = [lang for lang in langs if (pre_shares.get(lang) or 0) > 0]
+        for lang in active_langs:
+            sharded_by_lang[lang], _ = apply_shard(
+                _load_fleurs_lang_rows(lang), eval_name=f"fleurs_asr:{lang}"
+            )
+        if all(len(sharded_by_lang[lang]) >= int(pre_shares[lang] or 0) for lang in active_langs):
+            shares = pre_shares
+            for lang in langs:
+                sharded_by_lang.setdefault(lang, [])
+        else:
+            for lang in langs:
+                if lang not in sharded_by_lang:
+                    sharded_by_lang[lang], _ = apply_shard(
+                        _load_fleurs_lang_rows(lang), eval_name=f"fleurs_asr:{lang}"
+                    )
+            shares = allocate_limit(
+                limit,
+                langs,
+                available={k: len(v) for k, v in sharded_by_lang.items()},
+                seed="fleurs_asr",
+            )
     else:
-        shares = {k: len(v) for k, v in by_lang.items()}
+        for lang in langs:
+            sharded_by_lang[lang], _ = apply_shard(
+                _load_fleurs_lang_rows(lang), eval_name=f"fleurs_asr:{lang}"
+            )
+        shares = {lang: None for lang in langs}
 
     samples: List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]] = []
     per_setting: Dict[str, int] = {}
     for lang in langs:
-        rows, _ = apply_shard(by_lang[lang], eval_name=f"fleurs_asr:{lang}")
+        rows = sharded_by_lang[lang]
         take = shares.get(lang)
-        if limit is not None and take is not None and take < len(rows):
-            rows = stratified_sample(rows, take, key_fn=lambda r: r["lang"], seed=f"fleurs_{lang}")
+        if limited:
+            if not take:
+                # 0 share: never call stratified_sample(..., 0) where 0 means "no limit".
+                per_setting[lang] = 0
+                continue
+            if take < len(rows):
+                rows = stratified_sample(rows, take, key_fn=lambda r: r["lang"], seed=f"fleurs_{lang}")
         per_setting[lang] = len(rows)
         prompt_text = (
             f"Transcribe the spoken audio in language code '{lang}' verbatim. "
@@ -180,7 +210,7 @@ def run_fleurs_asr(
             metric="wer_cer_pct",
         )
 
-    if not samples:
+    if not samples and not parse_shard(os.environ.get("GBENCH_SHARD")):
         return audio_infra_required_result(
             "fleurs_asr",
             PILLAR,
@@ -194,7 +224,7 @@ def run_fleurs_asr(
         limit,
         len(samples),
         per_setting=per_setting,
-        attempts=base_attempts(kwargs),
+        attempts=base_attempts(),
         unit="generations",
     )
     res = run_eval_suite(

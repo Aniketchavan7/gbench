@@ -25,6 +25,7 @@ Sampling: follows gbench's temperature policy (override globally with --temperat
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from .audio_common import (
@@ -37,7 +38,7 @@ from .audio_common import (
 )
 from .base import OfficialSampling, apply_shard, is_scored, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
-from .sampling import allocate_limit, presharded_for_base, stratified_sample
+from .sampling import allocate_limit, parse_shard, presharded_for_base, stratified_sample
 
 logger = logging.getLogger(__name__)
 
@@ -59,43 +60,78 @@ TRANSCRIBE_PROMPT = (
 )
 
 
+def _load_librispeech_split_rows(cfg_name: str) -> List[Dict[str, Any]]:
+    from datasets import Audio, load_dataset
+
+    ds = load_dataset(DATASET_ID, cfg_name, split="test")
+    ds = ds.cast_column("audio", Audio(decode=False))
+    rows: List[Dict[str, Any]] = []
+    for idx, item in enumerate(ds):
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        rows.append({
+            "row_idx": idx,
+            "split": cfg_name,
+            "sample_id": str(item.get("id") or f"{cfg_name}_{idx}"),
+            "text": text,
+            "audio": item["audio"],
+        })
+    return rows
+
+
 def _load_librispeech_samples(
     limit: Optional[int] = None,
 ) -> Tuple[List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]], Dict[str, int]]:
-    from datasets import Audio, load_dataset
+    splits = list(SPLITS)
+    limited = limit is not None and limit > 0
+    sharded_by_split: Dict[str, List[Dict[str, Any]]] = {}
 
-    by_split: Dict[str, List[Dict[str, Any]]] = {}
-    for cfg_name in SPLITS:
-        ds = load_dataset(DATASET_ID, cfg_name, split="test")
-        ds = ds.cast_column("audio", Audio(decode=False))
-        rows: List[Dict[str, Any]] = []
-        for idx, item in enumerate(ds):
-            text = str(item.get("text") or "").strip()
-            if not text:
-                continue
-            rows.append({
-                "row_idx": idx,
-                "split": cfg_name,
-                "sample_id": str(item.get("id") or f"{cfg_name}_{idx}"),
-                "text": text,
-                "audio": item["audio"],
-            })
-        by_split[cfg_name] = rows
-
-    if limit is not None and limit > 0:
-        counts = {k: len(v) for k, v in by_split.items()}
-        shares = allocate_limit(limit, list(SPLITS), available=counts, seed="librispeech_asr")
+    if limited:
+        # Phase 1: pre-allocate without downloading zero-share splits; fall back to
+        # full available counts only if any selected split fell short after sharding.
+        pre_shares = allocate_limit(limit, splits, seed="librispeech_asr")
+        active_splits = [sp for sp in splits if (pre_shares.get(sp) or 0) > 0]
+        for cfg_name in active_splits:
+            sharded_by_split[cfg_name], _ = apply_shard(
+                _load_librispeech_split_rows(cfg_name), eval_name=f"librispeech_asr:{cfg_name}"
+            )
+        if all(len(sharded_by_split[sp]) >= int(pre_shares[sp] or 0) for sp in active_splits):
+            shares = pre_shares
+            for cfg_name in splits:
+                sharded_by_split.setdefault(cfg_name, [])
+        else:
+            for cfg_name in splits:
+                if cfg_name not in sharded_by_split:
+                    sharded_by_split[cfg_name], _ = apply_shard(
+                        _load_librispeech_split_rows(cfg_name),
+                        eval_name=f"librispeech_asr:{cfg_name}",
+                    )
+            shares = allocate_limit(
+                limit,
+                splits,
+                available={k: len(v) for k, v in sharded_by_split.items()},
+                seed="librispeech_asr",
+            )
     else:
-        shares = {k: len(v) for k, v in by_split.items()}
+        for cfg_name in splits:
+            sharded_by_split[cfg_name], _ = apply_shard(
+                _load_librispeech_split_rows(cfg_name), eval_name=f"librispeech_asr:{cfg_name}"
+            )
+        shares = {cfg_name: None for cfg_name in splits}
 
     samples: List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]] = []
     per_setting: Dict[str, int] = {}
-    for cfg_name in SPLITS:
-        rows = by_split[cfg_name]
-        rows, _ = apply_shard(rows, eval_name=f"librispeech_asr:{cfg_name}")
+    for cfg_name in splits:
+        rows = sharded_by_split[cfg_name]
         take = shares.get(cfg_name)
-        if limit is not None and take is not None and take < len(rows):
-            rows = stratified_sample(rows, take, key_fn=lambda r: r["split"], seed=f"libri_{cfg_name}")
+        if limited:
+            if not take:
+                # 0 share: never call stratified_sample(..., 0) where 0 means "no limit".
+                per_setting[f"test_{cfg_name}"] = 0
+                continue
+            if take < len(rows):
+                rows = stratified_sample(rows, take, key_fn=lambda r: r["split"], seed=f"libri_{cfg_name}")
         per_setting[f"test_{cfg_name}"] = len(rows)
         for row in rows:
             part = audio_input_part(row["audio"])
@@ -154,7 +190,7 @@ def run_librispeech_asr(
             metric="wer_pct",
         )
 
-    if not samples:
+    if not samples and not parse_shard(os.environ.get("GBENCH_SHARD")):
         return audio_infra_required_result(
             "librispeech_asr",
             PILLAR,
@@ -168,7 +204,7 @@ def run_librispeech_asr(
         limit,
         len(samples),
         per_setting=per_setting,
-        attempts=base_attempts(kwargs),
+        attempts=base_attempts(),
         unit="generations",
     )
     res = run_eval_suite(

@@ -24,10 +24,13 @@ either a managed vLLM server or an existing remote OpenAI-compatible endpoint.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
 import random
+import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -48,9 +51,19 @@ from ..analysis.perf_method import (
     per_token_tpot_ms,
     specdec_metrics_from_deltas,
 )
-from ..core.config import BenchmarkConfig, normalize_endpoint, resolve_server_port
+from ..core.config import (
+    BenchmarkConfig,
+    cuda_visible_devices_env,
+    normalize_endpoint,
+    resolve_server_port,
+    server_startup_timeout,
+    tokenizer_trust_remote_code,
+)
 from ..core.models import ModelConfig
 from ..utils import endpoint as _endpoint
+from ..utils import process_groups as _process_groups
+from ..utils.dependency_checks import vllm_cli
+from ..utils.log_manager import write_redacted_json
 
 logger = logging.getLogger(__name__)
 
@@ -356,8 +369,11 @@ async def _run_streaming_turn(
     max_tokens: int,
     temperature: float,
     headers: Dict[str, str],
+    thinking: bool = False,
 ) -> Dict[str, Any]:
     """Send one streaming chat completion request and measure TTFT, TPOT, and tokens."""
+    from .eval_suites.base import effective_chat_template_kwargs
+
     payload: Dict[str, Any] = {
         "model": model_id,
         "messages": messages,
@@ -365,6 +381,7 @@ async def _run_streaming_turn(
         "temperature": float(temperature),
         "stream": True,
         "stream_options": {"include_usage": True},
+        "chat_template_kwargs": effective_chat_template_kwargs(None, bool(thinking)),
     }
     t_start = time.perf_counter()
     t_first: Optional[float] = None
@@ -432,6 +449,7 @@ async def _run_conversation(
     max_tokens: int,
     temperature: float,
     headers: Dict[str, str],
+    thinking: bool = False,
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """Run all turns of one conversation sequentially under a concurrency semaphore."""
     async with semaphore:
@@ -447,6 +465,7 @@ async def _run_conversation(
                 max_tokens=max_tokens,
                 temperature=temperature,
                 headers=headers,
+                thinking=thinking,
             )
             messages.append({"role": "assistant", "content": rec["reply"]})
             rec["item_id"] = item.item_id
@@ -507,36 +526,428 @@ def compute_specdec_speedup(
     }
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_VLLM_LOG_PREFIX_RE = re.compile(
+    r"^(?:\([^)]+\bpid=\d+\) )?"
+    r"(?:(?:DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\s+"
+    r"\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+\[[^\]]+\] )?"
+)
+_EXC_LINE_RE = re.compile(
+    r"^[A-Za-z_][\w.]*(?:Error|Exception|ExceptionGroup|Exit|Interrupt|Warning|Fault)\b(?::|\s*$)"
+)
+_WRAPPER_EXC_MARKERS = (
+    "Engine core initialization failed. See root cause above.",
+    "Frontend process failed during engine core initialization.",
+)
+_NOISE_LINE_MARKERS = (
+    "multiprocessing.resource_tracker",
+    "leaked semaphore",
+    "Destroying process group",
+    "Shutting down",
+    "Application shutdown",
+    "Waiting for application shutdown",
+)
+_HIGH_SIGNAL_RE = re.compile(
+    r"\b(?:ERROR|CRITICAL|FATAL|CUDA error|NCCL|OutOfMemory|Segmentation fault|"
+    r"Aborted|terminate called|unrecognized arguments|usage:)\b|^\s*error:",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_log_text(raw: str) -> List[str]:
+    """Strip ANSI escapes and collapse carriage-return progress overwrites."""
+    cleaned = _ANSI_RE.sub("", raw or "").replace("\r\n", "\n")
+    out: List[str] = []
+    for line in cleaned.split("\n"):
+        if "\r" in line:
+            parts = [p for p in line.split("\r") if p.strip()]
+            line = parts[-1] if parts else ""
+        out.append(line)
+    return out
+
+
+def _strip_vllm_prefix(line: str) -> str:
+    return _VLLM_LOG_PREFIX_RE.sub("", line, count=1)
+
+
+def _is_noise_line(line: str) -> bool:
+    body = _strip_vllm_prefix(line).strip()
+    if not body:
+        return True
+    if any(m in body for m in _NOISE_LINE_MARKERS):
+        return True
+    if "%|" in body and ("it/s" in body or "B/s" in body):
+        return True
+    return False
+
+
+def _fit_excerpt(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    head_len = min(800, max_chars // 4)
+    tail_len = max(200, max_chars - head_len - 48)
+    omitted = len(text) - head_len - tail_len
+    return f"{text[:head_len]}\n... [truncated {omitted} chars] ...\n{text[-tail_len:]}"
+
+
+def _format_rc(returncode: Optional[int]) -> str:
+    if returncode is None:
+        return "rc=None"
+    if returncode < 0:
+        sig_num = -returncode
+        try:
+            sig_name = signal.Signals(sig_num).name
+        except ValueError:
+            sig_name = f"SIG{sig_num}"
+        extra = ", possibly OOM-killed" if sig_num == int(signal.SIGKILL) else ""
+        return f"rc={returncode} ({sig_name}{extra})"
+    return f"rc={returncode}"
+
+
+def extract_vllm_crash_summary(log_text: str, *, max_chars: int = 4000) -> str:
+    """Extract the root-cause traceback or high-signal error from a vLLM server log.
+
+    Handles vLLM V1's ``NewLineFormatter`` per-line log prefixes on ``EngineCore``
+    tracebacks and skips the trailing ``Engine core initialization failed. See root
+    cause above.`` wrapper traceback when an upstream root-cause traceback is present.
+    """
+    from ..utils.redaction import redact_text
+
+    lines = _sanitize_log_text(log_text)
+    if not any(ln.strip() for ln in lines):
+        return "(no server output captured)"
+
+    blocks: List[Tuple[int, int, List[str], bool]] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        body = _strip_vllm_prefix(lines[i]).strip()
+        if body == "Traceback (most recent call last):":
+            start = i
+            ctx_start = start
+            for back in range(1, 3):
+                idx = start - back
+                if idx < 0:
+                    break
+                prev = lines[idx]
+                prev_body = _strip_vllm_prefix(prev).strip()
+                if prev_body and (
+                    "ERROR" in prev
+                    or "CRITICAL" in prev
+                    or prev_body.startswith("Process ")
+                    or "failed to start" in prev_body.lower()
+                ):
+                    ctx_start = idx
+                else:
+                    break
+            j = i + 1
+            seen_exc = False
+            while j < n:
+                raw_ln = lines[j]
+                b = _strip_vllm_prefix(raw_ln)
+                bs = b.strip()
+                if not bs:
+                    if seen_exc:
+                        break
+                    j += 1
+                    continue
+                if bs == "Traceback (most recent call last):" or bs.startswith(
+                    ("During handling of the above exception", "The above exception was the direct cause")
+                ):
+                    seen_exc = False
+                    j += 1
+                    continue
+                if b.startswith((" ", "\t")) or bs.startswith(("File ", "~", "^")):
+                    j += 1
+                    continue
+                if _EXC_LINE_RE.match(bs) or "ValidationError" in bs:
+                    seen_exc = True
+                    j += 1
+                    while j < n:
+                        nb = _strip_vllm_prefix(lines[j])
+                        nbs = nb.strip()
+                        if not nbs:
+                            break
+                        if nbs.startswith(
+                            ("During handling of the above exception", "The above exception was the direct cause")
+                        ):
+                            seen_exc = False
+                            break
+                        if (
+                            nb.startswith((" ", "\t"))
+                            or "For further information visit" in nbs
+                            or nbs.startswith("type=")
+                        ):
+                            j += 1
+                            continue
+                        break
+                    if seen_exc:
+                        k = j
+                        while k < n and not _strip_vllm_prefix(lines[k]).strip():
+                            k += 1
+                        if k < n and _strip_vllm_prefix(lines[k]).strip().startswith(
+                            ("During handling of the above exception", "The above exception was the direct cause")
+                        ):
+                            j = k
+                            seen_exc = False
+                            continue
+                        break
+                    continue
+                if seen_exc or any(tok in raw_ln for tok in (" INFO ", " WARNING ", " DEBUG ")):
+                    break
+                j += 1
+
+            block_lines = lines[ctx_start:j]
+            block_text = "\n".join(block_lines)
+            is_wrapper = any(m in block_text for m in _WRAPPER_EXC_MARKERS)
+            blocks.append((ctx_start, j, block_lines, is_wrapper))
+            i = max(i + 1, j)
+        else:
+            i += 1
+
+    if blocks:
+        non_wrapper = [b for b in blocks if not b[3]]
+        if non_wrapper:
+            chosen = "\n".join(non_wrapper[-1][2])
+            return redact_text(_fit_excerpt(chosen, max_chars))
+        wrap_start, _, wrap_lines, _ = blocks[-1]
+        pre_errors = [
+            ln
+            for ln in lines[:wrap_start]
+            if not _is_noise_line(ln) and _HIGH_SIGNAL_RE.search(_strip_vllm_prefix(ln))
+        ][-20:]
+        combined = "\n".join(pre_errors + wrap_lines)
+        return redact_text(_fit_excerpt(combined, max_chars))
+
+    signal_indices = [
+        idx
+        for idx, ln in enumerate(lines)
+        if not _is_noise_line(ln) and _HIGH_SIGNAL_RE.search(_strip_vllm_prefix(ln))
+    ]
+    if signal_indices:
+        last_idx = signal_indices[-1]
+        win_start = max(0, last_idx - 10)
+        win_end = min(n, last_idx + 15)
+        window = [ln for ln in lines[win_start:win_end] if not _is_noise_line(ln)]
+        if window:
+            return redact_text(_fit_excerpt("\n".join(window), max_chars))
+
+    tail_lines = [ln for ln in lines if not _is_noise_line(ln)][-40:]
+    if not tail_lines:
+        tail_lines = [ln for ln in lines if ln.strip()][-40:]
+    return redact_text(_fit_excerpt("\n".join(tail_lines), max_chars))
+
+
+def _read_log_tail(
+    log_path: Optional[Path],
+    log_fh: Optional[Any],
+    *,
+    max_bytes: int = 262_144,
+) -> str:
+    """Read at most ``max_bytes`` from the tail of a persisted or temporary server log."""
+    if log_path is not None and log_path.is_file():
+        try:
+            with log_path.open("rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                start = max(0, size - max_bytes)
+                fh.seek(start)
+                data = fh.read()
+            text = data.decode("utf-8", errors="replace")
+            if start > 0 and "\n" in text:
+                text = text.split("\n", 1)[1]
+            return text
+        except OSError:
+            return ""
+    if log_fh is not None:
+        try:
+            log_fh.seek(0, os.SEEK_END)
+            size = log_fh.tell()
+            log_fh.seek(max(0, size - max_bytes))
+            text = log_fh.read()
+            if size > max_bytes and "\n" in text:
+                text = text.split("\n", 1)[1]
+            return text
+        except Exception:  # noqa: BLE001
+            return ""
+    return ""
+
+
+def _normalize_gpu_list(raw: Any) -> Optional[List[str]]:
+    """Normalize ``selected_gpus`` / ``gpus`` (str, list[int], list[str], comma-joined) -> list[str] or None."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+        return items or None
+    if isinstance(raw, (list, tuple)):
+        items: List[str] = []
+        for elem in raw:
+            if elem is None:
+                continue
+            for part in str(elem).split(","):
+                p = part.strip()
+                if p:
+                    items.append(p)
+        return items or None
+    val = str(raw).strip()
+    return [val] if val else None
+
+
 class SpecDecBenchmarkRunner:
     """Runner for speculative decoding and MTP latency/acceptance benchmarks."""
 
     def __init__(self, config: BenchmarkConfig):
         self.config = config
+        self.server_key_enforced: bool = False
+
+    def _resolve_server_gpus(self, tp_size: int) -> Optional[List[str]]:
+        """Resolve and validate the exact GPU list to expose via ``CUDA_VISIBLE_DEVICES``."""
+        explicit = _normalize_gpu_list(getattr(self.config, "selected_gpus", None))
+        if explicit is None:
+            explicit = _normalize_gpu_list(getattr(self.config, "gpus", None))
+        if explicit is not None:
+            if len(explicit) < tp_size:
+                raise ValueError(
+                    f"SpecDec requires tensor_parallel_size={tp_size} GPU(s), but only "
+                    f"{len(explicit)} GPU(s) were selected/configured: {explicit}"
+                )
+            if len(explicit) > tp_size:
+                logger.warning(
+                    "SpecDec tp_size=%d < %d selected GPU(s); pinning server to first %d GPU(s): "
+                    "%s (unused: %s)",
+                    tp_size,
+                    len(explicit),
+                    tp_size,
+                    explicit[:tp_size],
+                    explicit[tp_size:],
+                )
+                return explicit[:tp_size]
+            return explicit
+
+        if "CUDA_VISIBLE_DEVICES" in os.environ:
+            env_raw = os.environ.get("CUDA_VISIBLE_DEVICES", "")
+            env_gpus = [x.strip() for x in env_raw.split(",") if x.strip()]
+            if not env_gpus:
+                raise ValueError(
+                    f"SpecDec requires tensor_parallel_size={tp_size} GPU(s), but "
+                    "CUDA_VISIBLE_DEVICES is set to empty (0 GPUs visible)."
+                )
+            if len(env_gpus) < tp_size:
+                raise ValueError(
+                    f"SpecDec requires tensor_parallel_size={tp_size} GPU(s), but "
+                    f"CUDA_VISIBLE_DEVICES only exposes {len(env_gpus)} GPU(s): {env_gpus}"
+                )
+            if len(env_gpus) > tp_size:
+                logger.warning(
+                    "SpecDec tp_size=%d < %d GPU(s) in CUDA_VISIBLE_DEVICES; pinning server to "
+                    "first %d GPU(s): %s",
+                    tp_size,
+                    len(env_gpus),
+                    tp_size,
+                    env_gpus[:tp_size],
+                )
+                return env_gpus[:tp_size]
+        return None
+
+    def _server_env(self, gpu_ids: Optional[Sequence[str]]) -> Dict[str, str]:
+        """Environment for a managed vLLM server: pinned GPUs + sanitized ``VLLM_API_KEY``."""
+        from .eval_suites.base import endpoint_api_key
+
+        env = {**os.environ, **cuda_visible_devices_env(gpu_ids)}
+        raw = os.environ.get("VLLM_API_KEY")
+        key = endpoint_api_key({"VLLM_API_KEY": raw or ""})
+        if key:
+            env["VLLM_API_KEY"] = key
+        else:
+            env.pop("VLLM_API_KEY", None)
+            if (raw or "").strip():
+                logger.info(
+                    "VLLM_API_KEY holds a placeholder value, which gbench treats as no key "
+                    "and never sends: the specdec server is started without an endpoint key."
+                )
+        self.server_key_enforced = bool(key)
+        return env
+
+    def _server_log_path(
+        self, model_config: ModelConfig, spec_cfg: Optional[Dict[str, Any]]
+    ) -> Optional[Path]:
+        """Return a persistent log file path under ``<results_dir>/logs/`` when available."""
+        lm = getattr(self.config, "log_manager", None)
+        base_dir: Optional[Path] = None
+        if lm is not None and getattr(lm, "results_dir", None):
+            base_dir = Path(lm.results_dir)
+        elif getattr(self.config, "results_dir", None):
+            base_dir = Path(self.config.results_dir)
+        if base_dir is None:
+            return None
+        logs_dir = base_dir / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        safe_model = (model_config.short_name or model_config.name).replace("/", "_")
+        if spec_cfg is None:
+            tag = "baseline"
+        else:
+            method = str(spec_cfg.get("method") or "spec").replace("/", "_")
+            gamma = spec_cfg.get("num_speculative_tokens")
+            tag = f"{method}_g{gamma}" if gamma is not None else method
+        return logs_dir / f"specdec_server_{safe_model}_{tag}.log"
+
+    def _wait_for_gpu_memory(
+        self, gpu_ids: Optional[Sequence[str]], *, max_wait_seconds: int = 90
+    ) -> None:
+        """Wait for CUDA driver memory reclamation on pinned GPUs between sequential launches."""
+        from ..core.config import tpu_host
+        from .serving import ServingBenchmarkRunner
+
+        if getattr(self.config, "remote_endpoint", None):
+            return
+        if not gpu_ids and tpu_host() is not None:
+            return
+        ids_str = ",".join(gpu_ids) if gpu_ids else os.environ.get("CUDA_VISIBLE_DEVICES", "")
+        total_gb = ServingBenchmarkRunner._gpu_total_gb(ids_str)
+        if total_gb <= 0:
+            return
+        min_free_gb = 0.8 * total_gb
+        smi_cmd = ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"]
+        if ids_str:
+            smi_cmd.extend(["-i", ids_str])
+        deadline = time.monotonic() + max_wait_seconds
+        while time.monotonic() < deadline:
+            try:
+                res = subprocess.run(smi_cmd, capture_output=True, text=True, timeout=10)
+                if res.returncode != 0:
+                    return
+                vals = [float(x.strip()) / 1024.0 for x in res.stdout.splitlines() if x.strip()]
+                if vals and all(v >= min_free_gb for v in vals):
+                    return
+            except Exception:  # noqa: BLE001
+                return
+            time.sleep(2.0)
 
     def _start_managed_vllm_server(
         self,
         model_config: ModelConfig,
         spec_cfg: Optional[Dict[str, Any]],
     ) -> Tuple[subprocess.Popen, str, int]:
-        """Launch a local vLLM server with optional `--speculative-config`."""
+        """Launch a local vLLM server with optional ``--speculative-config``."""
         port, port_err = resolve_server_port()
         if port is None:
             raise RuntimeError(
                 port_err or "Failed to resolve a free server port for specdec."
             )
         model_path = model_config.hf_model_id or model_config.name
-        tp_size = (
+        tp_size = int(
             getattr(self.config, "specdec_tp_size", None)
             or getattr(self.config, "tensor_parallel_size", None)
             or getattr(self.config, "num_gpus", None)
             or 1
         )
         ep_size = getattr(self.config, "specdec_ep_size", None)
-        vllm_bin = str(Path(sys.executable).parent / "vllm")
-        if not Path(vllm_bin).exists():
-            vllm_bin = "vllm"
+        gpu_ids = self._resolve_server_gpus(tp_size)
+        env = self._server_env(gpu_ids)
+
         cmd = [
-            vllm_bin,
+            *vllm_cli(),
             "serve",
             model_path,
             "--host",
@@ -565,57 +976,147 @@ class SpecDecBenchmarkRunner:
             else:
                 cmd.extend(str(a) for a in extra_serve_args)
 
+        cfg_timeout = int(getattr(self.config, "timeout", 600) or 600)
+        size_timeout, _ = server_startup_timeout(
+            float(getattr(model_config, "total_params_b", 0.0) or 0.0),
+            is_moe=bool(getattr(model_config, "is_moe", False)),
+        )
+        timeout_s = max(60, cfg_timeout, int(size_timeout))
+
+        log_path = self._server_log_path(model_config, spec_cfg)
+        if log_path is not None:
+            log_fh = log_path.open("w+", encoding="utf-8", errors="replace")
+            logger.info("SpecDec server logs will be written to: %s", log_path)
+        else:
+            log_fh = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
+
         logger.info("Launching managed vLLM server for specdec: %s", " ".join(cmd))
-        env = os.environ.copy()
-        log_fh = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
-        proc = subprocess.Popen(
-            cmd,
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            env=env,
-        )
-        proc._gbench_log_fh = log_fh  # type: ignore[attr-defined]
-        base_url = f"http://127.0.0.1:{port}/v1"
-        timeout_s = max(60, int(getattr(self.config, "timeout", 600) or 600))
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                log_fh.seek(0)
-                out = log_fh.read()
-                log_fh.close()
-                raise RuntimeError(
-                    f"Managed vLLM server exited early (rc={proc.returncode}): "
-                    f"{out[-800:]}"
-                )
-            try:
-                r = requests.get(f"http://127.0.0.1:{port}/health", timeout=2)
-                if r.status_code == 200:
-                    return proc, base_url, port
-            except Exception:  # noqa: BLE001
-                pass
-            time.sleep(1.0)
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                env=env,
+                start_new_session=True,
+            )
+        except BaseException:
+            log_fh.close()
+            raise
 
-        self._stop_managed_server(proc)
-        raise TimeoutError(
-            f"Managed vLLM server on port {port} did not become healthy within {timeout_s}s."
-        )
+        try:
+            proc._gbench_log_fh = log_fh  # type: ignore[attr-defined]
+            proc._gbench_log_path = log_path  # type: ignore[attr-defined]
+            proc._gbench_gpu_ids = gpu_ids  # type: ignore[attr-defined]
+            if getattr(proc, "pid", None) is not None:
+                _process_groups.track(proc)
 
-    def _stop_managed_server(self, proc: Optional[subprocess.Popen]) -> None:
+            base_url = f"http://127.0.0.1:{port}/v1"
+            deadline = time.monotonic() + timeout_s
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    rc = proc.returncode
+                    self._stop_managed_server(proc, wait_for_vram=False, close_log=False)
+                    raw_tail = _read_log_tail(log_path, log_fh)
+                    self._close_log_fh(proc)
+                    log_note = f"\nFull server log: {log_path}" if log_path is not None else ""
+                    header = f"Managed vLLM server exited early ({_format_rc(rc)}):{log_note}\n"
+                    summary = extract_vllm_crash_summary(
+                        raw_tail, max_chars=max(400, 1950 - len(header))
+                    )
+                    raise RuntimeError(f"{header}{summary}")
+                try:
+                    r = requests.get(f"http://127.0.0.1:{port}/health", timeout=2)
+                    if r.status_code == 200:
+                        return proc, base_url, port
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(1.0)
+
+            self._stop_managed_server(proc, wait_for_vram=False, close_log=False)
+            raw_tail = _read_log_tail(log_path, log_fh)
+            self._close_log_fh(proc)
+            log_note = f" Full server log: {log_path}." if log_path is not None else ""
+            header = (
+                f"Managed vLLM server on port {port} did not become healthy within "
+                f"{timeout_s}s.{log_note}\nLast server output:\n"
+            )
+            summary = extract_vllm_crash_summary(
+                raw_tail, max_chars=max(400, 1950 - len(header))
+            )
+            raise TimeoutError(f"{header}{summary}")
+        except BaseException:
+            if proc.poll() is None or getattr(proc, "_gbench_log_fh", None) is not None:
+                self._stop_managed_server(proc, wait_for_vram=False)
+            raise
+
+    @staticmethod
+    def _close_log_fh(proc: Optional[subprocess.Popen]) -> None:
         if proc is None:
             return
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
         log_fh = getattr(proc, "_gbench_log_fh", None)
         if log_fh is not None:
             try:
                 log_fh.close()
             except Exception:  # noqa: BLE001
                 pass
+            try:
+                proc._gbench_log_fh = None  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _stop_managed_server(
+        self,
+        proc: Optional[subprocess.Popen],
+        *,
+        wait_for_vram: bool = True,
+        close_log: bool = True,
+    ) -> None:
+        if proc is None:
+            return
+        gpu_ids = getattr(proc, "_gbench_gpu_ids", None)
+        if getattr(proc, "pid", None) is not None:
+            _process_groups.stop_group(proc, grace_s=10.0)
+        elif proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+        if close_log:
+            self._close_log_fh(proc)
+        if wait_for_vram and getattr(proc, "pid", None) is not None:
+            self._wait_for_gpu_memory(gpu_ids)
+
+    def _provenance(
+        self,
+        model_config: ModelConfig,
+        algorithm: Optional[str],
+        serving_format: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Build ``scaffold_id``, ``subject_id``, and ``gbench`` matching ``metadata.json``."""
+        out: Dict[str, Any] = {"scaffold_id": None, "subject_id": None, "gbench": None}
+        try:
+            from ..core.models import ModelFormat
+            from ..core.scaffold import Pillar, build_condition, gbench_commit
+
+            fmt = serving_format or (
+                ModelFormat.REMOTE
+                if getattr(self.config, "remote_endpoint", None)
+                else ModelFormat.HF
+            )
+            cond_cfg = copy.copy(self.config)
+            cond_cfg.specdec_algorithm = algorithm
+            cond = build_condition(Pillar.SPECDEC, model_config, fmt, config=cond_cfg)
+            out["scaffold_id"] = cond.scaffold.scaffold_id
+            out["subject_id"] = cond.subject.subject_id
+            out["gbench"] = gbench_commit()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("could not build specdec provenance (%s)", e)
+        return out
 
     async def _execute_workload(
         self,
@@ -628,12 +1129,13 @@ class SpecDecBenchmarkRunner:
         temperature: float,
         warmup_requests: int,
         timeout_s: float,
+        thinking: bool = False,
     ) -> Dict[str, Any]:
+        from .eval_suites.base import endpoint_auth_headers
+
         endpoint_url = f"{base_url.rstrip('/')}/chat/completions"
         headers: Dict[str, str] = {"Content-Type": "application/json"}
-        api_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("VLLM_API_KEY")
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        headers.update(endpoint_auth_headers())
 
         client_timeout = aiohttp.ClientTimeout(total=timeout_s)
         async with aiohttp.ClientSession(timeout=client_timeout) as session:
@@ -648,6 +1150,7 @@ class SpecDecBenchmarkRunner:
                     max_tokens=min(64, max_output_tokens),
                     temperature=temperature,
                     headers=headers,
+                    thinking=thinking,
                 )
 
             metrics_before = scrape_vllm_metrics(base_url)
@@ -663,6 +1166,7 @@ class SpecDecBenchmarkRunner:
                     max_tokens=max_output_tokens,
                     temperature=temperature,
                     headers=headers,
+                    thinking=thinking,
                 )
                 for item in items
             ]
@@ -694,9 +1198,15 @@ class SpecDecBenchmarkRunner:
             "metrics_available": metrics_before is not None and metrics_after is not None,
         }
 
-    def run(self, model_config: ModelConfig) -> Dict[str, Any]:
+    def run(
+        self,
+        model_config: ModelConfig,
+        *,
+        serving_format: Optional[Any] = None,
+        detected_algorithm: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Run the speculative decoding benchmark for one model (supports multi-gamma and multi-concurrency sweeps)."""
-        algorithm = getattr(self.config, "specdec_algorithm", None)
+        algorithm = detected_algorithm or getattr(self.config, "specdec_algorithm", None)
         draft_model = getattr(self.config, "specdec_draft_model", None)
         raw_dls = (
             getattr(self.config, "specdec_draft_lengths", None)
@@ -726,6 +1236,7 @@ class SpecDecBenchmarkRunner:
             getattr(self.config, "specdec_max_output_tokens", 1024) or 1024
         )
         temperature = float(getattr(self.config, "temperature", 0.0) or 0.0)
+        thinking = bool(getattr(self.config, "eval_thinking", False))
         limit = getattr(self.config, "specdec_limit", None)
         warmup = int(getattr(self.config, "specdec_warmup", 2) or 0)
         verify_golden = bool(getattr(self.config, "specdec_verify_golden", False))
@@ -735,13 +1246,13 @@ class SpecDecBenchmarkRunner:
         if algorithm is None and draft_model and draft_model.strip() and not remote_ep:
             tp = int(
                 getattr(self.config, "specdec_tp_size", None)
-                or getattr(self.config, "tensor_parallel", None)
+                or getattr(self.config, "tensor_parallel_size", None)
                 or getattr(self.config, "num_gpus", 1)
                 or 1
             )
             trust_rc = bool(
-                getattr(self.config, "trust_remote_code", False)
-                or getattr(self.config, "tokenizer_trust_remote_code", False)
+                tokenizer_trust_remote_code(self.config)[0]
+                or getattr(self.config, "trust_remote_code", False)
             )
             algorithm = resolve_specdec_algorithm_from_vllm(
                 target_model=model_config.hf_model_id or model_config.name,
@@ -824,6 +1335,7 @@ class SpecDecBenchmarkRunner:
                             temperature=temperature,
                             warmup_requests=warmup,
                             timeout_s=workload_timeout,
+                            thinking=thinking,
                         )
                     )
                     baseline_by_conc[conc] = {
@@ -844,14 +1356,14 @@ class SpecDecBenchmarkRunner:
         target_cfgs = [spec_cfgs[0]] if remote_ep else spec_cfgs
         for gamma_val, scfg in target_cfgs:
             managed_proc: Optional[subprocess.Popen] = None
-            if remote_ep:
-                base_url = normalize_endpoint(remote_ep)
-            else:
-                managed_proc, base_url, _ = self._start_managed_vllm_server(
-                    model_config, scfg
-                )
-            last_base_url = base_url
             try:
+                if remote_ep:
+                    base_url = normalize_endpoint(remote_ep)
+                else:
+                    managed_proc, base_url, _ = self._start_managed_vllm_server(
+                        model_config, scfg
+                    )
+                last_base_url = base_url
                 served_id = _resolve_id(base_url, not remote_ep)
                 last_served_id = served_id
                 for conc in concurrencies:
@@ -865,6 +1377,7 @@ class SpecDecBenchmarkRunner:
                             temperature=temperature,
                             warmup_requests=warmup,
                             timeout_s=workload_timeout,
+                            thinking=thinking,
                         )
                     )
                     base_entry = baseline_by_conc.get(conc)
@@ -906,6 +1419,7 @@ class SpecDecBenchmarkRunner:
                 self._stop_managed_server(managed_proc)
 
         primary = sweep_runs[0]
+        prov = self._provenance(model_config, algorithm, serving_format=serving_format)
         result: Dict[str, Any] = {
             "benchmark_type": "specdec",
             "model": model_config.name,
@@ -913,6 +1427,9 @@ class SpecDecBenchmarkRunner:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "mode": mode,
             "endpoint": last_base_url,
+            "scaffold_id": prov["scaffold_id"],
+            "subject_id": prov["subject_id"],
+            "gbench": prov["gbench"],
             "specdec_config": {
                 "algorithm": algorithm,
                 "draft_model": draft_model,
@@ -926,6 +1443,7 @@ class SpecDecBenchmarkRunner:
                 "concurrencies": concurrencies,
                 "max_output_tokens": max_output_tokens,
                 "temperature": temperature,
+                "thinking": thinking,
                 "warmup": warmup,
                 "limit": limit,
                 "paired_baseline": bool(baseline_by_conc),
@@ -947,7 +1465,7 @@ class SpecDecBenchmarkRunner:
             out_dir.mkdir(parents=True, exist_ok=True)
             safe_name = model_config.name.replace("/", "_")
             out_path = out_dir / f"specdec_{safe_name}.json"
-            out_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+            write_redacted_json(out_path, result)
             logger.info("Saved specdec results to %s", out_path)
 
         return result

@@ -2038,6 +2038,8 @@ def _flag_range_errors(args) -> List[str]:
                         ("--eval-limit", getattr(args, "eval_limit", None)),
                         ("--max-output-tokens", getattr(args, "max_output_tokens", None)),
                         ("--num-gpus", getattr(args, "num_gpus", None)),
+                        ("--tp-size", getattr(args, "tp_size", None)),
+                        ("--ep-size", getattr(args, "ep_size", None)),
                         ("--eval-max-soft-tokens", getattr(args, "eval_max_soft_tokens", None))):
         if value is not None and value < 1:
             errors.append(f"{flag} must be at least 1, got {value}")
@@ -2497,6 +2499,15 @@ def main(argv: Optional[list[str]] = None):
             if len(_gpus) != (getattr(args, "num_gpus", None) or 1):
                 parser.error(f"--gpus names {len(_gpus)} GPU(s) but --num-gpus is "
                              f"{getattr(args, 'num_gpus', None) or 1}")
+        if (
+            (getattr(args, "specdec", False) or getattr(args, "specdec_only", False))
+            and getattr(args, "tp_size", None) is not None
+        ):
+            _eff_ng = getattr(args, "num_gpus", None) or 1
+            if int(args.tp_size) > int(_eff_ng):
+                parser.error(
+                    f"--tp-size ({args.tp_size}) cannot exceed --num-gpus ({_eff_ng})"
+                )
 
     # Strict Eval Argument Compatibility Validation
     from .runners.eval_suites import discover_and_register_plugins, SUITES
@@ -3063,8 +3074,13 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
         # authority). Sized on the largest selected model, at the resolved TP, over the GPUs the
         # run selected (every visible GPU when none could be selected: a dry run).
         _max_params = max((m.total_params_b for m in models), default=first_model.total_params_b)
+        _advisory_tp = (
+            (config.specdec_tp_size or config.tensor_parallel_size or config.num_gpus or 1)
+            if (getattr(args, "specdec_only", False) or (getattr(args, "specdec", False) and not getattr(args, "evals", None)))
+            else (config.tensor_parallel_size or config.num_gpus or 1)
+        )
         _fits, _fit_msg = weights_fit_advisory(
-            _max_params, config.tensor_parallel_size or config.num_gpus or 1,
+            _max_params, _advisory_tp,
             config.gpu_memory_utilization, min_free_override=getattr(args, "min_free_gb", None),
             gpus=_chosen or None)
         (logger.warning if not _fits else logger.info)(_fit_msg)
@@ -3221,6 +3237,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
             )
 
     conditions = []
+    _specdec_detected_algos: Dict[str, str] = {}
     is_remote = bool(remote)
     _auto_detect_specdec = (
         run_specdec
@@ -3235,6 +3252,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
         specdec_cond_config = config
         if _auto_detect_specdec:
             import copy as _copy
+            from .core.config import tokenizer_trust_remote_code as _tok_trc
             from .runners.specdec import resolve_specdec_algorithm_from_vllm
             _spec_tp = int(
                 getattr(config, "specdec_tp_size", None)
@@ -3251,10 +3269,11 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                 draft_length=int(_spec_dls[0]),
                 tensor_parallel_size=_spec_tp,
                 trust_remote_code=bool(
-                    getattr(config, "trust_remote_code", False)
-                    or getattr(config, "tokenizer_trust_remote_code", False)
+                    _tok_trc(config)[0]
+                    or getattr(config, "trust_remote_code", False)
                 ),
             )
+            _specdec_detected_algos[model.name] = _detected_algo
             specdec_cond_config = _copy.copy(config)
             specdec_cond_config.specdec_algorithm = _detected_algo
             logger.info(
@@ -3316,13 +3335,24 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     # write happens before the plan exists, and removing it would leave an
     # aborted run as a directory with no metadata.json at all, so nothing in
     # it would say which models it ran.
+    run_gbench = gbench_commit()
+    _cond_by_key = {(c.pillar, c.model, c.serving_format): c for c in conditions}
+
+    def _condition_provenance(pillar: Pillar, model, fmt) -> Dict[str, Any]:
+        cond = _cond_by_key.get((pillar, model.name, getattr(fmt, "value", str(fmt))))
+        return {
+            "scaffold_id": cond.scaffold.scaffold_id if cond else None,
+            "subject_id": cond.subject.subject_id if cond else None,
+            "gbench": run_gbench,
+        }
+
     if config.log_manager and not config.dry_run:
         metadata["conditions"] = [c.to_dict() for c in conditions]
         # Beside the conditions rather than inside any id. Results are
         # never uploaded anywhere central by a CLI run, so a run
         # directory has to be self-describing: there is no index to
         # reconstruct later which harness produced it.
-        metadata["gbench"] = gbench_commit()
+        metadata["gbench"] = run_gbench
         config.log_manager.save_metadata(metadata)
 
     native_planned = bool(run_quality or run_golden or config.evals)
@@ -3619,27 +3649,35 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                         except Exception as e:                             # noqa: BLE001
                             logger.error(f"could not stop the local vLLM server: {e}")
 
-            if run_specdec:
-                logger.info("Running Speculative Decoding / MTP benchmark...")
-                try:
-                    specdec_res = _stamp(
-                        specdec_runner.run(model), "specdec", model, format
-                    )
-                    if getattr(config, "results_dir", None):
-                        import json as _json
-                        _sd_path = (
-                            Path(config.results_dir)
-                            / f"specdec_{model.name.replace('/', '_')}.json"
+                if run_specdec:
+                    logger.info("Running Speculative Decoding / MTP benchmark...")
+                    _sd_prov = _condition_provenance(Pillar.SPECDEC, model, format)
+                    try:
+                        specdec_res = _stamp(
+                            specdec_runner.run(
+                                model,
+                                serving_format=format,
+                                detected_algorithm=_specdec_detected_algos.get(model.name),
+                            ),
+                            "specdec",
+                            model,
+                            format,
                         )
-                        if _sd_path.exists():
-                            _sd_path.write_text(
-                                _json.dumps(specdec_res, indent=2),
-                                encoding="utf-8",
+                        specdec_res.update(_sd_prov)
+                        if getattr(config, "results_dir", None):
+                            from .utils.log_manager import write_redacted_json
+                            _sd_path = (
+                                Path(config.results_dir)
+                                / f"specdec_{model.name.replace('/', '_')}.json"
                             )
-                    all_results.append(specdec_res)
-                except Exception as e:  # noqa: BLE001
-                    logger.error(f"specdec for {model.name} failed: {e}")
-                    all_results.append(_pillar_failure("specdec", model, format, e))
+                            if _sd_path.exists():
+                                write_redacted_json(_sd_path, specdec_res)
+                        all_results.append(specdec_res)
+                    except Exception as e:  # noqa: BLE001
+                        logger.error(f"specdec for {model.name} failed: {e}")
+                        all_results.append(
+                            _pillar_failure("specdec", model, format, e, **_sd_prov)
+                        )
 
         # Print comprehensive results summary
         print_results_summary(all_results, config)

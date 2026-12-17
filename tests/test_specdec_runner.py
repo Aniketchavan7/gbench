@@ -607,3 +607,484 @@ def test_specdec_start_server_port_error_tp_size_and_list_serve_args(monkeypatch
     assert "--enable-prefix-caching" in cmd
     proc._gbench_log_fh.close()
 
+
+def test_specdec_server_env_uses_selected_gpus_and_falls_back_to_config_gpus(monkeypatch, tmp_path):
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("CUDA_DEVICE_ORDER", raising=False)
+    monkeypatch.delenv("VLLM_API_KEY", raising=False)
+
+    # 1. selected_gpus (UUIDs) wins over config.gpus.
+    cfg = BenchmarkConfig(
+        specdec=True,
+        selected_gpus=["GPU-uuid-1"],
+        gpus="0",
+        num_gpus=1,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    gpu_ids = runner._resolve_server_gpus(1)
+    assert gpu_ids == ["GPU-uuid-1"]
+    env = runner._server_env(gpu_ids)
+    assert env["CUDA_VISIBLE_DEVICES"] == "GPU-uuid-1"
+    assert env["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+
+    # 2. Direct Python construction with config.gpus as str, list[int], list[str].
+    for raw_gpus, tp, expected in (
+        ("1", 1, ["1"]),
+        ("1,2", 2, ["1", "2"]),
+        ([1, 2], 2, ["1", "2"]),
+        (["0,1"], 2, ["0", "1"]),
+    ):
+        r = SpecDecBenchmarkRunner(BenchmarkConfig(specdec=True, gpus=raw_gpus, num_gpus=tp))
+        g = r._resolve_server_gpus(tp)
+        assert g == expected
+        e = r._server_env(g)
+        assert e["CUDA_VISIBLE_DEVICES"] == ",".join(expected)
+
+    # 3. Inherited shell CUDA_VISIBLE_DEVICES preserved when both selected_gpus and gpus are None.
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "3")
+    r_env = SpecDecBenchmarkRunner(BenchmarkConfig(specdec=True, num_gpus=1))
+    g_env = r_env._resolve_server_gpus(1)
+    assert g_env is None
+    assert r_env._server_env(g_env)["CUDA_VISIBLE_DEVICES"] == "3"
+
+
+def test_specdec_server_gpu_cardinality_fewer_raises_and_more_slices(monkeypatch):
+    # Fewer selected GPUs than tp_size fails fast.
+    r_few = SpecDecBenchmarkRunner(BenchmarkConfig(specdec=True, selected_gpus=["GPU-1"]))
+    with pytest.raises(ValueError, match="requires tensor_parallel_size=2"):
+        r_few._resolve_server_gpus(2)
+
+    # More selected GPUs than tp_size slices to first tp_size.
+    r_many = SpecDecBenchmarkRunner(
+        BenchmarkConfig(specdec=True, selected_gpus=["GPU-0", "GPU-1", "GPU-2"])
+    )
+    assert r_many._resolve_server_gpus(2) == ["GPU-0", "GPU-1"]
+
+    # Empty CUDA_VISIBLE_DEVICES="" fails fast.
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")
+    r_empty = SpecDecBenchmarkRunner(BenchmarkConfig(specdec=True))
+    with pytest.raises(ValueError, match="0 GPUs visible"):
+        r_empty._resolve_server_gpus(1)
+
+    # Inherited CUDA_VISIBLE_DEVICES with > tp_size slices cleanly.
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,3")
+    assert r_empty._resolve_server_gpus(1) == ["2"]
+
+
+def test_specdec_server_env_and_workload_api_key_parity(monkeypatch):
+    from gbench.runners.eval_suites.base import endpoint_auth_headers
+
+    runner = SpecDecBenchmarkRunner(BenchmarkConfig(specdec=True, selected_gpus=["GPU-1"]))
+
+    # Placeholder VLLM_API_KEY must be removed from server env and not sent by client.
+    monkeypatch.setenv("VLLM_API_KEY", "EMPTY")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    env = runner._server_env(["GPU-1"])
+    assert "VLLM_API_KEY" not in env
+    assert runner.server_key_enforced is False
+    assert endpoint_auth_headers() == {}
+
+    # Whitespace-padded real VLLM_API_KEY stripped identically and wins over OPENAI_API_KEY.
+    monkeypatch.setenv("VLLM_API_KEY", "  sk-real-vllm-key  ")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-personal-openai-key")
+    env2 = runner._server_env(["GPU-1"])
+    assert env2["VLLM_API_KEY"] == "sk-real-vllm-key"
+    assert runner.server_key_enforced is True
+    assert endpoint_auth_headers() == {"Authorization": "Bearer sk-real-vllm-key"}
+
+
+def test_specdec_server_process_group_tracking_and_signal_cleanup(monkeypatch, tmp_path):
+    cfg = BenchmarkConfig(
+        specdec=True,
+        selected_gpus=["GPU-1"],
+        num_gpus=1,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    model = ModelConfig(name="m", short_name="m", hf_model_id="test/m")
+
+    popen_kwargs = {}
+    tracked = []
+    stopped = []
+
+    class _FakeProc:
+        pid = 424242
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr("gbench.runners.specdec.resolve_server_port", lambda: (18222, "auto"))
+    monkeypatch.setattr(
+        "gbench.runners.specdec.subprocess.Popen",
+        lambda cmd, **kw: popen_kwargs.update(kw) or _FakeProc(),
+    )
+    monkeypatch.setattr("gbench.runners.specdec._process_groups.track", tracked.append)
+    monkeypatch.setattr(
+        "gbench.runners.specdec._process_groups.stop_group",
+        lambda p, grace_s=10.0: stopped.append((p.pid, grace_s)),
+    )
+    monkeypatch.setattr(
+        "gbench.runners.specdec.requests.get",
+        lambda *a, **kw: (_ for _ in ()).throw(KeyboardInterrupt("ctrl-c during boot")),
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        runner._start_managed_vllm_server(model, None)
+
+    assert popen_kwargs.get("start_new_session") is True
+    assert popen_kwargs["env"]["CUDA_VISIBLE_DEVICES"] == "GPU-1"
+    assert len(tracked) == 1 and tracked[0].pid == 424242
+    assert stopped and stopped[0][0] == 424242
+    assert (tmp_path / "logs" / "specdec_server_m_baseline.log").exists()
+
+
+def test_extract_vllm_crash_summary_v1_enginecore_prefixed_tb_before_wrapper_and_noise():
+    from gbench.runners.specdec import extract_vllm_crash_summary
+
+    enginecore_tb = "\n".join(
+        [
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498] EngineCore failed to start.",
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498] Traceback (most recent call last):",
+            '(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498]   File "/opt/vllm/v1/engine/core.py", line 1480, in run_engine_core',
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498]     engine_core = EngineCoreProc(*args, **kwargs)",
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498] ValueError: Free memory on device cuda:0 (4.1/79.2 GiB) is less than desired GPU memory utilization (0.9).",
+        ]
+    )
+    wrapper_and_noise = "\n".join(
+        [
+            "Traceback (most recent call last):",
+            '  File "/opt/vllm/entrypoints/openai/api_server.py", line 900, in build_async_engine_client',
+            "    async with build_async_engine_client_from_engine_args(...) as client:",
+            "RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {'EngineCore_DP0': 1}",
+        ]
+        + [f"multiprocessing.resource_tracker: There appear to be {i} leaked semaphore objects" for i in range(40)]
+    )
+    full_log = "INFO 12-16 14:21:55 [cli.py:10] Starting server\n" + enginecore_tb + "\n" + wrapper_and_noise
+    summary = extract_vllm_crash_summary(full_log)
+    assert "Free memory on device cuda:0" in summary
+    assert "Engine core initialization failed. See root cause above." not in summary
+    assert "leaked semaphore" not in summary
+
+
+def test_extract_vllm_crash_summary_chained_pydantic_and_non_traceback_cases():
+    from gbench.runners.specdec import extract_vllm_crash_summary
+
+    # Chained exception + Pydantic multi-line ValidationError (both bare and vLLM-prefixed).
+    chained = "\n".join(
+        [
+            "Traceback (most recent call last):",
+            '  File "/a.py", line 1, in load',
+            "    parse()",
+            "KeyError: 'bad_key'",
+            "",
+            "During handling of the above exception, another exception occurred:",
+            "",
+            "Traceback (most recent call last):",
+            '  File "/b.py", line 2, in validate',
+            "    SpecConfig(**cfg)",
+            "pydantic_core._pydantic_core.ValidationError: 1 validation error for SpecConfig",
+            "  method",
+            "    Input should be 'mtp' [type=literal_error, input_value='bogus']",
+        ]
+    )
+    s1 = extract_vllm_crash_summary(chained)
+    assert "KeyError: 'bad_key'" in s1
+    assert "Input should be 'mtp'" in s1
+
+    prefixed_pydantic = "\n".join(
+        [
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498] Traceback (most recent call last):",
+            '(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498]   File "/b.py", line 2, in validate',
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498]     SpecConfig(**cfg)",
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498] pydantic_core._pydantic_core.ValidationError: 1 validation error for SpecConfig",
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498]   method",
+            "(EngineCore_DP0 pid=123) ERROR 12-16 14:22:01 [core.py:1498]     Input should be 'mtp' [type=literal_error, input_value='bogus']",
+        ]
+    )
+    s1_pref = extract_vllm_crash_summary(prefixed_pydantic)
+    assert "Input should be 'mtp'" in s1_pref
+
+    # Non-traceback argparse / NCCL / ANSI + tqdm carriage return noise.
+    no_tb = (
+        "\x1b[32mLoading weights: 10%|█| 1/10 [00:01<00:09, 1.0it/s]\r"
+        "Loading weights: 100%|██████████| 10/10 [00:10<00:00, 1.0it/s]\x1b[0m\n"
+        "vllm serve: error: unrecognized arguments: --bogus-flag\n"
+    )
+    s2 = extract_vllm_crash_summary(no_tb)
+    assert "\x1b[" not in s2
+    assert "unrecognized arguments: --bogus-flag" in s2
+
+    # Silent SIGKILL fallback keeps last non-noise progress stage.
+    silent = "INFO Loading checkpoint shards\nINFO Initializing KV cache\n"
+    s3 = extract_vllm_crash_summary(silent)
+    assert "Initializing KV cache" in s3
+
+
+def test_specdec_server_crash_and_timeout_persist_logs_and_redact_secrets(monkeypatch, tmp_path):
+    monkeypatch.setenv("VLLM_API_KEY", "sk-super-secret-token-12345678")
+    cfg = BenchmarkConfig(
+        specdec=True,
+        selected_gpus=["GPU-1"],
+        num_gpus=1,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    model = ModelConfig(name="m", short_name="m", hf_model_id="test/m")
+
+    class _CrashingProc:
+        pid = 515151
+        returncode = -9
+
+        def poll(self):
+            return -9
+
+    def fake_popen(cmd, **kw):
+        kw["stdout"].write(
+            "(EngineCore_DP0 pid=1) ERROR 12-16 14:22:01 [core.py:1] Traceback (most recent call last):\n"
+            '(EngineCore_DP0 pid=1) ERROR 12-16 14:22:01 [core.py:1]   File "x.py", line 1, in f\n'
+            "(EngineCore_DP0 pid=1) ERROR 12-16 14:22:01 [core.py:1] RuntimeError: boom with sk-super-secret-token-12345678\n"
+        )
+        kw["stdout"].flush()
+        return _CrashingProc()
+
+    monkeypatch.setattr("gbench.runners.specdec.resolve_server_port", lambda: (18223, "auto"))
+    monkeypatch.setattr("gbench.runners.specdec.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("gbench.runners.specdec._process_groups.track", lambda p: None)
+    monkeypatch.setattr("gbench.runners.specdec._process_groups.stop_group", lambda p, grace_s=10.0: None)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        runner._start_managed_vllm_server(model, {"method": "mtp", "num_speculative_tokens": 4})
+
+    msg = str(exc_info.value)
+    log_file = tmp_path / "logs" / "specdec_server_m_mtp_g4.log"
+    assert log_file.exists()
+    assert "SIGKILL" in msg and "OOM-killed" in msg
+    assert str(log_file) in msg
+    assert "RuntimeError: boom" in msg
+    assert "sk-super-secret-token-12345678" not in msg
+    assert len(msg) <= 2000
+
+    # 2. Realistic 15-frame EngineCore OOM traceback must stay <= 2000 chars so
+    #    cli._pillar_failure (msg[:2000]) preserves the terminal OOM exception line!
+    #    Also exercise total_params_b=None (must not TypeError in server_startup_timeout).
+    model_none_params = ModelConfig(name="m2", short_name="m2", hf_model_id="test/m2")
+    model_none_params.total_params_b = None  # type: ignore[assignment]
+
+    def fake_popen_15frames(cmd, **kw):
+        frames = [
+            "(EngineCore_DP0 pid=1) ERROR 12-16 14:22:01 [core.py:1498] Traceback (most recent call last):"
+        ]
+        for idx in range(15):
+            frames.append(
+                f'(EngineCore_DP0 pid=1) ERROR 12-16 14:22:01 [core.py:1498]   File "/opt/vllm/v1/engine/layer_{idx}.py", line {100 + idx}, in init_step_{idx}'
+            )
+            frames.append(
+                f"(EngineCore_DP0 pid=1) ERROR 12-16 14:22:01 [core.py:1498]     run_very_long_engine_initialization_helper_step_{idx}(arg_a=1, arg_b=2)"
+            )
+        frames.append(
+            "(EngineCore_DP0 pid=1) ERROR 12-16 14:22:01 [core.py:1498] ValueError: Free memory on device cuda:0 (4.1/79.2 GiB) is less than desired GPU memory utilization (0.9)."
+        )
+        kw["stdout"].write("\n".join(frames) + "\n")
+        kw["stdout"].flush()
+        return _CrashingProc()
+
+    monkeypatch.setattr("gbench.runners.specdec.subprocess.Popen", fake_popen_15frames)
+    with pytest.raises(RuntimeError) as exc_15:
+        runner._start_managed_vllm_server(model_none_params, None)
+    msg_15 = str(exc_15.value)
+    assert len(msg_15) <= 2000
+    assert "ValueError: Free memory on device cuda:0" in msg_15[:2000]
+
+    # 3. TimeoutError branch: persists log, stops process group, closes log_fh, redacts secrets.
+    stopped_pids = []
+    monkeypatch.setattr(
+        "gbench.runners.specdec._process_groups.stop_group",
+        lambda p, grace_s=10.0: stopped_pids.append(p.pid),
+    )
+
+    class _HangingProc:
+        pid = 616161
+        returncode = None
+
+        def poll(self):
+            return None
+
+    hanging_holders = {}
+
+    def fake_popen_hang(cmd, **kw):
+        kw["stdout"].write("INFO Loading weights with sk-super-secret-token-12345678\n")
+        kw["stdout"].flush()
+        p = _HangingProc()
+        hanging_holders["proc"] = p
+        hanging_holders["fh"] = kw["stdout"]
+        return p
+
+    monkeypatch.setattr("gbench.runners.specdec.subprocess.Popen", fake_popen_hang)
+    ticks = iter([0.0, 999999.0])
+    monkeypatch.setattr("gbench.runners.specdec.time.monotonic", lambda: next(ticks, 999999.0))
+
+    with pytest.raises(TimeoutError) as exc_to:
+        runner._start_managed_vllm_server(model, None)
+    to_msg = str(exc_to.value)
+    assert len(to_msg) <= 2000
+    assert "specdec_server_m_baseline.log" in to_msg
+    assert "INFO Loading weights" in to_msg
+    assert "sk-super-secret-token-12345678" not in to_msg
+    assert 616161 in stopped_pids
+    assert hanging_holders["fh"].closed is True
+
+
+def test_specdec_runner_autodetect_tp_size_trust_remote_code_and_provenance(monkeypatch, tmp_path):
+    from gbench.core.models import ModelFormat
+    from gbench.core.scaffold import Pillar, build_condition
+
+    cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        specdec_algorithm=None,
+        specdec_draft_model="org/draft-mtp",
+        specdec_draft_lengths=[4],
+        specdec_concurrencies=[1],
+        specdec_dataset="random",
+        specdec_limit=1,
+        specdec_warmup=0,
+        specdec_no_baseline=True,
+        tensor_parallel_size=2,
+        num_gpus=2,
+        eval_thinking=True,
+        vllm_serve_args=["--trust-remote-code"],
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    model = ModelConfig(name="org/target", short_name="target", hf_model_id="org/target")
+
+    detect_calls = []
+
+    def fake_detect(**kw):
+        detect_calls.append(kw)
+        return "mtp"
+
+    monkeypatch.setattr("gbench.runners.specdec.resolve_specdec_algorithm_from_vllm", fake_detect)
+    monkeypatch.setattr(runner, "_start_managed_vllm_server", lambda m, s: (None, "http://127.0.0.1:18224/v1", 18224))
+    monkeypatch.setattr(runner, "_stop_managed_server", lambda p: None)
+    monkeypatch.setattr("gbench.runners.specdec._endpoint.resolve_served_model", lambda *a, **kw: "org/target")
+
+    captured_thinking = []
+
+    async def fake_exec(**kw):
+        captured_thinking.append(kw.get("thinking"))
+        return {
+            "overall": {"output_tok_s": 50.0, "ttft_p50_ms": 10.0, "tpot_p50_ms": 20.0},
+            "per_category": {},
+            "num_conversations": 1,
+            "metrics_available": False,
+        }
+
+    monkeypatch.setattr(runner, "_execute_workload", fake_exec)
+    res = runner.run(model, serving_format=ModelFormat.HF)
+
+    assert len(detect_calls) == 1
+    assert detect_calls[0]["tensor_parallel_size"] == 2
+    assert detect_calls[0]["trust_remote_code"] is True
+    assert captured_thinking == [True]
+    assert res["specdec_config"]["thinking"] is True
+
+    # Provenance must match the RESOLVED algorithm ("mtp"), NOT algorithm=None.
+    import copy
+
+    cfg_mtp = copy.copy(cfg)
+    cfg_mtp.specdec_algorithm = "mtp"
+    expected_cond = build_condition(Pillar.SPECDEC, model, ModelFormat.HF, config=cfg_mtp)
+    unres_cond = build_condition(Pillar.SPECDEC, model, ModelFormat.HF, config=cfg)
+    assert res["scaffold_id"] == expected_cond.scaffold.scaffold_id
+    assert res["scaffold_id"] != unres_cond.scaffold.scaffold_id
+    assert res["subject_id"] == expected_cond.subject.subject_id
+    assert isinstance(res["gbench"], dict) and "commit" in res["gbench"]
+
+    on_disk = json.loads((tmp_path / "specdec_org_target.json").read_text(encoding="utf-8"))
+    assert on_disk["scaffold_id"] == res["scaffold_id"]
+    assert on_disk["subject_id"] == res["subject_id"]
+
+
+def test_specdec_runner_stamps_remote_format_subject_id(monkeypatch, tmp_path):
+    from gbench.core.models import ModelFormat
+    from gbench.core.scaffold import Pillar, build_condition
+
+    cfg = BenchmarkConfig(
+        specdec=True,
+        specdec_only=True,
+        remote_endpoint="http://127.0.0.1:18225/v1",
+        specdec_dataset="random",
+        specdec_limit=1,
+        specdec_warmup=0,
+        specdec_no_baseline=True,
+        results_dir=str(tmp_path),
+    )
+    runner = SpecDecBenchmarkRunner(cfg)
+    model = ModelConfig(name="org/target", short_name="target", hf_model_id="org/target")
+    monkeypatch.setattr("gbench.runners.specdec._endpoint.resolve_served_model", lambda *a, **kw: "org/target")
+
+    async def fake_exec(**kw):
+        return {
+            "overall": {"output_tok_s": 50.0, "ttft_p50_ms": 10.0, "tpot_p50_ms": 20.0},
+            "per_category": {},
+            "num_conversations": 1,
+            "metrics_available": False,
+        }
+
+    monkeypatch.setattr(runner, "_execute_workload", fake_exec)
+    res = runner.run(model)
+
+    cond_remote = build_condition(Pillar.SPECDEC, model, ModelFormat.REMOTE, config=cfg)
+    cond_hf = build_condition(Pillar.SPECDEC, model, ModelFormat.HF, config=cfg)
+    assert res["subject_id"] == cond_remote.subject.subject_id
+    assert res["subject_id"] != cond_hf.subject.subject_id
+    assert res["scaffold_id"] == cond_remote.scaffold.scaffold_id
+
+
+def test_cli_tp_size_and_ep_size_validation():
+    from gbench.cli import _flag_range_errors
+    import types
+
+    errs = _flag_range_errors(types.SimpleNamespace(tp_size=0, ep_size=-1))
+    assert any("--tp-size" in e for e in errs)
+    assert any("--ep-size" in e for e in errs)
+
+
+def test_gcs_sync_compare_runs_specdec_uses_record_scaffold_id(tmp_path):
+    from gbench.web.gcs_sync import GcsSyncManager
+
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    base_rec = {
+        "benchmark_type": "specdec",
+        "model": "gemma-4-E2B-it",
+        "model_short": "gemma-4-E2B-it",
+        "format": "hf",
+        "scaffold_id": "sc_11111111",
+        "subject_id": "sb_37560700",
+        "gbench": {"commit": "abc1234", "dirty": False},
+        "overall": {"output_tok_s": 100.0},
+    }
+    for run_id, sc_id in (
+        ("12-16-010000", "sc_11111111"),
+        ("12-16-020000", "sc_11111111"),
+        ("12-16-030000", "sc_22222222"),
+    ):
+        d = res_dir / run_id
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "summary.json").write_text(
+            json.dumps({"models": [{**base_rec, "scaffold_id": sc_id}], "failures": []}),
+            encoding="utf-8",
+        )
+
+    cmp_same = mgr.compare_runs(["12-16-010000", "12-16-020000"])
+    assert cmp_same["comparable"] is True
+    assert cmp_same["scaffold_ids"] == ["sc_11111111"]
+    cmp_diff = mgr.compare_runs(["12-16-010000", "12-16-030000"])
+    assert cmp_diff["comparable"] is False
+    assert "scaffold_id" in cmp_diff["divergences"]
+
+
+

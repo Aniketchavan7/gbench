@@ -409,3 +409,218 @@ def test_audio_loaders_sampling_sharding_and_fleurs_cmn(monkeypatch):
 
     sq_samples = _load_spoken_squad_samples(limit=3)
     assert len(sq_samples) == 3
+
+
+def _install_fake_asr_datasets(monkeypatch, *, fleurs_counts=None, libri_counts=None):
+    """Install a fake ``datasets`` module tracking every ``load_dataset`` call."""
+    import sys
+    import types
+
+    wav_bytes = _make_wav_bytes()
+    fake_audio = {"bytes": wav_bytes, "path": "clip.wav"}
+    loaded_calls = []
+
+    class FakeDS:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def cast_column(self, _col, _feat):
+            return self
+
+        def __iter__(self):
+            return iter(self._rows)
+
+        def __len__(self):
+            return len(self._rows)
+
+    def fake_load_dataset(dataset_id, config_name=None, split=None):
+        loaded_calls.append((dataset_id, config_name, split))
+        if dataset_id == "google/fleurs":
+            n = (fleurs_counts or {}).get(config_name, 10)
+            return FakeDS(
+                [
+                    {
+                        "id": f"{config_name}_{i}",
+                        "raw_transcription": f"hello {config_name} {i}",
+                        "audio": fake_audio,
+                    }
+                    for i in range(n)
+                ]
+            )
+        if dataset_id == "openslr/librispeech_asr":
+            n = (libri_counts or {}).get(config_name, 10)
+            return FakeDS(
+                [
+                    {
+                        "id": f"{config_name}_{i}",
+                        "text": f"spoken {config_name} {i}",
+                        "audio": fake_audio,
+                    }
+                    for i in range(n)
+                ]
+            )
+        raise AssertionError(f"Unexpected dataset: {dataset_id}")
+
+    fake_datasets = types.ModuleType("datasets")
+    fake_datasets.load_dataset = fake_load_dataset
+    fake_datasets.Audio = lambda decode=False: None
+    monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+    return loaded_calls
+
+
+@pytest.mark.parametrize("limit", [1, 5, 9])
+def test_fleurs_limit_below_num_langs_respects_exact_cap_and_skips_zero_share_downloads(
+    monkeypatch, limit
+):
+    from gbench.runners.eval_suites.fleurs_asr import DEFAULT_FLEURS_LANGS, _load_fleurs_samples
+
+    monkeypatch.delenv("GBENCH_FLEURS_LANGS", raising=False)
+    monkeypatch.delenv("GBENCH_SHARD", raising=False)
+    loaded = _install_fake_asr_datasets(monkeypatch)
+
+    samples, per_setting = _load_fleurs_samples(limit=limit)
+    assert len(samples) == limit
+    assert sum(per_setting.values()) == limit
+    assert list(per_setting.keys()) == list(DEFAULT_FLEURS_LANGS)
+    assert sum(1 for v in per_setting.values() if v == 0) == len(DEFAULT_FLEURS_LANGS) - limit
+    # Two-phase lazy skip: zero-share languages are never downloaded.
+    assert len(loaded) == limit
+
+
+def test_librispeech_limit_1_respects_exact_cap_and_skips_zero_share_split(monkeypatch):
+    from gbench.runners.eval_suites.librispeech_asr import _load_librispeech_samples
+
+    monkeypatch.delenv("GBENCH_SHARD", raising=False)
+    loaded = _install_fake_asr_datasets(monkeypatch, libri_counts={"clean": 6, "other": 6})
+
+    samples, per_setting = _load_librispeech_samples(limit=1)
+    assert len(samples) == 1
+    assert sum(per_setting.values()) == 1
+    assert set(per_setting.keys()) == {"test_clean", "test_other"}
+    assert sum(1 for v in per_setting.values() if v == 0) == 1
+    assert len(loaded) == 1
+
+
+@pytest.mark.parametrize("limit", [None, 0])
+def test_fleurs_and_librispeech_limit_zero_and_none_return_full_set(monkeypatch, limit):
+    from gbench.runners.eval_suites.fleurs_asr import _load_fleurs_samples
+    from gbench.runners.eval_suites.librispeech_asr import _load_librispeech_samples
+
+    monkeypatch.setenv("GBENCH_FLEURS_LANGS", "en_us,ja_jp,en_us")
+    monkeypatch.delenv("GBENCH_SHARD", raising=False)
+    _install_fake_asr_datasets(
+        monkeypatch,
+        fleurs_counts={"en_us": 4, "ja_jp": 3},
+        libri_counts={"clean": 5, "other": 4},
+    )
+
+    f_samples, f_plan = _load_fleurs_samples(limit=limit)
+    assert len(f_samples) == 7
+    assert f_plan == {"en_us": 4, "ja_jp": 3}
+
+    l_samples, l_plan = _load_librispeech_samples(limit=limit)
+    assert len(l_samples) == 9
+    assert l_plan == {"test_clean": 5, "test_other": 4}
+
+
+def test_fleurs_shard_before_allocate_redistributes_uneven_shard_shortfall(monkeypatch):
+    from gbench.runners.eval_suites.fleurs_asr import DEFAULT_FLEURS_LANGS, _load_fleurs_samples
+
+    monkeypatch.delenv("GBENCH_FLEURS_LANGS", raising=False)
+    monkeypatch.setenv("GBENCH_SHARD", "2/2")
+    # Shard 2/2 leaves 5 rows each in en_us and ja_jp, and 0 rows in all other 8 languages.
+    counts = {lang: 1 for lang in DEFAULT_FLEURS_LANGS}
+    counts["en_us"] = 10
+    counts["ja_jp"] = 10
+    _install_fake_asr_datasets(monkeypatch, fleurs_counts=counts)
+
+    samples, per_setting = _load_fleurs_samples(limit=5)
+    assert len(samples) == 5
+    assert sum(per_setting.values()) == 5
+    assert per_setting["en_us"] + per_setting["ja_jp"] == 5
+    for lang in DEFAULT_FLEURS_LANGS:
+        if lang not in ("en_us", "ja_jp"):
+            assert per_setting[lang] == 0
+
+
+def test_fleurs_shards_are_disjoint_and_cover_full_set(monkeypatch):
+    from gbench.runners.eval_suites.fleurs_asr import _load_fleurs_samples
+
+    monkeypatch.setenv("GBENCH_FLEURS_LANGS", "en_us,fr_fr")
+    _install_fake_asr_datasets(monkeypatch, fleurs_counts={"en_us": 7, "fr_fr": 6})
+
+    monkeypatch.delenv("GBENCH_SHARD", raising=False)
+    full, _ = _load_fleurs_samples(limit=None)
+    monkeypatch.setenv("GBENCH_SHARD", "1/2")
+    s1, _ = _load_fleurs_samples(limit=None)
+    monkeypatch.setenv("GBENCH_SHARD", "2/2")
+    s2, _ = _load_fleurs_samples(limit=None)
+
+    keys_full = {m["sample_key"] for _, _, m in full}
+    keys_1 = {m["sample_key"] for _, _, m in s1}
+    keys_2 = {m["sample_key"] for _, _, m in s2}
+    assert keys_1.isdisjoint(keys_2)
+    assert keys_1 | keys_2 == keys_full
+
+
+def test_audio_eval_limit_plan_honors_attempt_count(monkeypatch):
+    from gbench.runners.eval_suites import base as eval_base
+    from gbench.runners.eval_suites import fleurs_asr, librispeech_asr
+
+    monkeypatch.setenv("GBENCH_FLEURS_LANGS", "en_us,ja_jp")
+    monkeypatch.delenv("GBENCH_SHARD", raising=False)
+    _install_fake_asr_datasets(
+        monkeypatch,
+        fleurs_counts={"en_us": 4, "ja_jp": 4},
+        libri_counts={"clean": 4, "other": 4},
+    )
+    monkeypatch.setattr(fleurs_asr, "probe_audio_capability", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(librispeech_asr, "probe_audio_capability", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(
+        fleurs_asr,
+        "run_eval_suite",
+        lambda **kw: {"status": "success", "sample_traces": []},
+    )
+    monkeypatch.setattr(
+        librispeech_asr,
+        "run_eval_suite",
+        lambda **kw: {"status": "success", "sample_traces": []},
+    )
+
+    eval_base.set_run_knobs(attempt_count=3)
+    try:
+        f_res = fleurs_asr.run_fleurs_asr(
+            "m", "http://127.0.0.1:8000/v1", limit=1, enable_thinking=False
+        )
+        l_res = librispeech_asr.run_librispeech_asr(
+            "m", "http://127.0.0.1:8000/v1", limit=1, enable_thinking=False
+        )
+    finally:
+        eval_base.set_run_knobs(attempt_count=None)
+
+    assert f_res["eval_limit_plan"]["attempts_per_sample"] == 3
+    assert f_res["eval_limit_plan"]["samples"] == 1
+    assert l_res["eval_limit_plan"]["attempts_per_sample"] == 3
+    assert l_res["eval_limit_plan"]["samples"] == 1
+
+
+def test_fleurs_empty_shard_reaches_run_eval_suite_not_infra_required(monkeypatch):
+    from gbench.runners.eval_suites import fleurs_asr
+
+    monkeypatch.setenv("GBENCH_FLEURS_LANGS", "en_us")
+    monkeypatch.setenv("GBENCH_SHARD", "3/3")
+    _install_fake_asr_datasets(monkeypatch, fleurs_counts={"en_us": 1})
+    monkeypatch.setattr(fleurs_asr, "probe_audio_capability", lambda *a, **kw: (True, ""))
+
+    called = {}
+
+    def fake_run_eval_suite(**kw):
+        called["n"] = len(kw["samples"])
+        return {"status": "success", "empty_shard": True, "sample_traces": []}
+
+    monkeypatch.setattr(fleurs_asr, "run_eval_suite", fake_run_eval_suite)
+    res = fleurs_asr.run_fleurs_asr("m", "http://127.0.0.1:8000/v1")
+    assert called["n"] == 0
+    assert res["status"] == "success"
+    assert res.get("empty_shard") is True
+
