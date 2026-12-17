@@ -63,8 +63,11 @@ def build_override_config(spec: Dict[str, Any], host_cpus: Optional[int] = None)
         model_kwargs["extra_body"] = {
             "chat_template_kwargs": {"enable_thinking": bool(spec["enable_thinking"])}
         }
-    if spec.get("max_tokens") is not None:
-        model_kwargs["max_tokens"] = int(spec["max_tokens"])
+    max_output_tokens = spec.get("max_output_tokens")
+    if max_output_tokens is None:
+        max_output_tokens = spec.get("max_tokens")
+    if max_output_tokens is not None:
+        model_kwargs["max_tokens"] = int(max_output_tokens)
     for k, v in dict(spec.get("client_kwargs") or {}).items():
         if k not in ("api_key", "custom_llm_provider"):
             model_kwargs[k] = v

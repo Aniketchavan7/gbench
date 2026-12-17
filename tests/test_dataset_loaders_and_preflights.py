@@ -315,7 +315,7 @@ def test_programbench_run_script_builds_exact_upstream_cmds_and_overlay(tmp_path
         "cost_limit": 0.0,
         "temperature": 1.0,
         "enable_thinking": True,
-        "max_tokens": 16384,
+        "max_output_tokens": 16384,
         "client_kwargs": {"timeout": 3600, "max_retries": 0, "api_key": "must-drop"},
         "task_network": "none",
     }
