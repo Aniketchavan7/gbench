@@ -141,7 +141,7 @@ Run knobs:
 | `--sandboxes` (or the eval concurrency) | Harbor `-n` (concurrent trials) for both jobs |
 | `--eval-limit` / `--shard` | stratified subset by language / round-robin shard of the 642, passed to Harbor as `-i <instance_id>` |
 | `GBENCH_SWE_OMP_THREADS` | OpenMP/BLAS thread cap passed to the agent (`--ae`) and the verifier (`--ve`) environments (`0` disables): with Harbor's 1-CPU quota a test would otherwise spin up threads for every host core |
-| `GBENCH_SWE_BENCH_PRO_TASK_HOST` | the address gbench's relay listens on, which the sandboxes reach the endpoint through (default `172.17.0.1`, the docker bridge gateway; see below) |
+| `GBENCH_SWE_BENCH_PRO_TASK_HOST` | the address gbench's relay listens on, which the sandboxes reach the endpoint through (default: auto-detected docker bridge gateway, falling back to `172.17.0.1`; see below) |
 | `GBENCH_SWE_BENCH_PRO_TASK_ENDPOINT` | not used by the V2 locked protocol or the one-shot mode: the sandboxes reach the endpoint only through gbench's relay, which forwards to the endpoint gbench was given |
 | `GBENCH_SWE_BENCH_PRO_IMAGE` | harness image name (default `gbench-swe-bench-pro-v2:harbor-0.28.0-66f92766-sidecar-rt`) |
 | `GBENCH_SWE_BENCH_PRO_TRAJ_DIR` | parent of the work directory (default: `<run results dir>/agent_trajectories/`) |
@@ -155,7 +155,8 @@ also passes agent variables as `docker compose exec -e NAME=VALUE`, on a command
 endpoint key never goes to Harbor or a sandbox: the agent always gets `OPENAI_API_KEY=EMPTY` (as
 a literal `harbor run` argument; `harness.sandbox_api_key` on the result). For every run gbench
 starts a relay: a thread of the gbench process listening on `GBENCH_SWE_BENCH_PRO_TASK_HOST`
-(default `172.17.0.1`) at a free port. The sandboxes use it as `OPENAI_API_BASE` (it is also the
+(default: auto-detected from Docker's `bridge` network gateway, falling back to `172.17.0.1`) at a
+free port. The sandboxes use it as `OPENAI_API_BASE` (it is also the
 one `--allow-agent-host` entry), and it sends each request on to the endpoint gbench was given
 and returns the endpoint's reply unchanged. When the endpoint has a key (`VLLM_API_KEY`, else
 `OPENAI_API_KEY`; `EMPTY` and the other placeholders are no key) the relay is the key forwarder: it adds `Authorization: Bearer <key>`, and the result
@@ -342,7 +343,8 @@ are the v1 ones: Docker + the Python `docker` SDK, a clone of `scaleapi/SWE-benc
   `--enable-auto-tool-choice --tool-call-parser <the model's parser>`, e.g. `gemma4`; a server gbench launches itself (no `--remote-endpoint`) gets both from `--tool-call-parser NAME`, and the CLI refuses a local run of this suite without it),
   reachable
   from the gbench host: the sandboxes reach it only through gbench's relay (above), which listens
-  on the docker bridge gateway (`172.17.0.1`, or `GBENCH_SWE_BENCH_PRO_TASK_HOST`), an address of
+  on the auto-detected docker bridge gateway (`172.17.0.1` fallback, or `GBENCH_SWE_BENCH_PRO_TASK_HOST`),
+  an address of
   the gbench host the sandboxes reach. `VLLM_API_KEY` (else `OPENAI_API_KEY`) if the endpoint
   needs a key; the relay then adds it, and the key never reaches Harbor or a sandbox.
 - **Dataset access**: Hugging Face Hub access (or the pinned revision already in the local HF

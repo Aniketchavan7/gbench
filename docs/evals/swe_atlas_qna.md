@@ -15,9 +15,11 @@
    docker build -t gbench-terminal-bench:harbor-0.28.0 -f gbench/docker/terminal_bench.Dockerfile gbench/docker
    ```
 2. **Gemini API key (`GEMINI_API_KEY` or `GEMINI_API_KEYS`):** SWE-Atlas QnA scores each task's `/app/answer.md`
-   with an LLM rubric judge (`JUDGE_VOTES=3`). gbench runs a host-side `GeminiRelay` on Docker's default bridge
-   gateway (`172.17.0.1:<port>/v1beta/openai`) and passes only a per-run placeholder key to `--verifier-env`;
-   no real Gemini key ever enters the harness or task container.
+   with an LLM rubric judge (`JUDGE_VOTES=3`). gbench runs a host-side `GeminiRelay` on Docker's
+   auto-detected bridge gateway (`<gateway>:<port>/v1beta/openai`) and passes only a per-run placeholder
+   key to `--verifier-env`; no real Gemini key ever enters the harness or task container. Judge relay
+   failures fail closed (`infra_required` on a 100% outage or unreachable relay; partial failures
+   recorded under `harness_errors["judge_relay"]` with `status="completed_with_errors"`).
 
 ## Protocol, Comparability & Knobs
 - **Trials per task (`-k`):** `3` by default (`scaleapi/SWE-Atlas` protocol).

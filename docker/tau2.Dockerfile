@@ -66,6 +66,8 @@ RUN pip install "uv==${UV_VERSION}" \
 COPY package.json package-lock.json /opt/srt/
 RUN cd /opt/srt \
  && npm ci --omit=dev --no-audit --no-fund \
+ && chmod -R a+rX,go-w /opt/srt \
+ && su -s /bin/sh nobody -c "test -r /opt/srt/package.json && test -r /opt/srt/package-lock.json" \
  && ln -s /opt/srt/node_modules/.bin/srt /usr/local/bin/srt \
  && test "$(node -p "require('@anthropic-ai/sandbox-runtime/package.json').version")" = "0.0.23"
 

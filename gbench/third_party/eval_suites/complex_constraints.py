@@ -38,8 +38,8 @@ Sampling: follows gbench's rule (1.0 with `--thinking`, 0.0 without; override gl
 Verifier / LLM Judge: ComplexConstraints' verifier runs `harbor-rewardkit` (`judge.toml` +
 `prompt_template.md` targeting Gemini). gbench NEVER hands a real Gemini key to the harness
 or verifier container: it runs a host-side `gemini_relay.GeminiRelay` listening on Docker's
-default bridge gateway (`172.17.0.1:<port>`) and forwards only
-`--verifier-env GEMINI_API_KEY=<placeholder>`, `GEMINI_API_BASE=http://172.17.0.1:<port>`, and
+auto-detected bridge gateway (`<gateway>:<port>`) and forwards only
+`--verifier-env GEMINI_API_KEY=<placeholder>`, `GEMINI_API_BASE=http://<gateway>:<port>/v1beta`, and
 `REWARDKIT_JUDGE=gemini/<model>`.
 """
 
@@ -184,7 +184,7 @@ def run_complex_constraints(
             dataset_path_override=local_dir,
             verifier_env=(
                 ("GEMINI_API_KEY", relay.placeholder),
-                ("GEMINI_API_BASE", relay.origin),
+                ("GEMINI_API_BASE", relay.native_base_url),
                 ("REWARDKIT_JUDGE", rewardkit_judge),
             ),
             extra_comparability_reasons=tuple(extra_reasons),
@@ -202,8 +202,9 @@ def run_complex_constraints(
     finally:
         relay.stop()
 
-    result["judge_relay"] = relay.record()
-    return result
+    return _tb.finalize_judge_relay_result(
+        result, relay.record(), suite_name="complex_constraints", docs_url=DOCS_URL
+    )
 
 
 def merge_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:

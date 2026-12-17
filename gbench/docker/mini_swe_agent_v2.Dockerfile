@@ -68,6 +68,8 @@ RUN set -e; grep -v -e '^#' -e '^$' /opt/gbench/mini_swe_agent_v2.constraints.tx
     rm -f /tmp/pins.txt
 
 COPY mini_swe_agent_v2_run.py /opt/gbench/mini_swe_agent_v2_run.py
+RUN chmod -R a+rX,go-w /opt/gbench \
+    && su -s /bin/sh nobody -c "test -r /opt/gbench/mini_swe_agent_v2_run.py"
 
 LABEL org.gbench.mini_swe_agent_versions="${MINI_SWE_AGENT_VERSIONS}" \
       org.gbench.docker_cli="${DOCKER_CLI_VERSION}" \

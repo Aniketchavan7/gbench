@@ -201,8 +201,9 @@ def run_swe_atlas_qna(
     finally:
         relay.stop()
 
-    result["judge_relay"] = relay.record()
-    return result
+    return _tb.finalize_judge_relay_result(
+        result, relay.record(), suite_name="swe_atlas_qna", docs_url=DOCS_URL
+    )
 
 
 def merge_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:

@@ -310,6 +310,12 @@ class GeminiRelay:
         return self.origin + OPENAI_PREFIX
 
     @property
+    def native_base_url(self) -> str:
+        """The native Gemini API base URL (`http://<bind_host>:<port>/v1beta`, no trailing slash)
+        expected by LiteLLM's `GEMINI_API_BASE` (`<api_base>/models/<model>:<method>`)."""
+        return self.origin + "/v1beta"
+
+    @property
     def native_generate_url(self) -> str:
         """The native generateContent URL template ("{model}" left in), search_tool's shape."""
         return self.origin + "/v1beta/models/{model}:generateContent"

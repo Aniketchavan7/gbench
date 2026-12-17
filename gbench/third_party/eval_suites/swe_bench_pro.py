@@ -412,8 +412,13 @@ class KeyForwarder(EndpointRelay):
 
 def forwarder_host() -> str:
     """The host address the task sandboxes reach the gbench host at (the forwarder listens
-    there): GBENCH_SWE_BENCH_PRO_TASK_HOST, default 172.17.0.1 (docker's default bridge)."""
-    return (os.environ.get("GBENCH_SWE_BENCH_PRO_TASK_HOST") or "").strip() or "172.17.0.1"
+    there): GBENCH_SWE_BENCH_PRO_TASK_HOST when set, else docker's default bridge gateway
+    (queried via swe_agentic.bridge_gateway), falling back to 172.17.0.1."""
+    explicit = (os.environ.get("GBENCH_SWE_BENCH_PRO_TASK_HOST") or "").strip()
+    if explicit:
+        return explicit
+    gateway, _ = swe_agentic.bridge_gateway()
+    return gateway or "172.17.0.1"
 
 
 def _orchestrator_cmd(workdir: str, name: str, harbor_args: List[str]) -> List[str]:

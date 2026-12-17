@@ -39,9 +39,12 @@ merging) are shared directly with `terminal_bench`.
 """
 
 import os
+import subprocess
+import uuid
 from typing import Any, Dict, List, Tuple
 
 from .base import OfficialSampling
+from .swebench_common import infra_required
 from . import terminal_bench as _tb
 
 DOCS_URL = "docs/evals/terminal_bench_4.md"
@@ -77,9 +80,81 @@ def is_cpu_only() -> bool:
     return (os.environ.get(CPU_ONLY_ENV) or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _probe_docker_nvidia_gpu() -> Tuple[bool, str]:
+    """Verify Docker can allocate an NVIDIA GPU via the exact DeviceRequest Harbor uses."""
+    probe_name = f"gbench-tb4-gpu-probe-{uuid.uuid4().hex[:12]}"
+    cmd = [
+        "docker", "run", "--rm", "--name", probe_name, "--pull", "never", "--network", "none",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--gpus", "driver=nvidia,count=1",
+        "--entrypoint", "true", _tb.harbor_image(),
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=_tb._credential_free_env(),
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired as exc:
+        try:
+            subprocess.run(
+                ["docker", "rm", "-f", probe_name],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=_tb._credential_free_env(),
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        detail = str(exc).strip() or type(exc).__name__
+        return False, (
+            f"Docker NVIDIA GPU preflight probe failed ({detail}). The full "
+            f"{FULL_TASK_COUNT}-task terminal_bench_4 suite includes 3 GPU tasks "
+            "(fp8-rmsnorm-gemm, jax-speedrun-gpu, math-eval-grader). Configure "
+            "nvidia-container-toolkit for Docker (e.g. `nvidia-ctk runtime configure "
+            f"--runtime=docker` and restart dockerd), or set {CPU_ONLY_ENV}=1 to run "
+            f"the {CPU_ONLY_TASK_COUNT}-task CPU-only package (see {DOCS_URL})."
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        return False, (
+            f"Docker NVIDIA GPU preflight probe failed ({detail}). The full "
+            f"{FULL_TASK_COUNT}-task terminal_bench_4 suite includes 3 GPU tasks "
+            "(fp8-rmsnorm-gemm, jax-speedrun-gpu, math-eval-grader). Configure "
+            "nvidia-container-toolkit for Docker (e.g. `nvidia-ctk runtime configure "
+            f"--runtime=docker` and restart dockerd), or set {CPU_ONLY_ENV}=1 to run "
+            f"the {CPU_ONLY_TASK_COUNT}-task CPU-only package (see {DOCS_URL})."
+        )
+    if proc.returncode != 0:
+        detail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+        err_lines = [
+            ln.strip() for ln in detail.splitlines()
+            if ln.strip() and not ln.strip().startswith("Run 'docker")
+        ]
+        tail = err_lines[0] if err_lines else f"exit code {proc.returncode}"
+        return False, (
+            f"Docker cannot allocate an NVIDIA GPU for terminal_bench_4 ({tail}). "
+            f"The full {FULL_TASK_COUNT}-task suite includes 3 GPU tasks "
+            "(fp8-rmsnorm-gemm, jax-speedrun-gpu, math-eval-grader). Install and "
+            "configure nvidia-container-toolkit for Docker (`nvidia-ctk runtime "
+            f"configure --runtime=docker` and restart dockerd), or set {CPU_ONLY_ENV}=1 "
+            f"to run the {CPU_ONLY_TASK_COUNT}-task CPU-only package (see {DOCS_URL})."
+        )
+    return True, ""
+
+
 def check_terminal_bench_4_prerequisites() -> Tuple[bool, str]:
-    """Docker CLI/daemon, unix socket, and the pinned Harbor 0.28.0 harness image."""
-    return _tb.check_terminal_bench_prerequisites()
+    """Docker CLI/daemon, unix socket, Harbor 0.28.0 image, and NVIDIA GPU support (unless CPU-only)."""
+    ok, reason = _tb.check_terminal_bench_prerequisites()
+    if not ok:
+        return False, reason
+    if is_cpu_only():
+        return True, ""
+    return _probe_docker_nvidia_gpu()
 
 
 def _spec() -> _tb.HarborSuiteSpec:
@@ -124,6 +199,9 @@ def run_terminal_bench_4(
     **kwargs,
 ) -> Dict[str, Any]:
     """Run official Terminal-Bench 4 (v4.1.0) evaluation suite via Harbor 0.28.0."""
+    ok, reason = check_terminal_bench_4_prerequisites()
+    if not ok:
+        raise infra_required("terminal_bench_4", reason, DOCS_URL)
     return _tb.run_harbor_suite(
         _spec(), model_name, base_url,
         concurrency=concurrency, enable_thinking=enable_thinking, **kwargs)

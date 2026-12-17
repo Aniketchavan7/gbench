@@ -591,11 +591,17 @@ def test_wildclaw_removed_judge_endpoint_knob_moves_nothing(monkeypatch, tmp_pat
     assert "GBENCH_WILDCLAWBENCH_JUDGE_ENDPOINT no longer changes anything" in caplog.text
 
 
-def test_wildclaw_bridge_default_is_the_bridge_gateway_without_inspect(monkeypatch, tmp_path):
+def test_wildclaw_bridge_default_uses_inspected_gateway_or_fallback(monkeypatch, tmp_path):
+    # Custom docker bridge subnet (e.g. default-address-pools 172.28.0.0/24) is auto-detected.
     _result, cap = _run_wildclaw(monkeypatch, tmp_path, env={
-        "GBENCH_WILDCLAWBENCH_TASK_NETWORK": "bridge"})
-    assert "WILDCLAW_JUDGE_HOST=172.17.0.1" in cap["cmd"]
-    assert not any(c[:3] == ["docker", "network", "inspect"] for c in cap["calls"])
+        "GBENCH_WILDCLAWBENCH_TASK_NETWORK": "bridge"}, gateways=["172.28.0.1"])
+    assert "WILDCLAW_JUDGE_HOST=172.28.0.1" in cap["cmd"]
+    assert ["docker", "network", "inspect", "bridge", "--format", "{{json .IPAM.Config}}"] in \
+        cap["calls"]
+    # When docker network inspect returns no gateway, falls back to 172.17.0.1.
+    _result2, cap2 = _run_wildclaw(monkeypatch, tmp_path, env={
+        "GBENCH_WILDCLAWBENCH_TASK_NETWORK": "bridge"}, gateways=[])
+    assert "WILDCLAW_JUDGE_HOST=172.17.0.1" in cap2["cmd"]
 
 
 def test_wildclaw_task_host_must_be_a_gateway_of_the_task_network(monkeypatch, tmp_path):

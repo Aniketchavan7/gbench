@@ -629,7 +629,7 @@ def test_docs_describe_the_single_search_path_and_the_relay():
     for needle in ("/root/skills/local-web-search-skill", "/root/skills/web-search",
                    "`removed_search_skills`", "`gbench-model-relay`", "`<proxy origin>/model/v1`",
                    "`18795` when free", "`127.0.0.1` with the host network",
-                   "`172.17.0.1` with the default bridge network",
+                   "auto-detected via `docker network inspect` (`172.17.0.1` fallback)",
                    "`18789`-`18793` or `18800`-`18899`"):
         assert needle in doc, needle
     assert "Every external model or search call of a run goes through" not in doc

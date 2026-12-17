@@ -24,6 +24,8 @@ RUN pip install --no-cache-dir -c /opt/api_bank/constraints.txt googletrans==3.1
     && python -c "import googletrans, httpx; assert httpx.__version__ == '0.13.3', httpx.__version__"
 
 COPY api_bank_translate_worker.py /opt/api_bank/api_bank_translate_worker.py
+RUN chmod -R a+rX,go-w /opt/api_bank \
+    && su -s /bin/sh nobody -c "test -r /opt/api_bank/api_bank_translate_worker.py"
 
 LABEL org.gbench.suite="api_bank" \
       org.gbench.api-bank.googletrans="3.1.0a0" \

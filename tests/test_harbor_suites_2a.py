@@ -83,6 +83,7 @@ class _DummyGeminiRelay:
         self.name = name
         self.placeholder = "gbench-gemini-relay-" + ("a" * 48)
         self.origin = f"http://{bind_host}:54321"
+        self.native_base_url = f"{self.origin}/v1beta"
         self.openai_base_url = f"{self.origin}/v1beta/openai"
         self.started = False
         self.stopped = False
@@ -356,7 +357,9 @@ def test_chartography_sample_run_mounts_local_dir_and_wires_rewardkit_relay(monk
     assert f"{abs_dir}:{abs_dir}:ro" in cmd
     assert "-p" in cmd and abs_dir in cmd
     assert f"GEMINI_API_KEY={relays[0].placeholder}" in cmd
-    assert f"GEMINI_API_BASE={relays[0].origin}" in cmd
+    assert f"GEMINI_API_BASE={relays[0].native_base_url}" in cmd
+    assert relays[0].native_base_url.endswith("/v1beta")
+    assert not relays[0].native_base_url.endswith("/")
     assert "REWARDKIT_JUDGE=gemini/gemini-3.5-flash" in cmd
     assert "AIza" not in " ".join(cmd)
     assert res["eval_name"] == "chartography"

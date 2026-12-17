@@ -6,7 +6,8 @@
 
 ## Protocol & Scoring
 - Runs 1 trial per task in isolated Harbor 0.28.0 Docker sandboxes via `terminal_bench.run_harbor_suite` with `-p <GBENCH_COMPLEX_CONSTRAINTS_DATASET_DIR>` mounted read-only.
-- The verifier runs `harbor-rewardkit` against gbench's host-side `GeminiRelay` on Docker's bridge gateway (`--verifier-env GEMINI_API_KEY=<placeholder>`, `GEMINI_API_BASE`, `REWARDKIT_JUDGE=gemini/<model>`); real Gemini keys never enter the container.
+- The verifier runs `harbor-rewardkit` against gbench's host-side `GeminiRelay` on Docker's bridge gateway (`--verifier-env GEMINI_API_KEY=<placeholder>`, `GEMINI_API_BASE=http://<gateway>:<port>/v1beta`, `REWARDKIT_JUDGE=gemini/<model>`); real Gemini keys never enter the container.
+- Judge relay failures fail closed rather than scoring as `0`: a 100% relay outage or unreachable relay raises `infra_required`, and partial judge failures are recorded under `harness_errors["judge_relay"]` with `status="completed_with_errors"`.
 
 ## Prerequisites & Environment Knobs
 - Docker daemon + local `gbench-terminal-bench:harbor-0.28.0` image.

@@ -1068,8 +1068,9 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
   `gbench-sweagent-for-eval:82422422-rex3`; swe_bench_live's SWE-agent-for-eval rollouts),
   `GBENCH_MULTI_SWE_BENCH_AGENT_IMAGE` (default `gbench-mswe-agent:88217624`; multi_swe_bench's MSWE-agent
   rollouts).
-- swe_bench_pro: `GBENCH_SWE_BENCH_PRO_TASK_HOST` (the address gbench's relay listens on, default
-  `172.17.0.1`: the V2 task sandboxes reach the endpoint only through it, it adds the endpoint
+- swe_bench_pro: `GBENCH_SWE_BENCH_PRO_TASK_HOST` (the address gbench's relay listens on; default
+  auto-detected from Docker's `bridge` gateway, falling back to `172.17.0.1`: the V2 task sandboxes
+  reach the endpoint only through it, it adds the endpoint
   key (VLLM_API_KEY, else OPENAI_API_KEY) when one is set, and the endpoint failures it counts
   are harness errors),
   `GBENCH_SWE_BENCH_PRO_TASK_ENDPOINT` (not used by the V2 locked protocol or the one-shot mode:
@@ -1093,9 +1094,10 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
   OPENAI_API_KEY=EMPTY, OPENAI_BASE_URL and, when set, the `HARBOR_*` variables (other than
   `HARBOR_TELEMETRY`: gbench always sets `HARBOR_TELEMETRY=0`, Harbor's telemetry off) and the
   proxy variables.
-- terminal_bench_4: shares the `GBENCH_TB_*` knobs above; adds `GBENCH_TB4_CPU_ONLY=1` to select
-  the 63-task CPU-only package (`terminal-bench/terminal-bench-cpu-only`, omitting the 3 GPU tasks;
-  marks `leaderboard_comparable=False`).
+- terminal_bench_4: shares the `GBENCH_TB_*` knobs above; preflight verifies Docker NVIDIA GPU
+  allocation (`nvidia-container-toolkit`) for the 3 GPU tasks unless `GBENCH_TB4_CPU_ONLY=1` is set
+  to select the 63-task CPU-only package (`terminal-bench/terminal-bench-cpu-only`, omitting the 3
+  GPU tasks; marks `leaderboard_comparable=False`).
 - terminal_bench_science: shares the `GBENCH_TB_*` knobs above (70 tasks, 5 trials/task).
 - swe_atlas_qna: shares the `GBENCH_TB_*` knobs above (124 tasks, 3 trials/task); adds
   `GBENCH_SWE_ATLAS_DATASET_DIR` (optional local v1.1 Harbor task directory) and
@@ -1382,7 +1384,8 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
   covered by the DOCKER-USER rule). During the run the orchestrator's network monitor checks DNS and
   web egress on it, and before a task's grading starts the orchestrator stops every process the
   agent left in the task container. The proxy
-  listens on the docker bridge gateway `172.17.0.1`, or on `GBENCH_WILDCLAWBENCH_TASK_HOST`, which
+  listens on the task network's gateway auto-detected via `docker network inspect` (falling back to
+  the default docker bridge gateway `172.17.0.1`), or on `GBENCH_WILDCLAWBENCH_TASK_HOST`, which
   must be a gateway of the task network (`docker network inspect`), or on `127.0.0.1` with the
   host network, on port 18795 by default; with the host network `GBENCH_WILDCLAWBENCH_JUDGE_PORT`
   may not be 18789-18793 or 18800-18899. A task with a

@@ -16,6 +16,30 @@
 docker build -t gbench-terminal-bench:harbor-0.28.0 -f gbench/docker/terminal_bench.Dockerfile gbench/docker
 ```
 
+The canonical 66-task suite also includes 3 GPU-requiring tasks (`fp8-rmsnorm-gemm`,
+`jax-speedrun-gpu`, and `math-eval-grader`). Unless `GBENCH_TB4_CPU_ONLY=1` is set, preflight
+verifies that Docker can allocate an NVIDIA GPU (`nvidia-container-toolkit` configured for
+Docker); hosts without Docker GPU passthrough fail closed upfront.
+
+On Debian/Ubuntu hosts (after configuring the official NVIDIA Container Toolkit apt repository;
+see https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html),
+enable NVIDIA GPU passthrough for Docker with:
+
+```bash
+sudo apt-get install -y nvidia-container-toolkit && \
+  sudo nvidia-ctk runtime configure --runtime=docker && \
+  sudo systemctl restart docker
+```
+
+Verify Docker GPU allocation before running `terminal_bench_4`:
+
+```bash
+docker run --rm --gpus driver=nvidia,count=1 --entrypoint nvidia-smi gbench-terminal-bench:harbor-0.28.0
+```
+
+Hosts without NVIDIA GPUs (or without Docker GPU passthrough) can opt into the 63-task
+CPU-only package via `GBENCH_TB4_CPU_ONLY=1` (`leaderboard_comparable=False`).
+
 ## Protocol & Knobs
 - **Trials per task (`-k`):** `5` by default (`SUBMIT.md` leaderboard minimum). An explicit `--attempt-count` above `5` raises it; lower values keep `5`.
 - **Sampling:** Terminus-2 with `temperature=1.0` under `--thinking` (`0.0` without), `parser_name="json"`, no `max_tokens`, `--agent-timeout-multiplier 1.0`, and `--max-retries 3`.

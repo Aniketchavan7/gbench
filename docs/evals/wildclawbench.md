@@ -119,8 +119,9 @@ The image's OpenClaw is configured with `tools.web.search.provider: "brave"` and
 `apiKey: "${BRAVE_API_KEY}"`. Right after run_batch starts each task container, the launcher:
 - rewrites the Brave API origin `https://api.search.brave.com` in every file of the container's
   OpenClaw bundle (`dist/*.js`) to the Gemini proxy's origin as the task container reaches it
-  (`http://172.17.0.1:<judge port>` with the default bridge network, `http://127.0.0.1:<judge
-  port>` with the host network), and checks that no occurrence is left;
+  (`http://<gateway>:<judge port>` with the bridge/custom network, auto-detected via `docker network
+  inspect` with `172.17.0.1` fallback, or `http://127.0.0.1:<judge port>` with the host network), and
+  checks that no occurrence is left;
 - sets `tools.web.search.apiKey` in `/root/.openclaw/openclaw.json` to the fixed placeholder
   `gbench-gemini-grounding` (not a credential; the proxy ignores it; without a value the OpenClaw
   gateway refuses to start);
@@ -412,8 +413,9 @@ status `completed_with_errors`. If no task is left, the run hard-errors (`infra_
   never uses an `http(s)_proxy` from the environment. An unreachable model endpoint is an HTTP 502.
   An unreachable endpoint, an HTTP 5xx or 429 from it, or a reply it cuts off is recorded as a
   harness event (see "Harness errors").
-- The proxy listens only on the address the task containers reach it at: the docker bridge
-  gateway `172.17.0.1` with the default bridge network, or `GBENCH_WILDCLAWBENCH_TASK_HOST` when
+- The proxy listens only on the address the task containers reach it at: the task network's
+  gateway auto-detected via `docker network inspect` (`172.17.0.1` fallback), or
+  `GBENCH_WILDCLAWBENCH_TASK_HOST` when
   set, which must be a gateway address of the task network as `docker network inspect` reports it
   (anything else is a hard error); `127.0.0.1` with the host network. It never listens on every
   interface or on the host's external interfaces, and the task containers' judge, web search and
@@ -465,7 +467,7 @@ itself. The result records the task network (`task_network`).
   18800-18899) on the host itself: gbench checks before the run that each of them can be bound on
   `127.0.0.1` and hard-errors (`infra_required`) naming the busy ones, recommending the default
   bridge network, where each task container has its own ports. They reach the Gemini proxy at the
-  docker bridge gateway `172.17.0.1` (or
+  auto-detected task-network gateway (`172.17.0.1` fallback, or
   `GBENCH_WILDCLAWBENCH_TASK_HOST`, a gateway of the task network; `127.0.0.1` with the host
   network). The proxy runs in the orchestrator on the host network whatever the task network is,
   so it relays the agent's model calls to the model URL as given (`GBENCH_WILDCLAWBENCH_TASK_ENDPOINT`
@@ -555,7 +557,7 @@ served), and in `thinking_off` the requests that turned thinking off, sent at th
   the helper model gets the agent's request as sent.
 - **Concurrency**: on the default bridge network each task container has its own network namespace,
   so tasks run in parallel (`GBENCH_WILDCLAWBENCH_PARALLEL`, default `--concurrency`); the task
-  containers must reach the docker bridge gateway `172.17.0.1` (or the gateway
+  containers must reach the auto-detected task-network gateway (`172.17.0.1` fallback, or the gateway
   `GBENCH_WILDCLAWBENCH_TASK_HOST` names; the proxy listens there). With the host network the
   OpenClaw gateway's fixed port forces **serial** execution (`parallel` is clamped to 1). A harness
   event is attributed to the task whose container made the request (see "Harness errors").
@@ -692,7 +694,7 @@ harness error, the modality means and `weighted_overall`) over the union of the 
 | `GBENCH_WILDCLAWBENCH_IMAGE` | `gbench-wildclawbench:3d22dcf2-v9` | orchestrator image tag |
 | `GBENCH_WILDCLAWBENCH_TASK_IMAGE` | `wildclawbench-ubuntu:v1.3` | prebaked task image (host-loaded) |
 | `GBENCH_WILDCLAWBENCH_TASK_NETWORK` | `bridge` | task-container docker network (`bridge`, `host`, or a network name); the metadata-server check runs on it; `host` needs the OpenClaw ports free on this host (checked) |
-| `GBENCH_WILDCLAWBENCH_TASK_HOST` | `172.17.0.1` | when the network is not `host`: the address the proxy listens on and the task containers reach it at (the judge URL is `http://<host>:<judge port>/v1`, also the origin of their `web_search` and model calls); when set it must be a gateway address of the task network (`docker network inspect`) |
+| `GBENCH_WILDCLAWBENCH_TASK_HOST` | auto-detected gateway (`172.17.0.1` fallback) | when the network is not `host`: the address the proxy listens on and the task containers reach it at (the judge URL is `http://<host>:<judge port>/v1`, also the origin of their `web_search` and model calls); when set it must be a gateway address of the task network (`docker network inspect`) |
 | `GBENCH_WILDCLAWBENCH_TASK_ENDPOINT` | (the model endpoint) | override the model URL the proxy relays the agent's model calls to (`/v1` appended when missing) |
 | `GBENCH_WILDCLAWBENCH_JUDGE_PORT` | `18795` when free, else a free port | port the orchestrator's Gemini proxy listens on (with the `host` network, not `18789`-`18793` or `18800`-`18899`) |
 | `GBENCH_WILDCLAWBENCH_CATEGORIES` | (all six) | comma list of categories to run |

@@ -333,10 +333,12 @@ def harbor_exit_reason(returncode: int) -> str:
 
 
 def harness_error_reasons(*, parse: int, missing: int, expected_tasks: int, n_trials: int,
-                          returncode: Optional[int], exc: int, dns: int) -> List[str]:
+                          returncode: Optional[int], exc: int, dns: int,
+                          judge_relay: int = 0) -> List[str]:
     """The comparability reasons of a run's harness errors, in the order the result lists them:
     unreadable trial results, expected trials without a result, a non-zero Harbor exit, trials
-    lost to exceptions outside the model's control, trials lost to DNS failures."""
+    lost to exceptions outside the model's control, trials lost to DNS failures, and judge relay
+    errors."""
     reasons: List[str] = []
     if parse:
         reasons.append(f"{parse} trial result(s) could not be read (harness errors), left out "
@@ -351,16 +353,20 @@ def harness_error_reasons(*, parse: int, missing: int, expected_tasks: int, n_tr
     if dns:
         reasons.append(f"{dns} trial(s) lost to harness errors (DNS failures in the verifier's "
                        "package installs), left out of the score")
+    if judge_relay:
+        reasons.append(f"{judge_relay} trial(s)/call(s) hit Gemini judge relay harness errors")
     return reasons
 
 
 def harness_status_reason(*, exc: int, dns: int, parse: int, missing: int,
-                          expected_trials: int, returncode: Optional[int]) -> Optional[str]:
+                          expected_trials: int, returncode: Optional[int],
+                          judge_relay: int = 0) -> Optional[str]:
     """The result's status_reason: the harness errors left out of the score and a non-zero
     Harbor exit, named; None when there are none."""
     parts = [f"{n} {what}" for n, what in (
         (exc, "trial(s) raised an exception outside the model's control"),
         (dns, "trial(s) lost their verifier to a DNS failure"),
+        (judge_relay, "trial(s)/call(s) hit Gemini judge relay harness errors"),
         (parse, "trial result(s) could not be read"),
         (missing, f"of the {expected_trials} expected trial(s) have no result")) if n]
     if returncode not in (0, None):
@@ -2339,6 +2345,186 @@ def _setting_reasons(result: Dict[str, Any]) -> List[str]:
     return out
 
 
+_JUDGE_BLACKHOLE_EXCEPTIONS = frozenset({
+    "RewardFileNotFoundError",
+    "RewardFileEmptyError",
+    "VerifierOutputParseError",
+})
+
+
+def finalize_judge_relay_result(
+    result: Dict[str, Any],
+    relay_record: Dict[str, Any],
+    *,
+    suite_name: str,
+    docs_url: str,
+) -> Dict[str, Any]:
+    """Attach `judge_relay` and enforce fail-closed accounting for Harbor LLM-judge suites.
+
+    Harbor's default verifier-outcome rules treat `RewardFileNotFoundError` / `AgentTimeoutError`
+    as a 0.0 model score for deterministic suites (`terminal_bench`, `terminal_bench_4`,
+    `terminal_bench_science`). For LLM-judge suites (`complex_constraints`, `chartography`,
+    `swe_atlas_qna`), however, a broken Gemini relay (403 refused paths, 401 rejected keys,
+    upstream 5xx/429 errors, or a network blackhole where zero judge requests ever reach the
+    relay while verifiers produce no reward file) must never publish a fabricated 0.0% score
+    with `status="success"`.
+    """
+    from .base import add_comparability_reason
+
+    result["judge_relay"] = relay_record
+    if result.get("empty_shard"):
+        return result
+
+    calls = relay_record.get("calls") or []
+    ok_calls = sum(
+        int(c.get("requests") or 0)
+        for c in calls
+        if isinstance(c, dict)
+        and str(c.get("status", "")).isdigit()
+        and 200 <= int(c["status"]) < 300
+    )
+    refused_items = [x for x in (relay_record.get("requests_refused") or []) if isinstance(x, dict)]
+    refused_count = sum(int(x.get("requests") or 0) for x in refused_items)
+    upstream_errors = {
+        str(k): int(v or 0)
+        for k, v in (relay_record.get("harness_errors") or {}).items()
+        if int(v or 0) > 0
+    }
+    over_limits = {
+        str(k): int(v or 0)
+        for k, v in (relay_record.get("requests_over_limits") or {}).items()
+        if int(v or 0) > 0
+    }
+    rejected_count = int(relay_record.get("requests_rejected") or 0)
+    auth_failures = refused_count + sum(upstream_errors.values()) + sum(over_limits.values())
+    relay_failed = auth_failures > 0 or (rejected_count > 0 and ok_calls == 0)
+
+    traces = list(result.get("sample_traces") or [])
+    if not traces:
+        if relay_failed:
+            raise infra_required(
+                suite_name,
+                f"Gemini judge relay recorded harness errors ({auth_failures} refused/upstream, "
+                f"{rejected_count} rejected, {ok_calls} succeeded) and no trial was scored.",
+                docs_url,
+            )
+        return result
+
+    # Build a concise human-readable summary of relay failures.
+    detail_parts: List[str] = []
+    if refused_count:
+        sample_paths = ", ".join(
+            f"{x.get('method', 'POST')} {x.get('path', '?')} (x{x.get('requests', 1)})"
+            for x in refused_items[:3]
+        )
+        detail_parts.append(f"{refused_count} refused request(s) [{sample_paths}]")
+    if upstream_errors:
+        detail_parts.append(
+            "upstream errors: " + ", ".join(f"{k}={v}" for k, v in sorted(upstream_errors.items()))
+        )
+    if over_limits:
+        detail_parts.append(
+            "over-limit rejections: " + ", ".join(f"{k}={v}" for k, v in sorted(over_limits.items()))
+        )
+    if rejected_count and ok_calls == 0:
+        detail_parts.append(f"{rejected_count} unauthorized (401) request(s) with 0 succeeded calls")
+    relay_summary = "; ".join(detail_parts)
+
+    if not relay_failed:
+        # Gate B2: firewall / broken-verifier blackhole -- zero successful judge calls reached
+        # the relay while every non-harness-error trial produced no numeric reward (reward=None)
+        # and at least one hit a missing/unparseable reward file exception. Explicit numeric
+        # `reward == 0.0` (e.g. missing submission scored deterministically) is NOT flagged.
+        non_harness = [t for t in traces if not t.get("harness_error")]
+        if (
+            ok_calls == 0
+            and non_harness
+            and all(t.get("reward") is None for t in non_harness)
+            and any(t.get("exception") in _JUDGE_BLACKHOLE_EXCEPTIONS for t in non_harness)
+        ):
+            excs = sorted({str(t.get("exception")) for t in non_harness if t.get("exception")})
+            raise infra_required(
+                suite_name,
+                f"Gemini judge verifier failed across all {len(non_harness)} trial(s) "
+                f"(0 judge requests reached GeminiRelay; exceptions: {', '.join(excs)}). "
+                "Verify verifier container connectivity to GeminiRelay and harbor-rewardkit setup.",
+                docs_url,
+            )
+        return result
+
+    # Gate A: Reclassify reward-less trials (including AgentTimeoutError where Harbor still ran
+    # the verifier and hit the broken relay) as `judge_relay` harness errors.
+    judge_excluded = 0
+    for t in traces:
+        if t.get("reward") is None and not t.get("harness_error"):
+            t["harness_error"] = "judge_relay"
+            t["harness_error_reason"] = f"Gemini judge relay failure: {relay_summary}"
+            t["passed"] = False
+            t["is_correct"] = False
+            t["scoring_excluded"] = True
+            judge_excluded += 1
+
+    traces = annotate_trials(traces)
+    harness = [t for t in traces if t.get("harness_error")]
+    total = len(traces) - len(harness)
+
+    # Gate B1: Total judge outage -- zero scored trials remain -> fail closed.
+    if total == 0:
+        raise infra_required(
+            suite_name,
+            f"no {suite_name} trial was scored because Gemini judge relay failed "
+            f"({relay_summary}; {ok_calls} succeeded call(s)).",
+            docs_url,
+        )
+
+    # Gate C: Partial outage or recovered relay errors -- exclude affected reward-less trials,
+    # mark completed_with_errors and non-comparable, and record judge_relay in harness_errors.
+    correct = sum(1 for t in traces if t.get("passed") and not t.get("harness_error"))
+    parse = int(result.get("parse_failures") or 0)
+    prev_he = dict(result.get("harness_errors") or {})
+    missing = int(prev_he.get("missing") or 0)
+    exc = sum(1 for t in harness if t.get("harness_error") == "exception")
+    dns = sum(1 for t in harness if t.get("harness_error") == "dns")
+    judge_count = judge_excluded or (auth_failures + (rejected_count if ok_calls == 0 else 0))
+    new_he = {
+        kind: n
+        for kind, n in (
+            ("exception", exc),
+            ("dns", dns),
+            ("judge_relay", judge_count),
+            ("parse", parse),
+            ("missing", missing),
+        )
+        if n
+    }
+    attempts_meta = result.get("attempts") or {}
+    k = int(attempts_meta.get("attempts_per_sample") or 1)
+    req_k = int(attempts_meta.get("attempts_requested") or 1)
+    src_k = str(attempts_meta.get("source") or "")
+
+    result.update({
+        "sample_traces": traces,
+        "total_questions": total,
+        "effective_n": total,
+        "correct_answers": correct,
+        "accuracy": round(100.0 * correct / total, 2),
+        "failed_requests": len(harness) + parse + missing,
+        "attempts": attempts_report(traces, req_k, k, src_k),
+        "category_accuracy": category_accuracy(traces),
+        "harness_errors": new_he,
+        "harness_error_trials": sorted(str(t.get("trial_name")) for t in harness),
+        "partial": bool(harness or parse or missing),
+        "status": "completed_with_errors",
+    })
+    note = f"Gemini judge relay error ({relay_summary})"
+    prev_sr = result.get("status_reason")
+    result["status_reason"] = f"{prev_sr}; {note}" if prev_sr else f"harness errors: {note}"
+    if result.get("leaderboard_comparable_reason") == "full canonical run":
+        result["leaderboard_comparable_reason"] = ""
+    add_comparability_reason(result, note)
+    return result
+
+
 def merge_harbor_shards(results: List[Dict[str, Any]], *,
                         suite_name: str = "terminal_bench",
                         full_task_count: Optional[int] = None,
@@ -2365,6 +2551,9 @@ def merge_harbor_shards(results: List[Dict[str, Any]], *,
     harness = [t for t in traces if t.get("harness_error")]
     exc = sum(1 for t in harness if t.get("harness_error") == "exception")
     dns = sum(1 for t in harness if t.get("harness_error") == "dns")
+    judge_trace = sum(1 for t in harness if t.get("harness_error") == "judge_relay")
+    judge_shard = sum(int((r.get("harness_errors") or {}).get("judge_relay") or 0) for r in results)
+    judge_relay = max(judge_trace, judge_shard)
     parse = sum(int(r.get("parse_failures") or 0) for r in results)
     missing = sum(int((r.get("harness_errors") or {}).get("missing") or 0) for r in results)
     total = len(traces) - len(harness)
@@ -2388,14 +2577,16 @@ def merge_harbor_shards(results: List[Dict[str, Any]], *,
         kept.append(f"the merged shards hold {len(selected)} tasks, not the full "
                     f"{full_task_count}")
     kept += harness_error_reasons(parse=parse, missing=missing, expected_tasks=len(selected),
-                                  n_trials=k, returncode=None, exc=exc, dns=dns)
+                                  n_trials=k, returncode=None, exc=exc, dns=dns,
+                                  judge_relay=judge_relay)
     kept += [f"shard {label}: {harbor_exit_reason(rc)}" for label, rc in failed_exits]
 
     merged = dict(first)
     for key in ("empty_shard", "full_set_items", "accuracy_withheld_reason"):
         merged.pop(key, None)
     status_reason = harness_status_reason(exc=exc, dns=dns, parse=parse, missing=missing,
-                                          expected_trials=expected, returncode=None)
+                                          expected_trials=expected, returncode=None,
+                                          judge_relay=judge_relay)
     if failed_exits:
         exits = "; ".join(f"Harbor exited with status {rc} on shard {label}"
                           for label, rc in failed_exits)
@@ -2438,13 +2629,14 @@ def merge_harbor_shards(results: List[Dict[str, Any]], *,
         "task_image_prepull": None,
         "dataset_cache": None,
         "harness_errors": {kind: n for kind, n in (("exception", exc), ("dns", dns),
+                                                    ("judge_relay", judge_relay),
                                                     ("parse", parse), ("missing", missing)) if n},
         "harness_error_trials": sorted(str(t.get("trial_name")) for t in harness),
         "partial": bool(harness or parse or missing),
         "setting_deviations": settings,
         "leaderboard_comparable": not kept,
         "leaderboard_comparable_reason": "; ".join(kept) or "full canonical run",
-        "status": ("completed_with_errors" if (harness or parse or missing or failed_exits
+        "status": ("completed_with_errors" if (harness or judge_relay or parse or missing or failed_exits
                                                or any(r.get("status") == "completed_with_errors"
                                                       for r in results))
                    else "success"),

@@ -309,6 +309,7 @@ def test_complex_constraints_run_wires_harbor_and_relay(monkeypatch, tmp_path):
     fake_relay = MagicMock()
     fake_relay.placeholder = "PLACEHOLDER"
     fake_relay.origin = "http://172.17.0.1:19999"
+    fake_relay.native_base_url = "http://172.17.0.1:19999/v1beta"
     fake_relay.start.return_value = fake_relay
     fake_relay.record.return_value = {"requests": 1}
     monkeypatch.setattr(GR, "GeminiRelay", lambda *a, **kw: fake_relay)
@@ -325,6 +326,7 @@ def test_complex_constraints_run_wires_harbor_and_relay(monkeypatch, tmp_path):
     spec = captured["spec"]
     assert spec.suite_name == "complex_constraints"
     assert spec.dataset_path_override == str(tmp_path)
+    assert ("GEMINI_API_BASE", "http://172.17.0.1:19999/v1beta") in spec.verifier_env
     assert ("REWARDKIT_JUDGE", "gemini/gemini-2.5-pro") in spec.verifier_env
     fake_relay.stop.assert_called_once()
 

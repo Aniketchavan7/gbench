@@ -104,7 +104,10 @@ assert need <= regs, need - regs" \
     && git config --system --add safe.directory /opt/MSWE-agent
 
 COPY mswe_agent_run.py /opt/gbench/mswe_agent_run.py
-RUN grep -q "^def install_apt_archive_fallback" /opt/gbench/mswe_agent_run.py \
+RUN chmod -R a+rX,go-w /opt/gbench \
+    && chmod a+r,go-w /opt/mswe-agent-constraints.txt \
+    && su -s /bin/sh nobody -c "test -r /opt/gbench/mswe_agent_run.py" \
+    && grep -q "^def install_apt_archive_fallback" /opt/gbench/mswe_agent_run.py \
     && grep -q "^def install_rollout_error_record" /opt/gbench/mswe_agent_run.py \
     && cd /opt/MSWE-agent && venv/bin/python -c "import sys; sys.path[:0] = ['/opt/gbench', '.']; \
 import mswe_agent_run as d; rec = d.install_client_timeout(d.CLIENT_TIMEOUT_S); \

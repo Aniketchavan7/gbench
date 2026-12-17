@@ -24,9 +24,11 @@
    which marks the run `leaderboard_comparable=False`).
 3. **Gemini API key (`GEMINI_API_KEY` or `GEMINI_API_KEYS`):** Chartography's verifier runs
    `harbor-rewardkit==0.1.7` (`judge.toml`). gbench starts a host-side `GeminiRelay` on Docker's default
-   bridge gateway (`172.17.0.1:<port>`) and passes only `--verifier-env GEMINI_API_KEY=<placeholder>`,
-   `GEMINI_API_BASE=http://172.17.0.1:<port>`, and `REWARDKIT_JUDGE=gemini/<model>`; no real Gemini key
-   ever enters the harness or task container.
+   bridge gateway (`<gateway>:<port>`) and passes only `--verifier-env GEMINI_API_KEY=<placeholder>`,
+   `GEMINI_API_BASE=http://<gateway>:<port>/v1beta`, and `REWARDKIT_JUDGE=gemini/<model>`; no real Gemini key
+   ever enters the harness or task container. Judge relay failures fail closed (`infra_required` on a
+   100% outage or unreachable relay; partial failures recorded under `harness_errors["judge_relay"]`
+   with `status="completed_with_errors"`).
 
 ## Protocol & Knobs
 - **Trials per task (`-k`):** `1` by default.

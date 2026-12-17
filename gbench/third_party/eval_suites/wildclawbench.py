@@ -484,21 +484,35 @@ def _same_address(a: str, b: str) -> bool:
         return a == b
 
 
+def _prefer_ipv4(addresses: List[str]) -> str:
+    """Return the first IPv4 address in `addresses`, else the first entry, else empty string."""
+    import ipaddress
+    for addr in addresses:
+        try:
+            if ipaddress.ip_address(addr).version == 4:
+                return addr
+        except ValueError:
+            continue
+    return addresses[0] if addresses else ""
+
+
 def _proxy_host(task_network: str) -> str:
     """The address the orchestrator's Gemini proxy listens on, and the task containers reach it at.
 
     With the host network: 127.0.0.1. Otherwise GBENCH_WILDCLAWBENCH_TASK_HOST when set, which must
     be a gateway address of the task network (the default bridge when the network is empty), as
-    `docker network inspect` reports it; else the default bridge gateway 172.17.0.1. The proxy holds
-    the Gemini keys and the model key, so it never listens on another interface of the host, and
-    the task containers' judge, web search and model calls never go anywhere but to it."""
+    `docker network inspect` reports it; when unset, auto-detects the task network's gateway via
+    `docker network inspect` (preferring IPv4 for the AF_INET proxy server), falling back to the
+    default bridge gateway 172.17.0.1. The proxy holds the Gemini keys and the model key, so it
+    never listens on another interface of the host, and the task containers' judge, web search and
+    model calls never go anywhere but to it."""
     if task_network == "host":
         return "127.0.0.1"
     host = os.environ.get("GBENCH_WILDCLAWBENCH_TASK_HOST", "").strip()
-    if not host:
-        return _BRIDGE_GATEWAY_DEFAULT
     network = task_network or "bridge"
     gateways = _network_gateways(network)
+    if not host:
+        return _prefer_ipv4(gateways) or _BRIDGE_GATEWAY_DEFAULT
     if not any(_same_address(host, g) for g in gateways):
         raise infra_required(
             "wildclawbench", f"GBENCH_WILDCLAWBENCH_TASK_HOST={host!r} is not a gateway address of "
