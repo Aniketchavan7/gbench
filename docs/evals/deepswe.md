@@ -8,10 +8,18 @@
 
 ## Prerequisites
 
-1. Build the local Harbor `0.28.0` image (`gbench-terminal-bench:harbor-0.28.0`; see [docker-sandboxes.md](docker-sandboxes.md)).
-2. Accept the dataset gate on HuggingFace for `datacurve/deep-swe` and download the pinned revision locally:
+1. Build the local Harbor `0.28.0` image (`gbench-terminal-bench:harbor-0.28.0`; see [toolchains.md](toolchains.md) and [docker-sandboxes.md](docker-sandboxes.md)):
 
    ```bash
+   docker build -t gbench-terminal-bench:harbor-0.28.0 \
+     -f gbench/docker/terminal_bench.Dockerfile \
+     gbench/docker
+   ```
+
+2. Accept the dataset gate on HuggingFace for `datacurve/deep-swe`, export `HF_TOKEN`, and download the pinned revision locally:
+
+   ```bash
+   export HF_TOKEN=...
    huggingface-cli download datacurve/deep-swe \
      --repo-type dataset \
      --revision 6d6f134460c137e24c6bb7e1e69954116ea9dbb3 \
@@ -26,7 +34,7 @@
 
 ```bash
 export GBENCH_DEEPSWE_DATASET_DIR=/path/to/deep-swe
-gbench --evals-only --evals deepswe --remote-endpoint http://127.0.0.1:8000/v1 --max-output-tokens 65536 --sandboxes 4
+gbench --evals-only --evals deepswe --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --max-output-tokens 65536 --sandboxes 4
 ```
 
 ### Environment Variables

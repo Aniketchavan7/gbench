@@ -218,7 +218,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 4096
 ```
 
-`--max-output-tokens` is required on the command line but not applied without
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is not applied without
 `--eval-thinking`: every request carries the script's 2048. With `--eval-thinking` each request
 gets `--max-output-tokens` instead (the 2048 cap is not applied to reasoning). The reply carries a `reasoning` field before the program; a reply cut off before
 its `completion` field is scored as an empty program, as upstream scores it.

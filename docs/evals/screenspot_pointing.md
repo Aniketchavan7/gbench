@@ -78,7 +78,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals screenspot_pointing \
        --max-output-tokens 65536 --eval-limit 20
 ```
-`--max-output-tokens` is required by the CLI but not applied (see Sampling). Drop `--eval-limit`
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is not applied (see Sampling). Drop `--eval-limit`
 for the full run. With a server that gbench launches,
 `--eval-max-soft-tokens` (`70`/`140`/`280`/`560`/`1120`) is accepted for this suite as well (it
 cannot be combined with `--remote-endpoint`).

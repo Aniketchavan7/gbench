@@ -77,7 +77,7 @@ commit `652c89d0ca9df547706735883097e9537d40dc47`:
   reaches it is cut there and graded as it stands, as simple-evals grades it;
   `replies_at_sampler_max_tokens` counts them, as `replies_at_official_max_tokens` does; the 2048
   is the chat sampler's official cap in gpqa's `SIMPLE_EVALS_SAMPLING`, which gpqa, simpleqa and
-  this suite pass to base's token-limit policy), and `--max-output-tokens` (required by the CLI)
+  this suite pass to base's token-limit policy), and `--max-output-tokens`
   is not applied. With `--eval-thinking` the 2048 is not applied, because it was written for
   non-reasoning generation: every request carries the run's budget, `--max-output-tokens`,
   instead (`official_sampling` records `max_tokens` 2048 with `max_tokens_applied: false` and
@@ -141,8 +141,7 @@ export GEMINI_API_KEY="..."
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals healthbench --max-output-tokens 16384
 ```
-Add `--eval-limit 20` for a quick (non-comparable) subset. `--max-output-tokens` is required by
-the CLI; a no-think request does not apply it (it sends simple-evals' `max_tokens` 2048), and a
+Add `--eval-limit 20` for a quick (non-comparable) subset. `--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); a no-think request does not apply it (it sends simple-evals' `max_tokens` 2048), and a
 thinking request sends it in place of the 2048.
 
 ## Sharding

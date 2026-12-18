@@ -152,8 +152,8 @@ sampling), and does not follow either setting.
 
 No `max_tokens` is sent either, in either mode (the token-limit policy's "not sent" case,
 `official_sampling.send_max_tokens: false`): the notebook's config sets no `max_output_tokens`, so
-the server's default applies, the room left in the context window. `--max-output-tokens`, which
-the CLI requires, is recorded as not applied in `max_output_tokens_note`. A turn cut off at the
+the server's default applies, the room left in the context window. `--max-output-tokens`
+(optional; defaults to 16384 no-think / 32768 `--thinking`) is recorded as not applied in `max_output_tokens_note`. A turn cut off at the
 end of the window is counted in `truncated_responses`, and an empty final response is scored
 fully incorrect and named in `leaderboard_comparable_reason` (see above).
 
@@ -163,7 +163,7 @@ export GEMINI_API_KEY=...            # or GEMINI_API_KEYS=k1,k2
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals deepsearch_qa --max-output-tokens 16384
 ```
-`--max-output-tokens` is required for every eval run and is recorded as not applied (no
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is recorded as not applied (no
 `max_tokens` is sent). Add `--eval-limit 20` for a quick check.
 
 ## Sharding

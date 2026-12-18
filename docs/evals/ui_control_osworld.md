@@ -155,7 +155,7 @@ export GBENCH_OSWORLD_VM_DIR=/srv/osworld
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals ui_control_osworld --max-output-tokens 65536
 ```
-(`--max-output-tokens` is required for every eval run; the OSWorld agent sends its own per-step
+(`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); the OSWorld agent sends its own per-step
 `max_tokens`, so the value does not reach this suite's requests.)
 
 ## Sharding and `--eval-limit`

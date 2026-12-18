@@ -661,7 +661,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-26B-A4B-it --evals bfcl_v4_agentic \
        --eval-categories memory_kv,memory_vector,memory_rec_sum --max-output-tokens 65536
 ```
-`--max-output-tokens` is required for every eval run. The harness builds its own requests and
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`). The harness builds its own requests and
 sends no `max_tokens`; gbench's endpoint relay puts the run's `--max-output-tokens` on each of
 them (see *Token budget* under Sampling).
 

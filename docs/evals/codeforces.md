@@ -194,7 +194,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals codeforces --sandboxes 8 \
        --max-output-tokens 32768
 ```
-`--max-output-tokens` is required on the command line; with `--eval-thinking` give the reasoning
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); with `--eval-thinking` give the reasoning
 room (for example 65536).
 Generated code runs in a bubblewrap jail (read-only root, no network, strict timeout);
 `--sandboxes` bounds concurrency.

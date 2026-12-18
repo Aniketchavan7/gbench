@@ -14,6 +14,7 @@ results/07-31-160229/
 |-- summary.json                                            # Every result of the run (golden set included) and every failure; an eval result's sample_traces stay in its eval_*.json (`sample_traces_omitted` names the file and count)
 |-- eval_summary.csv                                        # Eval results and failures as a table (written when evals ran; includes an OVERALL row plus per-category rows whenever category_accuracy is present)
 |-- eval_gpqa_gemma-4-12B-it_hf.json                        # One eval suite's result, with its sample-level traces
+|-- specdec_gemma-4-12B-it.json                             # Speculative decoding / MTP throughput & acceptance results (written when --specdec / --specdec-only ran)
 |-- performance/
 |   |-- serve_gemma-4-12B-it_hf_b32.json                    # Serving metrics per batch size (_mm suffix: multimodal; with --campaign, serve_<model>_<fmt>_<campaign>_b<N>.json)
 |   |-- throughput_gemma-4-12B-it_hf_in1024_out128_b32.json # Offline throughput per geometry

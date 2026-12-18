@@ -40,5 +40,5 @@
 ## Running
 ```bash
 GEMINI_API_KEY=... GBENCH_CHARTOGRAPHY_DATASET_DIR=/path/to/chartography-tasks \
-  gbench --evals chartography --remote-endpoint http://127.0.0.1:8000/v1 --model <model> --thinking --max-output-tokens 65536 --sandboxes 4
+  gbench --evals chartography --remote-endpoint http://127.0.0.1:8000/v1 --models <model> --tokenizer <model> --thinking --max-output-tokens 65536 --sandboxes 4
 ```

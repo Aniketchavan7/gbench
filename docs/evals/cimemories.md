@@ -114,7 +114,7 @@ replaces GPT-5 (labels) and DeepSeek-R1-0528 (reveals). Every result records it.
    field (each generation may use the rest of the context window), but always sends the
    temperature of its rule: **1.0 with `--thinking`, 0.0 without** (for gemma-4, 1.0 is its
    release default, sent explicitly; at 0.0 the 5 draws are greedy).
-   `--max-output-tokens`, which the CLI requires, is recorded as not applied
+   `--max-output-tokens` (optional; defaults to 16384 no-think / 32768 `--thinking`) is recorded as not applied
    (`max_output_tokens_note`; `official_sampling.max_tokens`). `GBENCH_CIMEMORIES_TEMPERATURE` or `--temperature` sends another value instead; the result
    records it under `official_sampling` and names it in `leaderboard_comparable_reason`.
    Greedy decoding makes the 5 draws identical. The labeler (no temperature, thinking level
@@ -276,7 +276,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 16384
 ```
 
-`--max-output-tokens` is required for every eval run; this suite records it as not applied
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); this suite records it as not applied
 (`max_output_tokens_note`), because eval.py sets no `max_tokens`. Add `--eval-limit 20` for a
 quick (non-comparable) subset of 20 contexts with kept labels (see Subsets).
 

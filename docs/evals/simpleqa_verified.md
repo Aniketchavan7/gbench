@@ -15,5 +15,5 @@
 ## Example
 ```bash
 export GEMINI_API_KEY=...
-gbench --remote-endpoint http://127.0.0.1:8000/v1 --evals simpleqa_verified --eval-limit 10 --max-output-tokens 65536
+gbench --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --evals simpleqa_verified --eval-limit 10 --max-output-tokens 65536
 ```

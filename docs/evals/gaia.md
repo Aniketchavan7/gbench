@@ -260,7 +260,7 @@ export GEMINI_API_KEY=...
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals gaia --max-output-tokens 16384
 ```
-`--max-output-tokens` is required for every eval run; it is applied only to a `--thinking` run
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); it is applied only to a `--thinking` run
 (see [Sampling](#sampling)). Add `--eval-limit 20` for a quick check. The test setting (writes
 the submission file, then stops with `infra_required` naming it):
 ```bash

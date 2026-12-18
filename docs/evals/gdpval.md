@@ -172,7 +172,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals gdpval --max-output-tokens 65536
 ```
 
-`--max-output-tokens` is required for every eval run and is recorded as not applied (no
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is recorded as not applied (no
 `max_tokens` is sent, see [Sampling](#sampling)). The inputs include images (also the
 photographs inside two input `.zip` files), page images for the 5 input PDFs with no text layer,
 and 13 audio files (10 `.wav`/`.mp3` inputs across 4 tasks, plus the 3 audio clips inside the
@@ -238,8 +238,8 @@ stays at 0.0.
 
 The paper gives no output budget either, so no `max_tokens` is sent, in either mode (the
 token-limit policy's "not sent" case, `official_sampling.send_max_tokens: false`): each generation
-may use the room left in the context window, the server's default. `--max-output-tokens`, which
-the CLI requires, is recorded as not applied in `max_output_tokens_note`, and a generation cut off
+may use the room left in the context window, the server's default. `--max-output-tokens`
+(optional; defaults to 16384 no-think / 32768 `--thinking`) is recorded as not applied in `max_output_tokens_note`, and a generation cut off
 at the end of the window is counted in `truncated_responses`.
 
 ## What the benchmark actually demands (measured 2026-08-17)

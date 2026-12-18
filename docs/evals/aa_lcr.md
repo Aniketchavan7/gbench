@@ -123,7 +123,7 @@ export GEMINI_API_KEY="..."
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals aa_lcr --max-output-tokens 16384
 ```
-`--max-output-tokens` is required by the CLI but not applied in either mode (see Maximum output
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is not applied in either mode (see Maximum output
 tokens above). Add `--eval-limit 20` for a quick (non-comparable) subset. The full run is 300 generations
 (100 questions x 3 repeats) of ~100k-token prompts; prefix caching on the server helps.
 

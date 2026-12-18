@@ -454,8 +454,8 @@ the tasks stopped by the wall clock that had waited, with their wait).
     without `--thinking`, and each turn may use the room left in the context window, what the
     server allows when the field is absent (gbench still counts the prompt, so a prompt that
     cannot fit is refused as over-context; the field is never sent, whether or not the window
-    is known). `--max-output-tokens`, which the
-    CLI requires for every run, is not applied and the result says so in
+    is known). `--max-output-tokens` (optional;
+    defaults to 16384 no-think / 32768 `--thinking`) is not applied and the result says so in
     `max_output_tokens_note`; the global tool-loop turn ceiling
     (`GBENCH_TOOL_LOOP_MAX_OUTPUT_TOKENS`) does not apply either. A task whose last turn still
     stops at the end of the window, as it would upstream, is counted in `truncated_responses`;
@@ -702,6 +702,6 @@ docker build --target mongo -t gbench-mcp-atlas-mongo:a0b3c979 -f docker/mcp_atl
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals mcp_atlas --max-output-tokens 16384
 ```
-The CLI requires `--max-output-tokens` for every eval run; this suite records it as not applied
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); this suite records it as not applied
 (`max_output_tokens_note`), because the harness sends no `max_tokens`.
 Add `--eval-limit 20` for a quick check.

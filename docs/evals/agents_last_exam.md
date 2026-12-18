@@ -23,7 +23,17 @@
    docker pull agentslastexam/ale-ubuntu22-docker:v1.1@sha256:0b223c5042bedfa78f37f17881f6b410aa3d745310b667e5dff62637363c5085
    ```
 
-4. Download the ALE task data bundle locally (either `scripts/fetch_task_data.sh` from gated `agents-last-exam/agents-last-exam-data-archive` for full `input/` + `reference/` grading, or `agents-last-exam/agents-last-exam-data`) and export `GBENCH_ALE_DATA_DIR=/path/to/ale-data`.
+4. Accept the gate on HuggingFace for `agents-last-exam/agents-last-exam-data-archive` (full `input/` + hidden `reference/` grading) or use the public `agents-last-exam/agents-last-exam-data`, export `HF_TOKEN`, download the task data locally, and export `GBENCH_ALE_DATA_DIR=/path/to/ale-data`:
+
+   ```bash
+   export HF_TOKEN=...
+   # Full gated archive (includes hidden reference/ for deterministic graders):
+   huggingface-cli download agents-last-exam/agents-last-exam-data-archive \
+     --repo-type dataset \
+     --local-dir /path/to/ale-data
+   # Or run upstream's scripts/fetch_task_data.sh from rdi-berkeley/agents-last-exam@2e91edd3
+   ```
+
 5. **Graders and credentials:** gbench runs the orchestrator container with a credential-free environment (it never forwards raw external judge API keys into the container). Local Docker runs therefore cover deterministic-grader tasks; tasks requiring an external LLM judge (`judge_preflight.py`) are not evaluated with host judge keys.
 
 ## Running
@@ -33,7 +43,7 @@
 ```bash
 export GBENCH_ALE_DATA_DIR=/path/to/ale-data
 export GBENCH_ALE_TASK_SET=docker
-gbench --evals-only --evals agents_last_exam --remote-endpoint http://127.0.0.1:8000/v1 --max-output-tokens 65536 --sandboxes 4
+gbench --evals-only --evals agents_last_exam --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --max-output-tokens 65536 --sandboxes 4
 ```
 
 The orchestrator container runs on `--network host` (non-root `--user`, `--cap-drop ALL`, `--security-opt no-new-privileges`) so it can reach each sibling task container's loopback CUA server (`127.0.0.1:<port>`), while task containers run on Docker's `bridge` network (gated by `require_task_network_blocked`) and reach the model only through gbench's host-side `EndpointRelay` (`OPENAI_API_KEY=EMPTY`).

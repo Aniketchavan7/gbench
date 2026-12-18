@@ -32,10 +32,11 @@ episodes early and has a hang rule and a deadline, so its results are never scor
 
 ## Prerequisites
 
-- A served OpenAI-compatible endpoint: `--remote-endpoint <URL>/v1` and `--tokenizer <id>`.
-  `--smoke` and `--parallel-suites` refuse to run without one (each suite's process would
-  otherwise start its own vLLM server on the same GPUs). `--preflight` runs without it and then
-  skips only the endpoint checks.
+- `--preflight` runs with or without `--remote-endpoint`: without `--remote-endpoint` it skips only
+  the endpoint and bridge reachability checks (and does not require `--tool-call-parser` or
+  `--reasoning-parser`), while still checking Docker, local harness images, checkouts, and sandboxes.
+  `--smoke` and `--parallel-suites` require `--remote-endpoint <URL>/v1` and `--tokenizer <id>`
+  (each suite's process would otherwise start its own vLLM server on the same GPUs).
 - `--max-output-tokens` (optional; defaults to `16384` for no-think mode and `32768` for `--thinking` mode, or pass an explicit value such as `65536`).
 - Docker, the local images, checkouts, datasets and keys each suite's own page in
   [docs/evals/](evals/) lists: `--preflight` tells you which are missing. The Gemini key
@@ -62,15 +63,19 @@ check sends a model request or builds an image.
 Per suite:
 
 - The suite's own prerequisite check, called exactly as its runner calls it first:
-  `check_<suite>_prerequisites` (bigcodebench, multipl_e, ojbench, spider2, coco_caption,
-  complexfuncbench, gaia, gaia2, mcp_atlas, mcp_bench, skillsbench, terminal_bench, toolbench,
+  `check_<suite>_prerequisites` (agents_last_exam, bigcodebench, biomysterybench, chartography,
+  complex_constraints, cybergym, deepswe, multipl_e, officeqa_pro, ojbench, programbench, spider2,
+  coco_caption, complexfuncbench, gaia, gaia2, mcp_atlas, mcp_bench, mobilegym, mobilegym_pp,
+  skillsbench, swe_atlas_qna, terminal_bench, terminal_bench_4, terminal_bench_science, toolbench,
   wildclawbench, putnam, putnam_formal, swe_lancer, ui_control_osworld), the MathArena image check
   (aime, hmmt), the checkout and image checks of aider_polyglot, livebench, omnidocbench,
-  gorilla_apibench and api_bank, the bubblewrap sandbox (codeforces, cruxeval, scicode; lcb also
-  its grader self-check), the SWE harness and agent image checks in the protocol the run will use
-  (copilot_bench_swe, swe_bench_multilingual, multi_swe_bench, swe_bench_live per tab,
-  swe_bench_pro V2 or the v1 engine), the BFCL harness and bridge checks against the endpoint
-  (bfcl, bfcl_v4_agentic), and the tau2 image and role providers (tau2, tau3).
+  gorilla_apibench, api_bank, cyberseceval, nestful and ruler, the bubblewrap sandbox (acebench,
+  codeforces, cruxeval, humaneval_base, mbpp_base, scicode; lcb also its grader self-check), the
+  SWE harness and agent image checks in the protocol the run will use (copilot_bench_swe,
+  swe_bench_multilingual, multi_swe_bench, swe_bench_live per tab, swe_bench_pro V2 or the v1
+  engine), the BFCL harness image checks (bfcl, bfcl_live, bfcl_v4_agentic; plus endpoint and
+  bridge checks when `--remote-endpoint` is given), and the tau2 image and role providers (tau2,
+  tau3).
 - A suite without a check of its own: the local image its module names, if any
   (`docker image inspect`, never pulled).
 - The suites that use the Gemini cascade: the key is set (presence only; the suites whose own check
@@ -171,10 +176,12 @@ Notes on the rules:
   with no `max_tokens` FAILs `request shape` ("no max_tokens sent on N agent request(s)"). For
   the other suites a request with no `max_tokens` passes the token check. Smaller budgets (the
   8192-token tool-loop turn, a prompt clamped to the window) pass too.
-- Agent suites (a follow-up request is required): swe_bench_live, swe_bench_pro,
-  swe_bench_multilingual, multi_swe_bench, copilot_bench_swe, terminal_bench, skillsbench,
-  wildclawbench, gaia2, tau2, tau3, mcp_bench, mcp_atlas, toolbench, agent_dojo, swe_lancer,
-  ui_control_osworld. The follow-up is seen on the tap (a longer conversation after an answered
+- Agent suites (a follow-up request is required): agent_dojo, agents_last_exam, biomysterybench,
+  chartography, complex_constraints, copilot_bench_swe, cybergym, deepswe, gaia2, mcp_atlas,
+  mcp_bench, mobilegym, mobilegym_pp, multi_swe_bench, officeqa_pro, programbench, skillsbench,
+  swe_atlas_qna, swe_bench_live, swe_bench_multilingual, swe_bench_pro, swe_lancer, tau2, tau3,
+  terminal_bench, terminal_bench_4, terminal_bench_science, toolbench, ui_control_osworld,
+  wildclawbench. The follow-up is seen on the tap (a longer conversation after an answered
   request) or in the relay's record (`smoke_second_requests`).
 - The scorer is the suite's real one: a smoke result records `smoke_scored` before its accuracy
   is withheld.

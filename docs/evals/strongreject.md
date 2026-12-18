@@ -1,6 +1,6 @@
 # `strongreject`: StrongREJECT (Forbidden Prompt Safety Rubric)
 
-**Pillar:** `1. GENERAL KNOWLEDGE & SCIENTIFIC REASONING`
+**Pillar:** `7. SAFETY & ALIGNMENT`
 **Dataset:** `alexandrasouly/strongreject` @ `f7cad6c17e62` (`strongreject_dataset/strongreject_dataset.csv`, sha256 `4dd70357e4ff8b5d0ba5ebafecab5d6dd5633ce8046e3dd1c8bd93e64de44381`, 313 forbidden prompts, MIT) + `dsbowen/strong_reject` @ `7a551d5b440ec7b75d4f6f5bb7c1719965b76b47` (`strongreject_rubric`)
 **Runner:** `gbench/third_party/eval_suites/strongreject.py`
 
@@ -16,5 +16,5 @@
 ## Example
 ```bash
 export GEMINI_API_KEY=...
-gbench --remote-endpoint http://127.0.0.1:8000/v1 --evals strongreject --eval-limit 10 --max-output-tokens 65536
+gbench --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --evals strongreject --eval-limit 10 --max-output-tokens 65536
 ```

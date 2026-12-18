@@ -10,7 +10,10 @@
 - Judge relay failures fail closed rather than scoring as `0`: a 100% relay outage or unreachable relay raises `infra_required`, and partial judge failures are recorded under `harness_errors["judge_relay"]` with `status="completed_with_errors"`.
 
 ## Prerequisites & Environment Knobs
-- Docker daemon + local `gbench-terminal-bench:harbor-0.28.0` image.
+- Docker daemon + local `gbench-terminal-bench:harbor-0.28.0` image (see [terminal_bench.md](terminal_bench.md) and [toolchains.md](toolchains.md)):
+  ```bash
+  docker build -t gbench-terminal-bench:harbor-0.28.0 -f gbench/docker/terminal_bench.Dockerfile gbench/docker
+  ```
 - `GBENCH_COMPLEX_CONSTRAINTS_DATASET_DIR`: required path to the locally provisioned 75-task Harbor directory (`<dir>/<task>/task.toml`).
 - `GBENCH_COMPLEX_CONSTRAINTS_ALLOW_SAMPLE=1`: opt-in flag allowing `<75` tasks (e.g., the 2 public HuggingFace sample tasks; marks `leaderboard_comparable=False`).
 - `GEMINI_API_KEY` or `GEMINI_API_KEYS` for the `GeminiRelay`.
@@ -19,5 +22,5 @@
 ```bash
 export GBENCH_COMPLEX_CONSTRAINTS_DATASET_DIR=/path/to/complex-constraints-v1.1
 export GEMINI_API_KEY=...
-gbench --remote-endpoint http://127.0.0.1:8000/v1 --evals complex_constraints --eval-limit 5 --max-output-tokens 65536
+gbench --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --evals complex_constraints --eval-limit 5 --max-output-tokens 65536
 ```

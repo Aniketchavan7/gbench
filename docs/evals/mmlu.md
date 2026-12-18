@@ -156,7 +156,7 @@ Against a server started with `--max-logprobs 100` (see Requirements):
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals mmlu --max-output-tokens 65536
 ```
-`--max-output-tokens` is required by the CLI for every eval run, but it does not affect the
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and it does not affect the
 MMLU score: each letter is read from the top-100 log-probabilities of the one token the request
 generates, and that token is not scored. The result says so in `max_output_tokens_note`. Add `--eval-n-shot 0` for a zero-shot run (not
 leaderboard-comparable).

@@ -77,7 +77,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 32768
 ```
 `--eval-thinking` is recommended (multi-hop). Add `--eval-limit 20` for a quick stratified subset
-(flagged in the reason). `--max-output-tokens` is required by the CLI and is sent as every
+(flagged in the reason). `--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is sent as every
 request's `max_tokens`.
 
 The run logs its planned workload in one line at its start (for example `[frames] --eval-limit 5:

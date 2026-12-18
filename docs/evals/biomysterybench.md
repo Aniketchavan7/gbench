@@ -22,7 +22,7 @@
 ## Running
 
 ```bash
-gbench --evals-only --evals biomysterybench --remote-endpoint http://127.0.0.1:8000/v1 --max-output-tokens 65536 --sandboxes 4
+gbench --evals-only --evals biomysterybench --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --max-output-tokens 65536 --sandboxes 4
 ```
 
 Each `run_bash` tool call executes inside an ephemeral hardened container (`--init`, `--network none`, `--cap-drop ALL`, `--security-opt no-new-privileges`, non-root `--user`, and a credential-free host environment). `--shard` and `--eval-limit` (stratified by `human_solvable`) are supported.

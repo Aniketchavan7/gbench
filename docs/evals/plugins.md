@@ -73,8 +73,7 @@ def run_<name>(model_name: str, base_url: str, concurrency: int,
 - `model_name` is the id the endpoint serves the model under, `base_url` the endpoint (ending in
   `/v1`), `concurrency` the number of requests to send at once (`--eval-concurrency`, default
   `--batch-sizes[0]`), `enable_thinking` whether `--eval-thinking` is set.
-- `kwargs` carries the run's settings: `max_output_tokens` (`--max-output-tokens`, required for
-  every eval run), `limit` (`--eval-limit`: N samples for the whole plugin suite in total, never N per setting; spread it over your suite's settings with `gbench.runners.eval_suites.sampling.allocate_limit`, keep the attempts per sample unchanged, log the planned workload in one line at the start and return it as `eval_limit_plan`), `temperature` (`--temperature`, or None for the
+- `kwargs` carries the run's settings: `max_output_tokens` (`--max-output-tokens`, optional; defaults to 16384 no-think / 32768 `--thinking`), `limit` (`--eval-limit`: N samples for the whole plugin suite in total, never N per setting; spread it over your suite's settings with `gbench.runners.eval_suites.sampling.allocate_limit`, keep the attempts per sample unchanged, log the planned workload in one line at the start and return it as `eval_limit_plan`), `temperature` (`--temperature`, or None for the
   default, the same for every suite: 1.0 with `--eval-thinking`, else 0.0), `attempt_count` (`--attempt-count`), `tokenizer` (`--tokenizer`),
   `sandboxes` (`--sandboxes`, for a plugin that runs containers), `eval_max_soft_tokens` and
   `eval_n_shot` (set for a plugin only in an `--evals all` run, since the CLI accepts

@@ -324,7 +324,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
 ```
 Add `--eval-limit 20` for a quick subset stratified by `primary_tag` (flagged in the reason) and
 `--eval-thinking` to measure the thinking mode (give it a larger `--max-output-tokens`, e.g.
-32768). `--max-output-tokens` is required by the CLI; it is sent as every request's `max_tokens`
+32768). `--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); it is sent as every request's `max_tokens`
 only with `--eval-thinking` (without it, each request carries WildBench's 4,096).
 
 The run logs its planned workload in one line at its start (for example `[wildbench] --eval-limit

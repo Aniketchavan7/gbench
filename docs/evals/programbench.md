@@ -22,7 +22,7 @@
 `programbench` is in `NAMED_ONLY_SUITES` (omitted from `--evals all`):
 
 ```bash
-gbench --evals-only --evals programbench --remote-endpoint http://127.0.0.1:8000/v1 --max-output-tokens 65536 --sandboxes 4
+gbench --evals-only --evals programbench --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --max-output-tokens 65536 --sandboxes 4
 ```
 
 Task rollout containers (`programbench/<owner>_1776_<repo>.<sha>:task_cleanroom_v6` on Docker Hub) run with `--network none` and `--user agent --cap-drop SYS_PTRACE`; the orchestrator reaches the served model only through gbench's host-side `EndpointRelay` using placeholder `OPENAI_API_KEY=EMPTY`. During `programbench eval`, test containers run on Docker's default bridge network (so gbench checks that the cloud metadata server is blocked on `bridge`), test blobs are fetched from `programbench/ProgramBench-Tests` pinned via `PROGRAMBENCH_HF_REPO`/`PROGRAMBENCH_HF_REVISION`, and per-instance scores apply upstream `programbench info` filtering (`get_active_branches`/`get_ignored_tests`).

@@ -287,7 +287,7 @@ export GEMINI_API_KEY="..."
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals tau3 --sandboxes 8 --max-output-tokens 65536
 ```
-`--max-output-tokens` is required for every eval run. As for tau2 (see
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`). As for tau2 (see
 [tau2.md](tau2.md#token-budget)), the agent sends no `max_tokens` (as upstream) and gbench's
 endpoint relay puts the run's `--max-output-tokens` on every agent request (tau3 is in
 `swe_agentic.AGENT_MAX_TOKENS_SUITES`); the Gemini user simulator, judge and embeddings are never

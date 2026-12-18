@@ -340,7 +340,7 @@ gbench --evals-only --models google/gemma-4-E4B-it --tool-call-parser gemma4 --n
        --evals complexfuncbench --eval-concurrency 8 --max-output-tokens 2048
 ```
 
-`--max-output-tokens` is required by the CLI; a no-think run sends upstream's per-turn 2048
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); a no-think run sends upstream's per-turn 2048
 whatever its value, and a `--thinking` run sends the run's budget (never below
 `--max-output-tokens`), as described under Sampling.
 

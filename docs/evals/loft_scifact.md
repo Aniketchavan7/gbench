@@ -106,7 +106,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals loft_scifact \
        --max-output-tokens 65536
 ```
-`--max-output-tokens` is required by the CLI but not applied (see Decoding). Add
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is not applied (see Decoding). Add
 `--eval-limit N` for a quick subset of N queries (stratified, and not leaderboard-comparable).
 The run logs its planned workload at its start and records it as `eval_limit_plan`.
 

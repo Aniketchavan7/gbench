@@ -53,5 +53,5 @@ CPU-only package via `GBENCH_TB4_CPU_ONLY=1` (`leaderboard_comparable=False`).
 
 ## Running
 ```bash
-gbench --evals terminal_bench_4 --remote-endpoint http://127.0.0.1:8000/v1 --model <model> --thinking --max-output-tokens 65536 --sandboxes 4
+gbench --evals terminal_bench_4 --remote-endpoint http://127.0.0.1:8000/v1 --models <model> --tokenizer <model> --thinking --max-output-tokens 65536 --sandboxes 4
 ```

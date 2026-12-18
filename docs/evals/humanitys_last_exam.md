@@ -129,8 +129,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals humanitys_last_exam --eval-thinking \
        --max-output-tokens 32768
 ```
-`--eval-thinking` is recommended (frontier reasoning). `--max-output-tokens` is required by the
-CLI but not applied here: HLE sends no completion-token cap, so each request asks for the rest of
+`--eval-thinking` is recommended (frontier reasoning). `--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is not applied here: HLE sends no completion-token cap, so each request asks for the rest of
 the context window (`max_output_tokens_note` records the value given). Add `--eval-limit 20` for a
 quick stratified subset (flagged in the reason; calibration needs at least 200 samples).
 The run logs its planned workload at its start and records it as `eval_limit_plan`.

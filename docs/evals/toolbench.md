@@ -294,7 +294,7 @@ export GEMINI_API_KEY=...        # or GEMINI_API_KEYS=key1,key2 (it wins when bo
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals toolbench --max-output-tokens 65536
 ```
-`--max-output-tokens` is required for every eval run. Without `--thinking` it is not applied
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`). Without `--thinking` it is not applied
 (recorded in `max_output_tokens_note`): upstream's `max_tokens=1024` is sent on every turn. With
 `--thinking` it is every turn's budget (see [Sampling](#sampling)).
 The runner starts the image on docker's bridge network with gbench's relays (see

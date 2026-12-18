@@ -132,7 +132,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 32000 \
        --suite-timeout 36000            # CDM rendering is slow; raise the timeout
 ```
-`--max-output-tokens` is required by the CLI; it is the budget only with `--thinking` (without
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); it is the budget only with `--thinking` (without
 it, every request carries the reference script's 32000).
 
 What happens: gbench generates one markdown transcription per page against your endpoint, writes

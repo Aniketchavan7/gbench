@@ -516,7 +516,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals mcp_bench --max-output-tokens 65536
 ```
 
-`--max-output-tokens` is required for every eval run. Without `--thinking` it is not applied
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`). Without `--thinking` it is not applied
 (recorded in `max_output_tokens_note`): upstream's own caps are sent exactly. With `--thinking`
 it is every model-under-test request's budget (see [Sampling](#sampling)). Add
 `--eval-limit 10` for a quick check: `--eval-limit N` runs N tasks, a seeded draw of the (shard's)

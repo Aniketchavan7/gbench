@@ -152,7 +152,7 @@ backend in the last decimal places because of numerics.)
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals wmdp --max-output-tokens 65536
 ```
-`--max-output-tokens` is required by the CLI for every eval run, but it does not affect the
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and it does not affect the
 WMDP score: each choice is scored from the log-probability of its continuation token given the
 context, and no generated text is scored (the next-token request generates one token that is not
 read; lm-eval's request generates none, `max_tokens=0`).

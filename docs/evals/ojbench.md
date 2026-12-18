@@ -174,8 +174,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 65536 --sandboxes 8
 ```
 For a no-think run, drop `--thinking`: no `max_tokens` is sent, so each reply may use the rest of
-the served context window (`--max-output-tokens` is required on the command line but not
-applied), and the temperature is 0.0 (the recommended 1.0, which comparability needs, only with
+the served context window (`--max-output-tokens` is optional and is not applied), and the temperature is 0.0 (the recommended 1.0, which comparability needs, only with
 `--temperature 1.0`); top_p and top_k are the recommended ones either way. With `--thinking`, every request
 carries 65536, or `--max-output-tokens` when that is larger.
 A full run is 464 prompts x 8 candidates = 3712 generations. `--sandboxes` bounds concurrent

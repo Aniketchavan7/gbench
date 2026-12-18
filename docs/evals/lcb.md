@@ -149,7 +149,7 @@ request, self-repair included, and is named there too unless it is the 0 lcb_run
 
 | mode | max_tokens sent | why |
 | --- | --- | --- |
-| no-think | 2000 (less only for a prompt that leaves less room in the served context window, which the result names); `--max-output-tokens` (required on the command line) is not applied | the official cap of the `LMStyle.OpenAIChat` runner gbench follows |
+| no-think | 2000 (less only for a prompt that leaves less room in the served context window, which the result names); `--max-output-tokens` is not applied | the official cap of the `LMStyle.OpenAIChat` runner gbench follows |
 | `--eval-thinking` | the run's budget: `--max-output-tokens`, else gbench's thinking floor (32768) | the 2000 cap was written for non-reasoning generation, so it is not applied to reasoning. lcb_runner has no reasoning-model setting for the OpenAIChat style: its reasoning styles are vendor-API variants with their own prompts (`OpenAIReason`: no max_tokens, temperature or top_p; `OpenAIReasonPreview`: `max_completion_tokens` 25000; `Claude3Thinking`: `max_tokens` 32000 with a 24000 thinking budget; `GeminiThinking`: no `max_output_tokens`), and its open reasoning models (`LMStyle.DeepSeekR1`, `LMStyle.QwQ`) run through `runner/vllm_runner.py` with `--max_tokens` given on the command line |
 
 `max_output_tokens_note` states the mode's choice, and `official_sampling` records `max_tokens`
@@ -227,7 +227,7 @@ range.
 ```bash
 # Leaderboard-shaped run: lcb_runner's sampling is the default (10 samples per problem, then
 # one self-repair generation for every rejected code generation sample, max_tokens 2000 on
-# every request; --max-output-tokens is required but not applied without --eval-thinking)
+# every request; --max-output-tokens is optional and not applied without --eval-thinking)
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals lcb --sandboxes 8 \
        --max-output-tokens 16384

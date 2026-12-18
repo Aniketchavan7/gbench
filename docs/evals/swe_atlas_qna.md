@@ -35,5 +35,5 @@
 
 ## Running
 ```bash
-GEMINI_API_KEY=... gbench --evals swe_atlas_qna --remote-endpoint http://127.0.0.1:8000/v1 --model <model> --thinking --max-output-tokens 65536 --sandboxes 4
+GEMINI_API_KEY=... gbench --evals swe_atlas_qna --remote-endpoint http://127.0.0.1:8000/v1 --models <model> --tokenizer <model> --thinking --max-output-tokens 65536 --sandboxes 4
 ```

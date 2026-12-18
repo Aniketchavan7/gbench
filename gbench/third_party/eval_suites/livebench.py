@@ -252,7 +252,7 @@ BUILD_COMMAND = (f"docker build -t {LIVEBENCH_IMAGE_DEFAULT} -f docker/livebench
 #: gbench's one local change to the pinned LiveBench checkout. docker/livebench.Dockerfile checks
 #: the file's sha256, replaces the line and checks the patched sha256 (the build fails otherwise);
 #: _check_prereqs checks the patched sha256 in the image before each run; every result records it.
-#: Verified 2026-09-26 in gbench-livebench:0baa4aa7 built from a GitHub clone at LIVEBENCH_COMMIT,
+#: Verified 2026-09-26 in gbench-livebench:1d1006a0 built from a GitHub clone at LIVEBENCH_COMMIT,
 #: with a model-free grading run of stub answers to all 200 instruction_following questions of
 #: release 2024-11-25: gen_ground_truth_judgment.py exits 0 and writes 400 judgments (the unpatched
 #: image raises the TypeError), and all_groups.csv's instruction_following equals the mean of the

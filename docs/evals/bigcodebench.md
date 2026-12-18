@@ -327,7 +327,7 @@ suite, drawn once by the loader and spread over the two splits (`sampling.alloca
 split. Both splits draw from the same seeded task order, so the split with fewer tasks runs a
 subset of the other's. The run logs its plan on its first line and records it as
 `eval_limit_plan`. `--max-output-tokens`
-is required on the command line: it is not applied to a no-think run, whose every request carries
+is optional (defaults to 16384 no-think / 32768 `--thinking`): it is not applied to a no-think run, whose every request carries
 upstream's 1280, and it is the budget of every `--eval-thinking` request (the 1280 is not applied
 to reasoning).
 

@@ -90,7 +90,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --suite-timeout 36000          # the full 225-exercise pass@2 run is long
 ```
 
-`--max-output-tokens` is required by the gbench command line for every eval run. aider itself
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`). aider itself
 sends no `max_tokens` (aider/models.py `Model.send_completion` adds one only from a model's
 settings, and an `openai/<id>` model has none), with and without `--thinking`. gbench's relay puts
 the run's `--max-output-tokens` on every request that carries none

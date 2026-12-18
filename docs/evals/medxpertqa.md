@@ -28,8 +28,7 @@ letter is the gold label.
 
 - Token limit (the token-limit policy): upstream's `APIAgent` (`eval/model/api_agent.py`)
   sends **`max_tokens` 2048** on every call for a served model's name (see Sampling below).
-  Without `--eval-thinking` both turns carry 2048, so `--max-output-tokens` (required by the
-  CLI) is not applied (`max_output_tokens_note` says so) and a turn that stops there goes on as
+  Without `--eval-thinking` both turns carry 2048, so `--max-output-tokens` is not applied (`max_output_tokens_note` says so) and a turn that stops there goes on as
   it arrived (`replies_at_official_max_tokens` counts them, for turn 1 under
   `medxpertqa_rationale_turn`). With `--eval-thinking` the 2048 is not applied, because it was
   written for non-reasoning generation: both turns are sent the run's `--max-output-tokens`,

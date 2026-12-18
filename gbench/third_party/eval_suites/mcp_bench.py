@@ -560,7 +560,7 @@ def _image_labels(image: str) -> Dict[str, Any]:
 def image_applies_request_policy(image: str) -> bool:
     """Whether `image` carries REQUEST_POLICY_LABEL at REQUEST_POLICY_VERSION: built from a
     Dockerfile that applies the run's thinking switch, temperature, --thinking budget and request
-    timeout to the model under test and counts its failed requests. gbench-toolbench:aa4ed9f4 carries the
+    timeout to the model under test and counts its failed requests. gbench-toolbench:aa4ed9f4-v5 carries the
     same label."""
     return _image_labels(image).get(REQUEST_POLICY_LABEL) == REQUEST_POLICY_VERSION
 

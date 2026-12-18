@@ -432,7 +432,7 @@ export GEMINI_API_KEY="..."
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals tau2 --sandboxes 8 --max-output-tokens 65536
 ```
-`--max-output-tokens` is required for every eval run.
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`).
 
 ### Token budget
 tau2's agent sends no `max_tokens` (with or without `--thinking`), as upstream. gbench's endpoint

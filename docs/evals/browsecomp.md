@@ -126,7 +126,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals browsecomp --max-output-tokens 16384
 ```
 Add `--eval-limit 20` for a quick stratified subset (flagged in the reason) and
-`--eval-thinking` to measure the thinking mode. `--max-output-tokens` is required by the CLI; a
+`--eval-thinking` to measure the thinking mode. `--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); a
 no-think request does not apply it (it sends simple-evals' `max_tokens` 2048), and a thinking
 request sends it in place of the 2048.
 

@@ -55,7 +55,7 @@ grader, with no partial credit.
   per problem (a larger `--attempt-count` is honoured).
 - **Sampling**: temperature 0.0 without `--eval-thinking`, 1.0 (the model's shipped
   `generation_config.json`) with it; `--temperature` or `GBENCH_IMO_ANSWER_BENCH_TEMPERATURE`
-  override. `max_tokens` is `--max-output-tokens` (required by the CLI).
+  override. `max_tokens` is `--max-output-tokens`.
 
 ## Headline metric and how to read it
 `accuracy` = correct attempts / graded attempts: accuracy averaged over the 8 (or more) runs.

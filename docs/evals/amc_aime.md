@@ -63,7 +63,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 65536
 ```
 
-`--max-output-tokens` is required on the command line and sets the per-request answer budget
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and sets the per-request answer budget
 (with `--eval-thinking`, leave room for the reasoning).
 
 `GBENCH_AMC_AIME_TEMPERATURE` overrides the temperature for this suite (else 0.0 greedy, or 1.0

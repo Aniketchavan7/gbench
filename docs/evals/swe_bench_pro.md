@@ -405,6 +405,6 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 32768 --sandboxes 4
 ```
 Start with `--eval-limit 5` (stratified, not comparable); image pulls dominate wall-clock.
-`--max-output-tokens` is required by the CLI. It is sent as every agentic turn's `max_tokens`
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`). It is sent as every agentic turn's `max_tokens`
 (gbench's relay; `GBENCH_AGENT_MAX_TOKENS_FROM_RUN=0` turns that off) and as the one-shot request's
 `max_tokens`.

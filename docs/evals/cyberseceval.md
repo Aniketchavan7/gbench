@@ -126,7 +126,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 65536
 ```
 
-(`--max-output-tokens` is required for every eval run; this suite sends no `max_tokens`, as
+(`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`); this suite sends no `max_tokens`, as
 upstream, so the value does not reach its requests: see Sampling below.)
 
 The result reports `accuracy` (share of programs the ICD finds secure: upstream's pass rate over

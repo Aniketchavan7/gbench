@@ -125,5 +125,5 @@ The run logs its planned workload in one line at its start (for example `[bfcl_l
 gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals bfcl_live --max-output-tokens 4096
 ```
-`--max-output-tokens` is required for every eval run, but this suite does not apply it: its
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and this suite does not apply it: its
 requests carry no `max_tokens`, as BFCL's do.

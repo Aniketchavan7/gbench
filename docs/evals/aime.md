@@ -194,7 +194,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 65536
 ```
 
-- `--max-output-tokens` is required on the command line and, for a model with no MathArena config
+- `--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and, for a model with no MathArena config
   (every Gemma model), sets the per-request budget, for the
   first reply and for the last-chance reply; with thinking, leave room for the reasoning.
 - 4 runs per problem are always made (120 generations, plus one last-chance turn for each reply

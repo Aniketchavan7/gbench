@@ -248,7 +248,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --tokenizer google/gemma-4-E4B-it --evals scicode --sandboxes 8 \
        --max-output-tokens 16384
 ```
-`--max-output-tokens` is required on the command line but not applied here: like SciCode, the
+`--max-output-tokens` is optional (defaults to 16384 no-think / 32768 `--thinking`) and is not applied here: like SciCode, the
 suite sends no `max_tokens`.
 Add `--thinking` to measure the thinking model (at temperature 1.0, so not leaderboard-comparable), or
 `--eval-limit N` for a smoke run (N problems; reported as not leaderboard-comparable). A problem is

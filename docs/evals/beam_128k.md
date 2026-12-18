@@ -93,7 +93,7 @@ Ported from [mohammadtavakoli78/BEAM](https://github.com/mohammadtavakoli78/BEAM
   `temperature_matches_official`), and a mismatch is named in `leaderboard_comparable_reason`.
   Upstream's reader model is given no `max_tokens` (`src/llm.py` `BuildLLm`, or
   `init_chat_model`), so no request carries one: each answer may use what the window leaves
-  after the pruned prompt, and `--max-output-tokens` (required by the CLI) is not sent
+  after the pruned prompt, and `--max-output-tokens` is not sent
   (`max_output_tokens_note`; `official_sampling.send_max_tokens: false`). With
   `--eval-thinking` it sets the answer room pruning keeps.
 

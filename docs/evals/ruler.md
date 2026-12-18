@@ -176,7 +176,7 @@ gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
        --max-output-tokens 65536
 ```
 Without `--thinking` each request carries its task's RULER cap, so `--max-output-tokens`
-(required by the CLI) only sets the budget of a `--thinking` run (the token-limit policy; the caps
+(optional; defaults to 16384 no-think / 32768 `--thinking`) only sets the budget of a `--thinking` run (the token-limit policy; the caps
 are recorded as not applied to reasoning).
 
 `--eval-limit N` runs N samples in total, dealt over the `(task@band)` cells (one per cell
