@@ -489,32 +489,10 @@ def _save_eval_summary_csv(
         trace_cat = (next(iter(trace_cats)) if len(trace_cats) == 1 and None not in trace_cats
                      else ("OVERALL" if trace_cats else None))
 
-        # One category row stands for the suite only when it carries every question: a run
-        # whose other categories were left out of the score (harness errors, excluded samples)
-        # gets an OVERALL row plus the category row instead.
-        only = next(iter(cat_acc.values())) if len(cat_acc) == 1 else None
-        if only is not None and (not isinstance(only, dict)
-                                 or only.get("total", total_q) == total_q):
-            single_cat = list(cat_acc.keys())[0]
-            rows.append({
-                "Pillar": pillar,
-                "Model": model,
-                "Format": fmt,
-                "Eval Suite": eval_name.upper(),
-                "Subcategory": single_cat,
-                "Thinking": thinking,
-                "Questions": total_q,
-                "Attempts": attempts_col,
-                "Effective N": effective_n,
-                "Correct": correct,
-                "Accuracy (%)": acc,
-                "Metric": metric_col,
-                "Headline Metrics": headline,
-                "Status": status,
-                "Reason": reason_col,
-                "Duration (s)": duration,
-            })
-        elif cat_acc:
+        # Always emit an OVERALL row whenever category_accuracy is non-empty (so callers can
+        # filter Subcategory == "OVERALL" uniformly across 1-category and multi-category suites),
+        # followed by each individual subcategory row (skipping a duplicate "OVERALL" key).
+        if cat_acc:
             # Main overall suite row
             rows.append({
                 "Pillar": pillar,
@@ -536,8 +514,13 @@ def _save_eval_summary_csv(
             })
             # Individual subcategory rows
             for cat, cstats in sorted(cat_acc.items()):
-                ctot = cstats.get("total", 0)
-                ccorr, _cacc = _category_cells(cstats, r)   # _cacc can be None (undefined metric)
+                if cat == "OVERALL" and len(cat_acc) == 1:
+                    continue
+                if isinstance(cstats, dict):
+                    ctot = cstats.get("total", 0)
+                    ccorr, _cacc = _category_cells(cstats, r)   # _cacc can be None (undefined metric)
+                else:
+                    ctot, ccorr, _cacc = total_q, correct, cstats
                 cacc = f"{float(_cacc):.2f}" if isinstance(_cacc, (int, float)) else "-"
                 rows.append({
                     "Pillar": pillar,
@@ -2988,8 +2971,10 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     elif run_mode == "specdec only":
         logger.info("  Mode: Speculative Decoding & MTP Only")
         logger.info(f"  Algorithm: {config.specdec_algorithm or 'baseline'}")
-        logger.info(f"  Dataset: {config.specdec_dataset} (concurrencies={config.specdec_concurrencies})")
-        logger.info(f"  Draft lengths: {config.specdec_draft_lengths}, verify_golden={config.specdec_verify_golden}")
+        _sd_cs = config.specdec_concurrencies or [config.specdec_concurrency]
+        _sd_dls = config.specdec_draft_lengths or [config.specdec_draft_length]
+        logger.info(f"  Dataset: {config.specdec_dataset} (concurrencies={_sd_cs})")
+        logger.info(f"  Draft lengths: {_sd_dls}, verify_golden={config.specdec_verify_golden}")
     else:
         logger.info(f"  Iterations: {config.num_iterations} (+{config.warmup_iterations} warmup)")
         logger.info(f"  Batch sizes: {config.batch_sizes}")

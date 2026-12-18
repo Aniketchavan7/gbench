@@ -347,7 +347,7 @@ def test_the_csv_adds_an_overall_row_when_one_category_is_left(tmp_path, monkeyp
     r["category_accuracy"]["Jeffery Day"]["total"] = 20
     path = cli._save_eval_summary_csv(tmp_path, [r], [], [], {})
     rows = list(csv.DictReader(open(path, encoding="utf-8")))
-    assert [row["Subcategory"] for row in rows] == ["Jeffery Day"]
+    assert [row["Subcategory"] for row in rows] == ["OVERALL", "Jeffery Day"]
 
 
 # --------------------------------------------------------------------------- #
