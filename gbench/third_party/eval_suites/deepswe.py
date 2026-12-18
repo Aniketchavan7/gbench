@@ -39,8 +39,12 @@ parser, no `max_tokens` (gbench's relay applies `--max-output-tokens` unless
 `GBENCH_AGENT_MAX_TOKENS_FROM_RUN=0`).
 """
 
+import contextlib
 import os
-from typing import Any, Dict, List, Optional, Tuple
+import re
+import shutil
+import tempfile
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .base import OfficialSampling
 from .swebench_common import infra_required
@@ -124,6 +128,67 @@ def check_deepswe_prerequisites() -> Tuple[bool, str]:
     return True, ""
 
 
+_ALLOW_INTERNET_FALSE_RE = re.compile(r"^allow_internet\s*=\s*false\s*$", re.MULTILINE)
+
+
+def _rewrite_task_toml_for_offline_agent(text: str) -> str:
+    """Translate legacy `[environment] allow_internet = false` into Harbor 0.28.0 phase policies.
+
+    DeepSWE's prebuilt task images omit `tmux`, and all 113 `task.toml` files set the deprecated
+    `[environment] allow_internet = false`. Harbor 0.28.0 maps that to `NO_NETWORK` during agent
+    setup too, so Terminus-2 cannot install `tmux` and fails with `Failed to start tmux session`.
+    Keeping `[environment] network_mode = "public"` for setup while explicitly pinning both
+    `[agent]` and `[verifier]` to `network_mode = "no-network"` lets Harbor's dynamic egress
+    sidecar install `tmux` before locking down the agent and verifier phases to no-network.
+    """
+    if not _ALLOW_INTERNET_FALSE_RE.search(text):
+        return text
+    out = _ALLOW_INTERNET_FALSE_RE.sub('network_mode = "public"', text)
+    for section in ("agent", "verifier"):
+        hdr = re.compile(rf"^\[{section}\]\s*$", re.MULTILINE)
+        m = hdr.search(out)
+        if m:
+            nxt = re.search(r"^\[", out[m.end():], re.MULTILINE)
+            body = out[m.end(): m.end() + nxt.start()] if nxt else out[m.end():]
+            if not re.search(r"^network_mode\s*=", body, re.MULTILINE):
+                out = out[:m.end()] + '\nnetwork_mode = "no-network"' + out[m.end():]
+        else:
+            out = out.rstrip() + f'\n\n[{section}]\nnetwork_mode = "no-network"\n'
+    return out
+
+
+@contextlib.contextmanager
+def _staged_dataset_dir(local_dir: str, tasks: List[str]) -> Iterator[str]:
+    """Yield `local_dir`, or a temporary staged copy when any task sets `allow_internet = false`."""
+    needs_stage = False
+    for name in tasks:
+        tp = os.path.join(local_dir, name, "task.toml")
+        try:
+            with open(tp, encoding="utf-8") as fh:
+                if _ALLOW_INTERNET_FALSE_RE.search(fh.read()):
+                    needs_stage = True
+                    break
+        except OSError:
+            continue
+    if not needs_stage:
+        yield local_dir
+        return
+    with tempfile.TemporaryDirectory(prefix="gbench_deepswe_tasks_") as tmp:
+        for name in tasks:
+            src = os.path.join(local_dir, name)
+            dst = os.path.join(tmp, name)
+            shutil.copytree(src, dst, symlinks=True)
+            tp = os.path.join(dst, "task.toml")
+            if os.path.isfile(tp):
+                with open(tp, encoding="utf-8") as fh:
+                    raw = fh.read()
+                rewritten = _rewrite_task_toml_for_offline_agent(raw)
+                if rewritten != raw:
+                    with open(tp, "w", encoding="utf-8") as fh:
+                        fh.write(rewritten)
+        yield tmp
+
+
 def run_deepswe(
     model_name: str,
     base_url: str,
@@ -148,29 +213,30 @@ def run_deepswe(
             f"in {DATASET_DIR_ENV})"
         )
 
-    spec = _tb.HarborSuiteSpec(
-        suite_name="deepswe",
-        docs_url=DOCS_URL,
-        dataset_name=DEFAULT_DATASET,
-        dataset_ref=DATASET_REF,
-        full_task_count=len(tasks) if is_sample else FULL_TASK_COUNT,
-        default_trials=DEEPSWE_TRIALS,
-        sampling=DEEPSWE_SAMPLING,
-        trials_label=f"DeepSWE default ({DEEPSWE_TRIALS} trial per task)",
-        leaderboard_temp_note="DeepSWE runs terminus-2 at temperature 1",
-        dataset_path_override=local_dir,
-        extra_comparability_reasons=tuple(extra_reasons),
-        extra_result_fields=(
-            ("dataset_dir", local_dir),
-            ("allow_sample", is_sample),
-            ("reference_harness", f"{REFERENCE_HARNESS}@{REFERENCE_HARNESS_REF}"),
-        ),
-        seed_name="deepswe",
-        progress_label="DEEPSWE",
-    )
-    return _tb.run_harbor_suite(
-        spec, model_name, base_url,
-        concurrency=concurrency, enable_thinking=enable_thinking, **kwargs)
+    with _staged_dataset_dir(local_dir, tasks) as run_dir:
+        spec = _tb.HarborSuiteSpec(
+            suite_name="deepswe",
+            docs_url=DOCS_URL,
+            dataset_name=DEFAULT_DATASET,
+            dataset_ref=DATASET_REF,
+            full_task_count=len(tasks) if is_sample else FULL_TASK_COUNT,
+            default_trials=DEEPSWE_TRIALS,
+            sampling=DEEPSWE_SAMPLING,
+            trials_label=f"DeepSWE default ({DEEPSWE_TRIALS} trial per task)",
+            leaderboard_temp_note="DeepSWE runs terminus-2 at temperature 1",
+            dataset_path_override=run_dir,
+            extra_comparability_reasons=tuple(extra_reasons),
+            extra_result_fields=(
+                ("dataset_dir", local_dir),
+                ("allow_sample", is_sample),
+                ("reference_harness", f"{REFERENCE_HARNESS}@{REFERENCE_HARNESS_REF}"),
+            ),
+            seed_name="deepswe",
+            progress_label="DEEPSWE",
+        )
+        return _tb.run_harbor_suite(
+            spec, model_name, base_url,
+            concurrency=concurrency, enable_thinking=enable_thinking, **kwargs)
 
 
 def merge_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:

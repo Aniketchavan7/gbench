@@ -172,6 +172,43 @@ def test_mcp_bench_preflight_fails_when_required_server_keys_unset(monkeypatch):
     assert "NPS_API_KEY" in chk.reason
 
 
+def test_ruler_verify_checkout_fails_when_wonderwords_missing(monkeypatch):
+    import importlib.util
+    from gbench.runners.eval_suites import ruler
+
+    monkeypatch.setattr(ruler, "_verify_revision", lambda _d: ruler._RULER_REVISION)
+    monkeypatch.setattr(ruler, "_verify_ruler_data_files", lambda _d: None)
+    real_find = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a, **kw: None if name == "wonderwords" else real_find(name, *a, **kw),
+    )
+    with pytest.raises(RuntimeError, match=r"INFRA REQUIRED.*wonderwords"):
+        ruler._verify_checkout("/fake/ruler")
+
+
+def test_spider2_preflight_fails_when_external_knowledge_doc_missing(monkeypatch, tmp_path):
+    import json
+    from gbench.runners.eval_suites import spider2
+
+    gold = tmp_path / "gold"
+    (gold / "exec_result").mkdir(parents=True)
+    (gold / "spider2lite_eval.jsonl").write_text("", encoding="utf-8")
+    meta = tmp_path / "spider2-lite.jsonl"
+    meta.write_text(json.dumps({"instance_id": "local003", "external_knowledge": "RFM.md"}) + "\n", encoding="utf-8")
+    ldb = tmp_path / "db"
+    ldb.mkdir()
+    (ldb / "x.sqlite").write_bytes(b"")
+    monkeypatch.setattr(spider2, "_gold_dir", lambda: str(gold))
+    monkeypatch.setattr(spider2, "_localdb_dir", lambda: str(ldb))
+    monkeypatch.setattr(spider2, "_metadata_path", lambda: str(meta))
+    monkeypatch.setattr(spider2, "_documents_dir", lambda: str(tmp_path / "missing_docs"))
+    ok, reason = spider2.check_spider2_prerequisites()
+    assert ok is False
+    assert "RFM.md" in reason
+
+
 def test_preflight_cli_does_not_require_tool_or_reasoning_parsers(monkeypatch):
     called = {}
 

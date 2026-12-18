@@ -1983,7 +1983,14 @@ def run_terminal_bench(
         else:
             cmd = harbor_command(cmd[1:], jobs_dir=tmp_dir, name=container,
                                  env_names=container_env_names(env))
+        import atexit as _atexit
+        from ...utils import process_groups as _pg
         proc = None
+
+        def _atexit_stop() -> None:
+            _stop_container(container, proc)
+
+        _atexit.register(_atexit_stop)
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -2006,6 +2013,9 @@ def run_terminal_bench(
 
             with tqdm(total=total_expected, desc=f"Eval [{spec.effective_progress_label}]") as pbar:
                 while proc.poll() is None:
+                    if _pg.stop_requested() is not None:
+                        _stop_container(container, proc)
+                        raise RuntimeError(f"{suite} stopped after stop request / --suite-timeout")
                     time.sleep(2)
                     for root, _, files in os.walk(tmp_dir):
                         if "result.json" in files:
@@ -2063,6 +2073,7 @@ def run_terminal_bench(
                 "failure, not a model result",
                 docs_url) from e
         finally:
+            _atexit.unregister(_atexit_stop)
             rc = getattr(proc, "returncode", None) if proc is not None else None
             if proc is not None and (proc.poll() is None or (isinstance(rc, int) and rc < 0)):
                 _stop_container(container, proc)

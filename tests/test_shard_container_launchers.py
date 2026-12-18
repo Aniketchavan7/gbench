@@ -360,6 +360,7 @@ _OSWORLD_LAUNCHER_SHA256 = {
     "2": "39ed327414bedef2ca4526f3b1efee87baa03d35a49826072d6c961c5dac69be",
     "3": "2c566e80ca22f35a0fc2dc872d4ee5bd33a98de8a0f979858c7dc299454b37f9",
     "4": "6729bb0f034f0bae30b0b61b57fba7685d84bb1a0b88e115f69fe5ff9d0d45bc",
+    "5": "28c52a5fa4db46e2e56e1f631ef11cbc5c869c7633eef4b199d51f980c7541fe",
 }
 
 
@@ -545,8 +546,8 @@ def test_skillsbench_refuses_a_limited_run_without_the_draw(monkeypatch):
     res, seen = _sb_run(monkeypatch, summary, limit=2)
     assert "SKILLSBENCH_TASK_LIMIT=2" in seen["cmd"]
     assert res["selection"]["limit_draw"] == SRUN.LIMIT_DRAW
-    assert SB.HARNESS_VERSION == "10"
-    assert f'LABEL {SB.HARNESS_LABEL}="10"' in (
+    assert SB.HARNESS_VERSION == "11"
+    assert f'LABEL {SB.HARNESS_LABEL}="11"' in (
         REPO / "gbench" / "docker" / "skillsbench.Dockerfile").read_text()
 
 

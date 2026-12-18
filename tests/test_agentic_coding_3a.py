@@ -112,6 +112,31 @@ def test_deepswe_run_raises_infra_required_when_prereqs_fail(monkeypatch):
             deepswe.run_deepswe("m", "http://127.0.0.1:8000/v1")
 
 
+def test_deepswe_rewrites_legacy_allow_internet_false_to_phase_policies(tmp_path):
+    src = (
+        'schema_version = "1.1"\n'
+        "[verifier]\ntimeout_sec = 1800.0\n"
+        "[agent]\ntimeout_sec = 5400.0\n"
+        "[environment]\nallow_internet = false\n"
+    )
+    out = deepswe._rewrite_task_toml_for_offline_agent(src)
+    import tomllib
+    parsed = tomllib.loads(out)
+    assert "allow_internet" not in parsed["environment"]
+    assert parsed["environment"]["network_mode"] == "public"
+    assert parsed["agent"]["network_mode"] == "no-network"
+    assert parsed["verifier"]["network_mode"] == "no-network"
+
+    td = tmp_path / "t1"
+    td.mkdir()
+    (td / "task.toml").write_text(src, encoding="utf-8")
+    with deepswe._staged_dataset_dir(str(tmp_path), ["t1"]) as staged:
+        assert staged != str(tmp_path)
+        assert 'network_mode = "no-network"' in (Path(staged) / "t1" / "task.toml").read_text()
+    # Original task.toml is never mutated.
+    assert (td / "task.toml").read_text(encoding="utf-8") == src
+
+
 # --------------------------------------------------------------------------- #
 # programbench
 # --------------------------------------------------------------------------- #

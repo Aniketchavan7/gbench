@@ -60,9 +60,10 @@ RUN chmod +x /app/adapter/ui_control_osworld_entrypoint.sh
 # start OSWorld for an empty shard, records per example every model request that got no reply or a
 # failure status (gbench leaves those tasks out of the score) and hands the run directory to the
 # gbench runner's user at the end (version 3), and passes OSWORLD_TEMPERATURE as run.py's
-# --temperature (version 4). The gbench runner refuses an image without this label at this value
-# (ui_control_osworld.LAUNCHER_VERSION).
-LABEL org.gbench.ui-control-osworld-launcher="4"
+# --temperature (version 4), and creates logs/ in CWD plus passes --test_config_base_dir
+# $OSWORLD_DIR/evaluation_examples (version 5). The gbench runner refuses an image without this
+# label at this value (ui_control_osworld.LAUNCHER_VERSION).
+LABEL org.gbench.ui-control-osworld-launcher="5"
 
 ENV OSWORLD_DIR=/app/OSWorld
 ENV ADAPTER_DIR=/app/adapter

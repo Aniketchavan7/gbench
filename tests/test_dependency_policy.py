@@ -117,8 +117,6 @@ _IMPORT_TO_DIST = {
 #: Imported by host-side code but deliberately not declared, with the reason.
 EXPLAINED = {
     "vllm": "the serving stack: provisioned by the user (README), required only for local serving",
-    "httpx": ("a dependency of openai (declared); agent_dojo builds its client's httpx.Timeout "
-              "(a short connect timeout) from it"),
     "torch": "the serving stack (see vllm); complexfuncbench's embedder and t_eval check for it",
     "transformers": "the serving stack's tokenizer library (see vllm)",
     "jinja2": ("a dependency of transformers and the dev extra; imported lazily as fallback when "
@@ -126,7 +124,8 @@ EXPLAINED = {
     "sentence_transformers": "pulls torch; t_eval and api_bank check for it at run time",
     "tau2": "tau2-bench runs in the local gbench-tau2 image (its own pins)",
     "rich": "imported by tau_common only inside the gbench-tau2 image",
-    "rank_bm25": "imported by tau_common only inside the gbench-tau2 image (tau2's `knowledge`)",
+    "rank_bm25": ("imported by tau_common inside the gbench-tau2 image (tau2's `knowledge`) and "
+                  "checked at run time by api_bank for upstream apis/search_engine.py"),
     "harbor": "Harbor 0.20.0 runs in the local gbench-terminal-bench image (its own pins)",
     "bfcl_eval": ("bfcl-eval runs in the local gbench-bfcl image; the dev extra carries it only "
                   "for the unit tests"),

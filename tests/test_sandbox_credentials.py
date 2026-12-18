@@ -216,6 +216,22 @@ def test_nothing_bound_back_contains_a_home(host):
         assert not any(h == path or h.startswith(path + os.sep) for h in homes), path
 
 
+def test_symlink_inside_already_rebound_hf_hub_is_not_mounted_over(host):
+    hub = os.path.join(host.home, ".cache", "huggingface", "hub")
+    blobs = os.path.join(hub, "datasets--x", "blobs")
+    snaps = os.path.join(hub, "datasets--x", "snapshots", "rev1")
+    os.makedirs(blobs, exist_ok=True)
+    os.makedirs(snaps, exist_ok=True)
+    blob = os.path.join(blobs, "abc123")
+    with open(blob, "wb") as f:
+        f.write(b"data")
+    link = os.path.join(snaps, "test_data.h5")
+    os.symlink(os.path.join("..", "..", "blobs", "abc123"), link)
+    binds = sandbox._home_binds(sandbox.masked_homes(), readable=[link])
+    assert all(dest != link for _src, dest in binds), binds
+    assert (hub, hub) in binds
+
+
 def test_the_module_docstring_says_what_is_hidden():
     doc = sandbox.__doc__
     assert "The program never sees a credential" not in doc

@@ -977,6 +977,13 @@ def check_backend_prerequisites(d: str) -> None:
             "api_bank", f"the response ROUGE-L scorer cannot import `rouge` "
             f"({type(e).__name__}: {redact_text(str(e))[:200]}); install it with "
             "`pip install rouge`.", DOCS_URL) from e
+    try:
+        import rank_bm25  # noqa: F401
+    except Exception as e:  # noqa: BLE001
+        raise infra_required(
+            "api_bank", f"the checkout's apis/search_engine.py cannot import `rank_bm25` "
+            f"({type(e).__name__}: {redact_text(str(e))[:200]}); install it with "
+            "`pip install rank-bm25`.", DOCS_URL) from e
     check_translate_backend()
 
 

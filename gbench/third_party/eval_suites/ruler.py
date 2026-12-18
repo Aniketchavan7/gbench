@@ -316,9 +316,19 @@ def _verify_ruler_data_files(ruler_dir: str, tasks: Optional[Sequence[str]] = No
 
 
 def _verify_checkout(ruler_dir: str) -> str:
-    """Verify both pinned git revision and required corpus files (used by --preflight)."""
+    """Verify pinned git revision, required corpus files, and RULER's data-gen Python deps."""
     rev = _verify_revision(ruler_dir)
     _verify_ruler_data_files(ruler_dir)
+    import importlib.util
+    missing_pkgs = [p for p in ("wonderwords", "html2text") if importlib.util.find_spec(p) is None]
+    if missing_pkgs:
+        raise infra_required(
+            "ruler",
+            "missing RULER data-generation package(s): " + ", ".join(missing_pkgs)
+            + ". Install them in gbench's Python environment: "
+            "`pip install wonderwords nltk html2text tenacity`.",
+            DOCS_URL,
+        )
     return rev
 
 

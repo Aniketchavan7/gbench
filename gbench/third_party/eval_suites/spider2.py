@@ -417,6 +417,27 @@ def check_spider2_prerequisites() -> Tuple[bool, str]:
     if not ld or not glob.glob(os.path.join(ld, "*.sqlite")):
         return False, ("Spider2 local SQLite DBs not found: set GBENCH_SPIDER2_LOCALDB_DIR to the "
                        "unzipped spider2-localdb (*.sqlite) directory.")
+    docs_dir = _documents_dir()
+    missing_doc: List[str] = []
+    try:
+        with open(meta, encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                item = json.loads(line)
+                iid = str(item.get("instance_id") or "")
+                ek = item.get("external_knowledge")
+                if iid.startswith("local") and ek:
+                    if not docs_dir or not os.path.isfile(os.path.join(docs_dir, ek)):
+                        missing_doc.append(f"{iid}({ek})")
+    except (OSError, ValueError):
+        pass
+    if missing_doc:
+        return False, (
+            f"the Spider2 checkout is incomplete - {len(missing_doc)} external-knowledge doc(s) "
+            f"absent from {docs_dir!r}: " + ", ".join(missing_doc[:10])
+            + (" ..." if len(missing_doc) > 10 else "")
+        )
     return True, ""
 
 

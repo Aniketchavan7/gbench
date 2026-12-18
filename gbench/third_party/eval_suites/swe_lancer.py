@@ -337,8 +337,22 @@ def harness_command(name: str, workdir: str, variant: str, taskset: Optional[Seq
     if taskset is not None:
         args.append(f"swelancer.taskset={json.dumps(list(taskset))}")
     args.append(f"runner.concurrency={max(1, int(concurrency or 1))}")
-    args += [f"runner.{k}={v}" for k, v in RUNNER_ARGS.items()]
-    return cmd + [image(), _PYTHON, "-c", _ENTRY, *args]
+    smoke = (os.environ.get("GBENCH_SMOKE") or "").strip().lower() in ("1", "true", "yes", "on")
+    runner_args = dict(RUNNER_ARGS)
+    entry = _ENTRY
+    if smoke:
+        # SimpleAgentSolver retries openai.BadRequestError for up to 20 attempts / 20 min, and
+        # nanoeval retries failed tasks runner.max_retries=2 times; under --smoke the relay
+        # intentionally returns HTTP 400 GBENCH_SMOKE_STOP on the follow-up, so fail fast.
+        runner_args["max_retries"] = "0"
+        entry = (
+            "from swelancer.solvers.swelancer_agent import solver as _s; "
+            "_s.OPENROUTER_RETRY_EXCEPTIONS = tuple("
+            "e for e in _s.OPENROUTER_RETRY_EXCEPTIONS if e.__name__ != 'BadRequestError'); "
+            + _ENTRY
+        )
+    args += [f"runner.{k}={v}" for k, v in runner_args.items()]
+    return cmd + [image(), _PYTHON, "-c", entry, *args]
 
 
 def _run_variant(variant: str, ids: List[str], full: bool, model_name: str, relay_url: str,

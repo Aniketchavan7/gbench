@@ -326,15 +326,21 @@ def _home_binds(homes: Sequence[str], readable: Sequence[str] = ()) -> List[Tupl
     path would not resolve in the jail."""
     if not homes:
         return []
-    out = [(p, p) for p in _home_rebinds(homes, readable)]
+    rebinds = _home_rebinds(homes, readable)
+    out = [(p, p) for p in rebinds]
     for path in _wanted_paths(readable):
         if not path:
             continue
         written = os.path.abspath(os.path.expanduser(path))
         real = os.path.realpath(written)
         dest = _through_home_link(written, homes) if os.path.exists(real) else None
+        # Skip a symlink destination already strictly inside a rebound parent directory (for
+        # example an HF Hub snapshot symlink inside ~/.cache/huggingface/hub): the symlink is
+        # already present in the jail, its real target is bound too, and bwrap refuses to mount
+        # on top of a symlink destination.
         if (dest is None or dest == real or (real, dest) in out
-                or any(_under(h, dest) for h in homes)):
+                or any(_under(h, dest) for h in homes)
+                or any(dest != p and _under(dest, p) for p in rebinds)):
             continue
         out.append((real, dest))
     # parents before children, so a child bind lands inside its parent's bind

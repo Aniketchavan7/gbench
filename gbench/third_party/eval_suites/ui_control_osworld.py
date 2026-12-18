@@ -45,7 +45,7 @@ is kept as `success_rate_missing_as_zero`. `leaderboard_comparable` is always Fa
 agent, single trial, subset-capable; the OSWorld leaderboard is maintainer-run).
 
 HARD-ERRORS (infra_required, never skips / never a fake number) if Docker, the orchestrator image
-(at the current launcher: label org.gbench.ui-control-osworld-launcher=4), `/dev/kvm` (OSWorld's
+(at the current launcher: label org.gbench.ui-control-osworld-launcher=5), `/dev/kvm` (OSWorld's
 VM only boots with hardware virtualization), GBENCH_OSWORLD_VM_DIR with the provisioned Ubuntu
 qcow2, or the happysixd/osworld-docker task image at the pinned digest is missing (the check names
 every one that is), if GBENCH_UI_CONTROL_OSWORLD_TASK_IMAGE names another image (OSWorld's docker
@@ -150,7 +150,7 @@ LAUNCHER_LABEL = "org.gbench.ui-control-osworld-launcher"
 #: Version 3 adds the per-example record of the model requests that failed on the endpoint's side
 #: (gbench leaves those tasks out of the score) and hands the run directory to the invoking user.
 #: Version 4 passes OSWORLD_TEMPERATURE (gbench's resolved temperature) as run.py's --temperature.
-LAUNCHER_VERSION = "4"
+LAUNCHER_VERSION = "5"
 
 
 def _image() -> str:
@@ -491,6 +491,7 @@ def run_ui_control_osworld(
         # Only the invoking user's: the orchestrator runs as root in its container (it may write
         # here) and hands the directory back to this user at the end (OSWORLD_HOST_OWNER).
         os.makedirs(run_dir, mode=0o700)
+        os.makedirs(os.path.join(vm_dir, "logs"), exist_ok=True)
     except OSError as e:
         raise infra_required("ui_control_osworld", f"cannot create this run's directory under "
                              f"GBENCH_OSWORLD_VM_DIR ({run_dir}: {type(e).__name__}: {e}).",
@@ -524,6 +525,10 @@ def run_ui_control_osworld(
                "-e", f"OSWORLD_MAX_STEPS={max_steps}",
                "-e", f"OSWORLD_TEST_META={test_meta}",
                "-e", f"OSWORLD_TEMPERATURE={temperature}",
+               # OSWorld's guest recording-server live updater fails rollback against the pinned
+               # xlangai/ubuntu_osworld image (RecordingUpdateError); default to off (screen
+               # recording only; does not affect task execution or grading).
+               "-e", f"OSWORLD_RECORDING_UPDATE={(os.environ.get('OSWORLD_RECORDING_UPDATE') or 'off').strip()}",
                # the run directory goes back to this user at the end
                "-e", f"OSWORLD_HOST_OWNER={os.getuid()}:{os.getgid()}"]
         if domain:

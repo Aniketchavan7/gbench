@@ -652,10 +652,15 @@ def run_agent_dojo(
     # environment state, with no shell, file or environment access.
     # timeout / max_retries: no hidden 600 s SDK default (model_client_timeout)
     client_timeout = model_client_timeout(getattr(A["openai"], "__version__", None))
-    import httpx
+    # Use openai.Timeout (httpx.Timeout on openai 2.x, httpx2.Timeout on openai 3.x):
+    # passing httpx.Timeout directly raises TypeError on openai 3.x.
+    timeout_cls = getattr(A["openai"], "Timeout", None)
+    if timeout_cls is None:
+        import openai as _openai
+        timeout_cls = _openai.Timeout
     client = A["openai"].OpenAI(api_key=endpoint_api_key() or "EMPTY", base_url=base_url,
-                                timeout=httpx.Timeout(client_timeout["timeout_s"],
-                                                      connect=client_timeout["connect_timeout_s"]),
+                                timeout=timeout_cls(client_timeout["timeout_s"],
+                                                    connect=client_timeout["connect_timeout_s"]),
                                 max_retries=client_timeout["retries"])
     watch = _EndpointWatch()
     watch.install(client)

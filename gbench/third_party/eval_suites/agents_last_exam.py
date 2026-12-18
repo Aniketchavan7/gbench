@@ -539,7 +539,37 @@ def run_agents_last_exam(
         except ValueError:
             pass
 
+    # Upstream ALE graders log "missing evaluator reference paths:" (or "Missing reference files
+    # during evaluation:") and still write eval_status="success", score=0.0 when run against the
+    # public input-only dataset (without the gated agents-last-exam-data-archive reference/).
+    # Never report a missing-reference task as a scored 0.0.
+    ale_log_path = Path(workdir) / "ale_run.log"
+    ale_log_text = ""
+    if ale_log_path.is_file():
+        try:
+            ale_log_text = ale_log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            ale_log_text = ""
+    if ale_log_text:
+        for line in ale_log_text.splitlines():
+            low = line.lower()
+            if "missing evaluator reference paths" in low or "missing reference files during evaluation" in low:
+                for tid in selected:
+                    slug = tid.replace("/", "_")
+                    if tid in line or slug in line or len(selected) == 1:
+                        rec = dict(records_by_id.get(tid) or {})
+                        rec["harness_error"] = (
+                            "missing_reference_data: hidden reference/ files absent "
+                            "(requires gated agents-last-exam/agents-last-exam-data-archive)"
+                        )
+                        records_by_id[tid] = rec
+
     agg = aggregate_records(selected, records_by_id)
+    if agg.get("status") != "success" and agg.get("error") and ale_log_text:
+        from .base import redact_text
+        tail_lines = [ln.strip() for ln in ale_log_text.splitlines() if ln.strip()][-3:]
+        if tail_lines:
+            agg["error"] = f"{agg['error']} (ale_run.log tail: {redact_text(' | '.join(tail_lines))[:400]})"
     plan = eval_limit_plan("agents_last_exam", limit, len(selected), attempts=1, unit="tasks")
 
     noncanon: List[str] = []

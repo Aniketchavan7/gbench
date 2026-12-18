@@ -94,7 +94,7 @@ Bakes the pinned OSWorld harness + its deps (torch/transformers/opencv/pyautogui
 installed against `gbench/docker/ui_control_osworld.constraints.txt` (the resolved set of the image
 whose model wiring was checked; the build fails on any other set, and the Python and Debian sets are
 recorded in `/opt/gbench`), +
-the gbench adapter. The image carries the label `org.gbench.ui-control-osworld-launcher=4` (the
+the gbench adapter. The image carries the label `org.gbench.ui-control-osworld-launcher=5` (the
 launcher that writes into the run's own directory, applies and reports `--shard`, draws
 `--eval-limit` across the domains, skips an empty shard, records the model requests that failed on
 the endpoint's side per example, hands the run directory back to your user and passes gbench's
@@ -270,7 +270,7 @@ gbench --evals-only \
 
 ## What hard-errors (`infra_required`, never a skip / never a fake number)
 - Docker CLI/daemon not reachable, or the orchestrator image not built (or built before the
-  current launcher: a label `org.gbench.ui-control-osworld-launcher` other than `4`).
+  current launcher: a label `org.gbench.ui-control-osworld-launcher` other than `5`).
 - `/dev/kvm` absent (no hardware virtualization).
 - `GBENCH_OSWORLD_VM_DIR` unset, or missing `docker_vm_data/Ubuntu.qcow2`.
 - The `happysixd/osworld-docker` task image not on the host daemon, or not the pinned digest

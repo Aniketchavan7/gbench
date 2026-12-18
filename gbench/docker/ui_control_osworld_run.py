@@ -311,10 +311,14 @@ def _build_subset_meta():
 
 
 def _run_osworld(subset_path):
+    # OSWorld's run.py opens logs/{normal,debug,sdebug}-*.log relative to CWD (OSWORLD_WORKDIR)
+    # at import time without creating logs/ first.
+    os.makedirs("logs", exist_ok=True)
     import run as OS  # OSWorld run.py (safe to import: no __main__ side effects)
     _install_example_tracking()
     obs = os.environ.get("OSWORLD_OBS_TYPE", "screenshot")
     results_dir = os.path.join(_run_dir(), "results")
+    osworld_dir = os.environ.get("OSWORLD_DIR", "/app/OSWorld")
     sys.argv = ["run.py",
                 "--provider_name", "docker",
                 "--headless",
@@ -322,6 +326,7 @@ def _run_osworld(subset_path):
                 "--observation_type", obs,
                 "--model", _ROUTING_ALIAS,
                 "--result_dir", results_dir,
+                "--test_config_base_dir", os.path.join(osworld_dir, "evaluation_examples"),
                 "--test_all_meta_path", subset_path,
                 "--max_steps", os.environ.get("OSWORLD_MAX_STEPS", "15"),
                 "--domain", "all"]   # subset already narrowed by _build_subset_meta

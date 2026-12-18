@@ -69,6 +69,7 @@ def test_the_prerequisite_probe_loads_on_the_cpu(monkeypatch):
     loaded = []
     monkeypatch.setattr(real, "__init__", lambda self, name, device=None: loaded.append(device))
     monkeypatch.setitem(sys.modules, "rouge", types.ModuleType("rouge"))
+    monkeypatch.setitem(sys.modules, "rank_bm25", types.ModuleType("rank_bm25"))
     monkeypatch.setattr(A, "check_translate_backend", lambda: {})
     A.check_backend_prerequisites("unused")
     assert loaded == ["cpu"]
@@ -91,4 +92,25 @@ def test_the_prerequisite_probe_requires_rouge(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", _no_rouge)
     with pytest.raises(RuntimeError, match=r"INFRA REQUIRED.*rouge"):
+        A.check_backend_prerequisites("unused")
+
+
+def test_the_prerequisite_probe_requires_rank_bm25(monkeypatch):
+    import builtins
+    import pytest
+
+    _st, real = _fake_st(monkeypatch)
+    monkeypatch.setattr(real, "__init__", lambda self, name, device=None: None)
+    monkeypatch.setitem(sys.modules, "rouge", types.ModuleType("rouge"))
+    monkeypatch.setattr(A, "check_translate_backend", lambda: {})
+    monkeypatch.delitem(sys.modules, "rank_bm25", raising=False)
+    real_import = builtins.__import__
+
+    def _no_bm25(name, *args, **kwargs):
+        if name == "rank_bm25":
+            raise ModuleNotFoundError("No module named 'rank_bm25'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_bm25)
+    with pytest.raises(RuntimeError, match=r"INFRA REQUIRED.*rank_bm25"):
         A.check_backend_prerequisites("unused")

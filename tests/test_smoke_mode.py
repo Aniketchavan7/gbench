@@ -674,3 +674,16 @@ def test_terminal_bench_smoke_uses_single_trial(monkeypatch):
     assert n == 1 and "GBENCH_SMOKE=1" in src
     n_custom, _ = TB.trial_count(1, default_trials=5, label="TB4")
     assert n_custom == 1
+
+
+def test_swe_lancer_smoke_disables_bad_request_and_runner_retries(monkeypatch):
+    from gbench.runners.eval_suites import swe_lancer as SL
+    monkeypatch.delenv("GBENCH_SMOKE", raising=False)
+    normal = SL.harness_command("c1", "/w", "ic_swe", ["1"], "m", "http://127.0.0.1:9/v1", 1, "/w/r.json")
+    assert "runner.max_retries=2" in normal
+    assert normal[normal.index("-c") + 1] == SL._ENTRY
+
+    monkeypatch.setenv("GBENCH_SMOKE", "1")
+    smoked = SL.harness_command("c1", "/w", "ic_swe", ["1"], "m", "http://127.0.0.1:9/v1", 1, "/w/r.json")
+    assert "runner.max_retries=0" in smoked
+    assert "BadRequestError" in smoked[smoked.index("-c") + 1]
