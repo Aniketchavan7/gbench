@@ -729,7 +729,7 @@ def test_every_doc_run_command_passes_the_mandatory_max_output_tokens(suite):
 
 def test_wmdp_doc_says_the_output_budget_does_not_affect_the_score():
     run = _run_section("wmdp")
-    assert "required by the CLI" in run and "does not affect" in run
+    assert "optional" in run and "does not affect" in run
 
 
 def test_culer_doc_quotes_budgets_the_cli_can_produce():
