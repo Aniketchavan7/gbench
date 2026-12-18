@@ -2970,7 +2970,10 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
         logger.info(f"  Thinking enabled: {config.eval_thinking}")
     elif run_mode == "specdec only":
         logger.info("  Mode: Speculative Decoding & MTP Only")
-        logger.info(f"  Algorithm: {config.specdec_algorithm or 'baseline'}")
+        _sd_alg = config.specdec_algorithm or (
+            "auto (from --draft-model)" if config.specdec_draft_model else "baseline"
+        )
+        logger.info(f"  Algorithm: {_sd_alg}")
         _sd_cs = config.specdec_concurrencies or [config.specdec_concurrency]
         _sd_dls = config.specdec_draft_lengths or [config.specdec_draft_length]
         logger.info(f"  Dataset: {config.specdec_dataset} (concurrencies={_sd_cs})")
