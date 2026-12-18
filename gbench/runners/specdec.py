@@ -52,6 +52,7 @@ from ..analysis.perf_method import (
     specdec_metrics_from_deltas,
 )
 from ..core.config import (
+    NO_REASONING_PARSER,
     BenchmarkConfig,
     cuda_visible_devices_env,
     normalize_endpoint,
@@ -967,6 +968,15 @@ class SpecDecBenchmarkRunner:
             )
         if spec_cfg is not None:
             cmd.extend(["--speculative-config", json.dumps(spec_cfg)])
+        tool_parser = getattr(self.config, "tool_call_parser", None)
+        if tool_parser:
+            cmd.extend(["--enable-auto-tool-choice", "--tool-call-parser", str(tool_parser)])
+        reasoning_parser = getattr(self.config, "reasoning_parser", None)
+        if (
+            reasoning_parser
+            and str(reasoning_parser).strip().lower() != NO_REASONING_PARSER
+        ):
+            cmd.extend(["--reasoning-parser", str(reasoning_parser)])
         extra_serve_args = getattr(self.config, "vllm_serve_args", None)
         if extra_serve_args:
             if isinstance(extra_serve_args, str):
@@ -1408,10 +1418,15 @@ class SpecDecBenchmarkRunner:
                     try:
                         golden_res = GoldenBenchmarkRunner(self.config).run(model_config)
                         golden_verification = {
-                            "passed": golden_res.get("passed"),
-                            "total": golden_res.get("total"),
-                            "pass_rate": golden_res.get("pass_rate"),
-                            "failed": golden_res.get("failed"),
+                            "status": golden_res.get("status"),
+                            "passed": golden_res.get("passed_cases"),
+                            "total": golden_res.get("applicable_tasks"),
+                            "total_tasks": golden_res.get("total_tasks"),
+                            "pass_rate": golden_res.get("accuracy_percent"),
+                            "failed": golden_res.get("failed_cases"),
+                            "error_cases": golden_res.get("error_cases"),
+                            "not_applicable_cases": golden_res.get("not_applicable_cases"),
+                            "harness_errors": list(golden_res.get("harness_errors") or []),
                         }
                     finally:
                         self.config.local_endpoint = prev_local
@@ -1456,8 +1471,23 @@ class SpecDecBenchmarkRunner:
             "num_conversations": primary["num_conversations"],
             "metrics_available": primary["metrics_available"],
             "golden_verification": golden_verification,
-            "failed": False,
+            "failed": bool(
+                isinstance(golden_verification, dict)
+                and golden_verification.get("status") == "error"
+            ),
         }
+        if result["failed"]:
+            err_n = golden_verification.get("error_cases") or 0
+            tot_n = (
+                golden_verification.get("total_tasks")
+                or golden_verification.get("total")
+                or 0
+            )
+            result["failure_kind"] = "golden_verification_error"
+            result["error"] = (
+                f"Golden Set verification errored on {err_n}/{tot_n} case(s); "
+                "this is a harness error, not a verdict on the model."
+            )
 
         results_dir = getattr(self.config, "results_dir", None)
         if results_dir:

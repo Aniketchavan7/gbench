@@ -4478,8 +4478,6 @@ async def _run_suite_async(
                     or (declared is None and official_budget)) and sample_max_tokens == budget:
                 official_caps[idx] = budget
             if oversize:
-                if pbar is not None:
-                    pbar.update(1)
                 return (idx, Reply(None, None, None, None), gold_answer, sample_cat,
                         messages, sample_extra_payload, oversize)
 

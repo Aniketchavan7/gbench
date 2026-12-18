@@ -85,16 +85,27 @@ GOLDEN_VERDICT = {"passed": "PASS", "failed": "FAIL", "error": "ERROR",
 
 
 def golden_exit_code(results: list[dict]) -> int:
-    """Reduce Golden Set results to a process exit code.
+    """Reduce Golden Set results (standalone or SpecDec verification) to a process exit code.
 
     Harness errors outrank model failures: a run that could not reach the
     endpoint has no verdict on the model at all, so it must not be
     reported with the same code as a real regression.
     """
     golden = [r for r in results if r.get("benchmark_type") == "golden"]
-    if any(r.get("status") == "error" for r in golden):
+    specdec_gv = [
+        r["golden_verification"] for r in results
+        if r.get("benchmark_type") == "specdec"
+        and isinstance(r.get("golden_verification"), dict)
+    ]
+    if (
+        any(r.get("status") == "error" for r in golden)
+        or any(gv.get("status") == "error" for gv in specdec_gv)
+    ):
         return EXIT_HARNESS_ERROR
-    if any(r.get("status") == "failed" for r in golden):
+    if (
+        any(r.get("status") == "failed" for r in golden)
+        or any(gv.get("status") == "failed" for gv in specdec_gv)
+    ):
         return EXIT_MODEL_FAILURE
     return EXIT_OK
 
@@ -2248,6 +2259,12 @@ def run_exit_code(all_results: List[Dict[str, Any]]) -> int:
     failing cases (a model verdict); else EXIT_OK."""
     harness = [r for r in all_results
                if r.get("failed") is True and r.get("benchmark_type") != "eval"]
+    quality_withheld = [
+        r for r in all_results
+        if r.get("benchmark_type") == "quality"
+        and not r.get("failed")
+        and r.get("pass_rate") is None
+    ]
     eval_code = eval_failures_exit_code(all_results)
     golden_code = golden_exit_code(all_results)
     if harness:
@@ -2258,12 +2275,29 @@ def run_exit_code(all_results: List[Dict[str, Any]]) -> int:
                               + (f" [{r.get('campaign')}]" if r.get("campaign") else "")
                               + f" ({r.get('failure_kind') or 'harness'})" for r in harness})),
             EXIT_HARNESS_ERROR)
+    if quality_withheld:
+        logger.error(
+            "%d quality run(s) produced no scorable pass rate (%s). Exiting %d (harness error). "
+            "This is not a verdict on the model.",
+            len(quality_withheld),
+            "; ".join(
+                f"{r.get('model_short', r.get('model_name', '?'))}: "
+                f"{r.get('pass_rate_withheld_reason') or 'pass_rate withheld'}"
+                for r in quality_withheld
+            ),
+            EXIT_HARNESS_ERROR,
+        )
     if golden_code == EXIT_HARNESS_ERROR:
         logger.error("Golden Set could not complete (harness error); this is not a verdict on "
                      "the model.")
     elif golden_code == EXIT_MODEL_FAILURE:
         logger.error("Golden Set has failing cases (a model verdict).")
-    if harness or eval_code == EXIT_HARNESS_ERROR or golden_code == EXIT_HARNESS_ERROR:
+    if (
+        harness
+        or quality_withheld
+        or eval_code == EXIT_HARNESS_ERROR
+        or golden_code == EXIT_HARNESS_ERROR
+    ):
         return EXIT_HARNESS_ERROR
     return golden_code
 
@@ -2327,6 +2361,12 @@ def main(argv: Optional[list[str]] = None):
     import sys
     # The arguments as typed: --parallel-suites / --smoke hand them to each suite's process.
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args._attempt_count_explicit = any(
+        tok in ("--attempt-count", "--attempts")
+        or tok.startswith("--attempt-count=")
+        or tok.startswith("--attempts=")
+        for tok in raw_argv
+    )
     if (argv is None and len(sys.argv) == 1) or (argv is not None and len(argv) == 0):
         parser.print_help()
         return 0
@@ -2639,16 +2679,20 @@ def main(argv: Optional[list[str]] = None):
     if flat_evals and getattr(args, "eval_custom_jsonl", None) and "custom_jsonl" not in _planned_suites:
         _planned_suites.append("custom_jsonl")
     if not remote and not getattr(args, "stage_to_gcs", None) \
+            and not getattr(args, "preflight", False) \
             and not getattr(args, "tool_call_parser", None):
         from .runners.eval_suites import suite_requires_tool_calling
         _needs = [s for s in _planned_suites if suite_requires_tool_calling(s)]
         if getattr(args, "quality", False) or getattr(args, "quality_only", False):
             _needs.append("the quality pillar (GemmaClaw's tools)")
-        if (getattr(args, "golden", False) or getattr(args, "golden_only", False)) \
-                and _golden_tasks_send_tools(
-                    _split_golden_tasks(getattr(args, "golden_tasks", None)),
-                    track=getattr(args, "golden_track", "all"),
-                ):
+        if (
+            getattr(args, "golden", False)
+            or getattr(args, "golden_only", False)
+            or getattr(args, "specdec_verify_golden", False)
+        ) and _golden_tasks_send_tools(
+            _split_golden_tasks(getattr(args, "golden_tasks", None)),
+            track=getattr(args, "golden_track", "all"),
+        ):
             _needs.append("the Golden Set's tool cases")
         if _needs:
             parser.error(
@@ -2663,6 +2707,7 @@ def main(argv: Optional[list[str]] = None):
     # none), which the suites and the quality pillar would score as the answer.
     # `--reasoning-parser none` states that the model has none.
     if not remote and not getattr(args, "stage_to_gcs", None) \
+            and not getattr(args, "preflight", False) \
             and getattr(args, "eval_thinking", False) \
             and not getattr(args, "reasoning_parser", None) \
             and (_planned_suites or getattr(args, "quality", False)
@@ -2809,6 +2854,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
 
     # Get configuration
     config = get_config_from_args(args)
+    config.attempt_count_explicit = bool(getattr(args, "_attempt_count_explicit", False))
     # MM capability-probe timeout: honor the flag for any run; --personal defaults
     # it higher (cold CPU vision is slow to first token, so 10s falsely reads as
     # "unsupported" and skips MM).
@@ -3765,8 +3811,11 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     quality_results = [r for r in successful_results if r.get('benchmark_type') == 'quality']
     golden_results = [r for r in successful_results
                       if r.get('benchmark_type') == 'golden']
-    specdec_results = [r for r in successful_results
-                       if r.get('benchmark_type') == 'specdec']
+    specdec_results = [
+        r for r in results
+        if r.get('benchmark_type') == 'specdec'
+        and (not r.get('failed', False) or bool(r.get('runs')))
+    ]
     serving_failures = [r for r in failed_results if r.get('benchmark_type') == 'serving']
     serving_mm_failures = [r for r in failed_results if r.get('benchmark_type') == 'serving_multimodal']
     throughput_failures = [r for r in failed_results if r.get('benchmark_type') in ('throughput', 'throughput_multimodal')]
@@ -4500,8 +4549,13 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
         print()
 
     # Pillars that produced no result and have no table of their own above (a Golden Set pillar
-    # that raised or whose server did not start): named, never silently dropped.
-    other_failures = [r for r in failed_results if r.get('benchmark_type') == 'golden']
+    # that raised or whose server did not start, or a SpecDec run with no runs): named, never
+    # silently dropped.
+    other_failures = [
+        r for r in failed_results
+        if r.get('benchmark_type') == 'golden'
+        or (r.get('benchmark_type') == 'specdec' and not r.get('runs'))
+    ]
     if other_failures:
         print("PILLAR FAILURES (harness errors, not verdicts on the model)")
         print("-" * 80)
@@ -4543,6 +4597,19 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                 print(
                     f"{str(r.get('model', 'N/A')):<22} {alg:<10} {gamma:<6} {batch:<6} {tok_s:<12} "
                     f"{base_s:<12} {sp_s:<10} {tau_s:<8} {acc_s:<9} {tpot_s}"
+                )
+            gv = r.get("golden_verification")
+            if isinstance(gv, dict):
+                gv_verdict = GOLDEN_VERDICT.get(str(gv.get("status") or ""), str(gv.get("status") or "UNKNOWN"))
+                gv_pass = gv.get("passed")
+                gv_tot = gv.get("total")
+                gv_rate = gv.get("pass_rate")
+                gv_err = gv.get("error_cases") or 0
+                rate_s = f" ({gv_rate:.1f}%)" if isinstance(gv_rate, (int, float)) else ""
+                err_s = f", {gv_err} error(s)" if gv_err else ""
+                print(
+                    f"  Golden Verification ({r.get('model', 'N/A')}): {gv_verdict} — "
+                    f"{gv_pass}/{gv_tot} passed{rate_s}{err_s}"
                 )
         print()
 

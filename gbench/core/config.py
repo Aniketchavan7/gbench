@@ -742,6 +742,8 @@ class BenchmarkConfig:
     # SLO resolution and auto max_model_len; recorded in the run fingerprint.
     campaign: Optional[str] = None
 
+    # True when --attempt-count / --attempts was explicitly passed on the CLI.
+    attempt_count_explicit: bool = False
     # Stress-test knobs. All four resolve flag > GBENCH_STRESS_* env > runner
     # default. stress_reps: full sweeps per point (None -> runner default 3; the
     # knee is reported as mean+CI over reps since a single sweep varies run-to-run).
@@ -1038,6 +1040,10 @@ QUICK_CONFIG = BenchmarkConfig(
     output_lengths=[512],
     num_prompts=10,
     num_prompts_throughput=10,
+    serving_num_prompts_override=10,
+    stress_reps=1,
+    stress_max_qps=32.0,
+    stress_certify="off",
     gpu_memory_utilization=0.90,
     enable_chunked_prefill=True,
     max_num_batched_tokens=16384,

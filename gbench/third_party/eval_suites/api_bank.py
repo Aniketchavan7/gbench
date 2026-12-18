@@ -970,6 +970,13 @@ def check_backend_prerequisites(d: str) -> None:
             f"({type(e).__name__}: {redact_text(str(e))[:200]}); it needs sentence-transformers "
             "and the model (downloaded from the Hugging Face Hub on first use, or in the HF "
             "cache).", DOCS_URL) from e
+    try:
+        import rouge  # noqa: F401
+    except Exception as e:  # noqa: BLE001
+        raise infra_required(
+            "api_bank", f"the response ROUGE-L scorer cannot import `rouge` "
+            f"({type(e).__name__}: {redact_text(str(e))[:200]}); install it with "
+            "`pip install rouge`.", DOCS_URL) from e
     check_translate_backend()
 
 

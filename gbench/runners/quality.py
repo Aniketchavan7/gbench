@@ -2151,6 +2151,30 @@ class QualityBenchmarkRunner(ServingBenchmarkRunner):
             total_scenarios = counts.get("total", 0)
             passed_scenarios = counts.get("passed", 0)
             failed_scenarios = counts.get("failed", 0)
+        # When every scored scenario failed and the suite never sent a single request to the
+        # model endpoint (e.g. GemmaClaw's gateway or CLI timed out before querying the model),
+        # the failures are harness errors, not a 0.0% score on the model.
+        if (
+            total_scenarios > 0
+            and passed_scenarios == 0
+            and not (relay_report.get("model_endpoint_calls") or [])
+        ):
+            harness_errors["no_model_endpoint_calls"] = (
+                harness_errors.get("no_model_endpoint_calls", 0) + total_scenarios
+            )
+            if isinstance(scenarios, list) and scenarios:
+                for s in scored:
+                    title = str(s.get("name") or "") if isinstance(s, dict) else ""
+                    harness_error_scenarios.append({
+                        "id": id_by_title.get(title),
+                        "title": title,
+                        "suite_status": s.get("status") if isinstance(s, dict) else None,
+                        "harness_errors": {"no_model_endpoint_calls": 1},
+                    })
+                scored = []
+            total_scenarios = 0
+            failed_scenarios = 0
+
         unattributed = dict(sorted(unattributed.items()))
         harness_errors = dict(sorted(harness_errors.items()))
 

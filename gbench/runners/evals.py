@@ -573,7 +573,7 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
     So: unset -> no budget, exactly the previous behaviour. Set it when you want a sweep
     to make progress unattended and accept losing a suite to get that.
     """
-    import concurrent.futures
+    import signal as _signal
     import threading
 
     from ..utils import process_groups
@@ -582,19 +582,26 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
     if budget <= 0:
         return runner_fn(**kwargs)
 
-    executor = concurrent.futures.ThreadPoolExecutor(
-        max_workers=1, thread_name_prefix=f"suite-{eval_name}")
+    done = threading.Event()
     worker: Dict[str, int] = {}
+    outcome: Dict[str, Any] = {}
 
     def _call():
         worker["thread"] = threading.get_ident()
         try:
-            return runner_fn(**kwargs)
+            outcome["result"] = runner_fn(**kwargs)
+        except BaseException as exc:  # noqa: BLE001
+            outcome["exc"] = exc
         finally:
             process_groups.clear_stop(worker["thread"])
+            done.set()
+
+    # Daemon thread: if the suite exceeds its wall-clock budget and is abandoned, Python's
+    # interpreter shutdown (atexit) must not block forever waiting on the stuck worker.
+    thread = threading.Thread(target=_call, name=f"suite-{eval_name}", daemon=True)
+    thread.start()
     try:
-        future = executor.submit(_call)
-        return future.result(timeout=budget)
+        finished = done.wait(timeout=budget)
     except SystemExit:
         # A SIGTERM/SIGHUP (the CLI's handler) reaches this thread only: hand it to the suite's
         # worker thread, which checks it before it starts more work (swe_bench_live).
@@ -608,7 +615,9 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
             if worker.get("thread") is not None:
                 process_groups.request_stop(stop[0], thread=worker["thread"])
         raise
-    except concurrent.futures.TimeoutError:
+    if not finished:
+        if worker.get("thread") is not None:
+            process_groups.request_stop(_signal.SIGTERM, thread=worker["thread"])
         logger.error("[%s] exceeded its %ds wall-clock budget; marking it timed out and "
                      "continuing. Raise --suite-timeout if this suite legitimately needs "
                      "longer.", eval_name, budget)
@@ -629,8 +638,9 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
                             f"abandoned so the sweep could continue "
                             f"(raise --suite-timeout to allow longer)"),
         }
-    finally:
-        executor.shutdown(wait=False, cancel_futures=True)
+    if "exc" in outcome:
+        raise outcome["exc"]
+    return outcome["result"]
 
 
 # --------------------------------------------------------------------------- #
@@ -1443,6 +1453,7 @@ class EvalsBenchmarkRunner:
             "tokenizer": getattr(self.config, "tokenizer", None),
             "temperature": getattr(self.config, "temperature", None),
             "attempt_count": getattr(self.config, "attempt_count", 1),
+            "attempt_count_explicit": bool(getattr(self.config, "attempt_count_explicit", False)),
             # Expose --sandboxes to every runner (not just SANDBOXED_SUITES) so containerized
             # *plugin* evals can honor it without their name being baked into core.
             "sandboxes": getattr(self.config, "sandboxes", None),

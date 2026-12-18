@@ -65,14 +65,16 @@ def _runner(tmp_path):
     return Q.QualityBenchmarkRunner(config)
 
 
-def _score(tmp_path, summary, scenario_summaries, events=(), meta=None):
+def _score(tmp_path, summary, scenario_summaries, events=(), meta=None, model_calls=None):
     meta = meta or tmp_path / "meta"
     (meta / "qa" / "scenarios").mkdir(parents=True, exist_ok=True)
     errors = {}
     for _t, kind in events:
         errors[kind] = errors.get(kind, 0) + 1
     report = {"harness_error_events": list(events), "harness_errors": errors,
-              "gemini_calls": [], "model_endpoint_calls": [], "refused": [], "rejected": 0}
+              "gemini_calls": [],
+              "model_endpoint_calls": list(model_calls) if model_calls is not None else [],
+              "refused": [], "rejected": 0}
     model = ModelConfig(short_name="m", hf_model_id="o/m", total_params_b=1.0, is_moe=False)
     out = tmp_path / "quality.json"
     res = _runner(tmp_path)._score(
@@ -155,14 +157,34 @@ def test_an_unattributed_error_and_nothing_to_score_give_both_reasons(tmp_path):
 
 def test_a_scored_scenario_still_gets_a_pass_rate(tmp_path):
     """Withholding does not overreach: one clean scenario is enough for a number (0.0 is a real
-    score when the model failed every scored scenario)."""
+    score when the model failed every scored scenario after receiving requests)."""
     summary = {"counts": {"total": 2, "passed": 0, "failed": 2},
                "scenarios": [{"name": "A", "status": "fail"}, {"name": "B", "status": "fail"}]}
     scen = {"a": ISO._scen_summary("A", 1000, 1010, "fail"),
             "b": ISO._scen_summary("B", 2000, 2010, "fail")}
-    res, _saved = _score(tmp_path, summary, scen, events=[(1005.0, "model_unreachable")])
+    res, _saved = _score(
+        tmp_path, summary, scen, events=[(1005.0, "model_unreachable")],
+        model_calls=[{"path": "/v1/chat/completions", "status": 200}],
+    )
     assert res["pass_rate"] == 0.0 and res["pass_rate_withheld_reason"] is None
     assert (res["total_scenarios"], res["failed_scenarios"]) == (1, 1)
+
+
+def test_zero_model_endpoint_calls_withholds_pass_rate_and_exits_harness_error(tmp_path):
+    """If every scenario failed and the suite never sent a single request to the model endpoint
+    (e.g. GemmaClaw gateway/CLI timeout), withhold pass_rate and exit EXIT_HARNESS_ERROR (2)."""
+    from gbench.cli import EXIT_HARNESS_ERROR, run_exit_code
+
+    summary = {"counts": {"total": 2, "passed": 0, "failed": 2},
+               "scenarios": [{"name": "A", "status": "fail"}, {"name": "B", "status": "fail"}]}
+    scen = {"a": ISO._scen_summary("A", 1000, 1010, "fail"),
+            "b": ISO._scen_summary("B", 2000, 2010, "fail")}
+    res, saved = _score(tmp_path, summary, scen, events=[], model_calls=[])
+    assert res["status"] == "completed_with_errors"
+    assert res["pass_rate"] is None and saved["pass_rate"] is None
+    assert res["harness_errors"] == {"no_model_endpoint_calls": 2}
+    assert res["total_scenarios"] == 0 and len(res["harness_error_scenarios"]) == 2
+    assert run_exit_code([res]) == EXIT_HARNESS_ERROR
 
 
 def test_an_error_in_the_window_of_a_summary_naming_no_scenario_withholds_the_pass_rate(
@@ -182,7 +204,10 @@ def test_an_error_in_the_window_of_a_summary_naming_no_scenario_withholds_the_pa
     assert res["harness_error_scenarios"] == []
     assert "model_http_503 x1" in res["pass_rate_withheld_reason"]
     # an error in a named scenario's window only is still tied to it and the rest is scored
-    res, _saved = _score(tmp_path, summary, scen, events=[(1130.0, "model_http_503")])
+    res, _saved = _score(
+        tmp_path, summary, scen, events=[(1130.0, "model_http_503")],
+        model_calls=[{"path": "/v1/chat/completions", "status": 200}],
+    )
     assert [r["title"] for r in res["harness_error_scenarios"]] == ["B title"]
     assert res["unattributed_harness_errors"] == {} and res["pass_rate"] == 0.0
 

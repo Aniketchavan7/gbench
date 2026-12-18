@@ -287,7 +287,8 @@ FULL_TASK_COUNT = 89
 
 def trial_count(attempt_count: Optional[int], *,
                 default_trials: Optional[int] = None,
-                label: Optional[str] = None) -> Tuple[int, str]:
+                label: Optional[str] = None,
+                explicit: bool = False) -> Tuple[int, str]:
     """(trials per task Harbor runs, where the number came from): `default_trials` (defaulting
     to TERMINAL_BENCH_TRIALS), or an explicit --attempt-count when it is larger. A smaller
     --attempt-count keeps the protocol's count: running fewer trials than the leaderboard would
@@ -300,9 +301,10 @@ def trial_count(attempt_count: Optional[int], *,
     base_label = label or (
         f"TB2.1 leaderboard minimum (leaderboard/SUBMIT.md: at least {default_trials} trials per task)"
     )
+    clamped = k < default_trials and (k > 1 or explicit)
     return default_trials, (base_label
                             + (f"; --attempt-count {k} is below it and does not lower it"
-                               if k > 1 else ""))
+                               if clamped else ""))
 
 
 def select_task_names(full: List[str], shard: Optional[Tuple[int, int]],
@@ -1715,11 +1717,19 @@ def run_terminal_bench(
     sample_traces: List[Dict[str, Any]] = []
     # Trials per task (Harbor -k): the protocol's default, or a larger explicit --attempt-count.
     attempts_requested = int(kwargs.get("attempt_count") or 1)
+    attempt_explicit = bool(kwargs.get("attempt_count_explicit", False))
     if is_tb21:
-        n_trials, trials_source = trial_count(attempts_requested)
+        n_trials, trials_source = trial_count(attempts_requested, explicit=attempt_explicit)
     else:
         n_trials, trials_source = trial_count(
-            attempts_requested, default_trials=spec.default_trials, label=spec.trials_label)
+            attempts_requested, default_trials=spec.default_trials,
+            label=spec.trials_label, explicit=attempt_explicit)
+    if (attempt_explicit or attempts_requested > 1) and attempts_requested < n_trials:
+        logger.warning(
+            "[%s] --attempt-count %d is below the protocol minimum (%d trials/task) and does "
+            "not lower it; running %d trials per task (%s).",
+            suite, attempts_requested, n_trials, n_trials, trials_source,
+        )
 
     # Task selection: with a shard or a limit, the pinned dataset's sorted task names, shard I of N
     # first, then a seeded draw of --eval-limit from the shard, passed to Harbor as

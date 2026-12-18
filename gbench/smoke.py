@@ -228,9 +228,46 @@ def _swe_bench_pro() -> Tuple[bool, str]:
     return m.check_swe_bench_pro_v2_prerequisites()
 
 
+def _bfcl_local(suite: str) -> Tuple[bool, str]:
+    """Host-only BFCL prerequisite check when --preflight runs without --remote-endpoint:
+    writable project root, no .env, harness image present and probed (skipping only endpoint
+    reachability and bridge network checks that require a running endpoint)."""
+    from .runners.eval_suites import bfcl_v4_agentic as b4
+    root = b4.harness_project_root()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        probe = root / ".gbench_write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except Exception as e:                                                 # noqa: BLE001
+        return False, f"GBENCH_BFCL_PROJECT_ROOT {root} is not writable ({e})"
+    problem = b4.dotenv_problem(root)
+    if problem:
+        return False, problem
+    problem = b4.image_problem()
+    if problem:
+        return False, problem
+    try:
+        found = b4.run_in_image(suite, "bfcl_v4_agentic", "image_probe", {}, timeout=600)
+    except Exception as e:                                                 # noqa: BLE001
+        return False, f"the BFCL harness image could not be probed ({e})"
+    if found.get("release") != b4.BFCL_EVAL_RELEASE:
+        return False, (f"the harness image {b4.bfcl_image()} holds bfcl-eval "
+                       f"{found.get('release') or 'none'}, not {b4.BFCL_EVAL_RELEASE}: "
+                       f"`{b4.image_build_command()}`")
+    harness_categories = found.get("agentic_categories") or []
+    if set(harness_categories) != set(b4.AGENTIC_CATEGORIES):
+        return False, (f"the harness image's agentic categories {sorted(harness_categories)} "
+                       f"differ from the ones gbench runs and validates --eval-categories "
+                       f"against {sorted(b4.AGENTIC_CATEGORIES)}")
+    if found.get("agentic_mismatch"):
+        return False, str(found["agentic_mismatch"])
+    return True, ""
+
+
 def _bfcl(suite: str, base_url: Optional[str]) -> Tuple[bool, str]:
     if not base_url:
-        return True, ""
+        return _bfcl_local(suite)
     from .runners.eval_suites import bfcl_v4_agentic as b4
     from .runners.eval_suites.base import gemini_api_keys
     docs = _mod(suite).DOCS_URL
@@ -305,10 +342,15 @@ def _registry() -> Dict[str, Callable[[Optional[str]], Any]]:
             lambda: _mod("omnidocbench")._check_prereqs(_mod("omnidocbench")._scorer_image())),
         "gorilla_apibench": lambda _u: _call_raises(_mod("gorilla_apibench").check_prereqs),
         "api_bank": lambda _u: _call_raises(_mod("api_bank")._checkout_dir),
+        "acebench": lambda _u: _call_raises(_mod("acebench").check_binop_evaluator),
+        "cyberseceval": lambda _u: _call_raises(_mod("cyberseceval").check_icd_image),
+        "nestful": lambda _u: _call_raises(_mod("nestful")._checkout_data_file),
         "ruler": lambda _u: _call_raises(
             lambda: _mod("ruler")._verify_checkout(_mod("ruler")._ruler_dir())),
         "codeforces": lambda _u: _sandbox(),
         "cruxeval": lambda _u: _sandbox(),
+        "humaneval_base": lambda _u: _sandbox(),
+        "mbpp_base": lambda _u: _sandbox(),
         "scicode": lambda _u: _sandbox(),
         "lcb": lambda _u: _sandbox(lambda: _mod("lcb")._grader_self_check()),
         "copilot_bench_swe": lambda _u: _swe_v5("copilot_bench_swe"),
@@ -317,6 +359,8 @@ def _registry() -> Dict[str, Callable[[Optional[str]], Any]]:
         "swe_bench_live": lambda _u: _swe_bench_live(),
         "swe_bench_pro": lambda _u: _swe_bench_pro(),
         "bfcl": lambda u: _bfcl("bfcl", u),
+        "bfcl_live": lambda _u: _call_raises(
+            lambda: _mod("bfcl")._harness_probe("bfcl_live", [], True)),
         "bfcl_v4_agentic": lambda u: _bfcl("bfcl_v4_agentic", u),
         "tau2": lambda _u: _tau(),
         "tau3": lambda _u: _tau(),

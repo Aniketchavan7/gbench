@@ -139,7 +139,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import swebench_common
 from .base import (SHARD_REASON, UNCAPPED_TIMEOUT_TOKENS, add_comparability_reason,
-                   current_shard, get_run_knob, redact_file, request_timeout_s,
+                   current_shard, get_run_knob, redact_file, redact_text, request_timeout_s,
                    resolve_temperature, resolve_token_budget, shard_identity)
 from .base import endpoint_api_key as _endpoint_api_key
 from .limit_plan import eval_limit_plan
@@ -617,6 +617,15 @@ def no_reward_causes(workdir: str, summary: Dict[str, Any]) -> Dict[str, Dict[st
                     cause = {"stage": None,
                              "note": f"the rollout's result.json could not be read ({e})"}
                 cause["rollout"] = os.path.basename(os.path.dirname(found[-1]))
+                tb_path = os.path.join(os.path.dirname(found[-1]), "error-traceback.txt")
+                if os.path.isfile(tb_path):
+                    try:
+                        with open(tb_path, encoding="utf-8", errors="replace") as tf:
+                            tb_text = redact_text(tf.read())[-1000:].strip()
+                        if tb_text:
+                            cause["error_traceback_tail"] = tb_text
+                    except OSError:
+                        pass
             out.setdefault(cond, {})[task] = cause
     return out
 
@@ -1002,7 +1011,8 @@ def headline_counts(scoring: Dict[str, Any], primary: Optional[str]) -> Dict[str
 #: last halves around a marker line). The model-call log (trajectory/llm_trajectory.jsonl, often
 #: 100 MB) is not kept; the agent's own trajectory is.
 ARTIFACT_ROLLOUT_FILES = {"result.json": None, "rewards.jsonl": None, "timing.json": None,
-                          "config.json": None, "verifier/reward.txt": None,
+                          "config.json": None, "error-traceback.txt": 256 * 1024,
+                          "verifier/reward.txt": None,
                           "verifier/ctrf.json": 1024 * 1024,
                           "verifier/test-stdout.txt": 1024 * 1024,
                           "verifier/test-stderr.txt": 1024 * 1024,
