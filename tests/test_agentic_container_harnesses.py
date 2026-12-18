@@ -67,9 +67,10 @@ def test_skillsbench_runtime_umask_patch_pins_and_shell_semantics(tmp_path):
 
     assert "COPY skillsbench_benchflow_runtime_umask.patch" in df_text
     assert "b24b8c41c27cdac65b4fab7acbf9dd3cc462c9392c31ad4d8dd677ba6a1f6269" in df_text
-    assert "cba9aca64cd44739efd9e988af86c6a7cb8df2e1b70bc6bf633a570e91d78a75" in df_text
+    assert "38ab8a11d9bdb06321adddc78a8a9c031e9140649ef923cd2ab1473ac02ae01f" in df_text
     assert "7595d5f5f7d9d08b45c575ff7334d6d78efa2d2645e51b8b8982d81c865221b6" in df_text
-    assert SB.HARNESS_VERSION == "10" and SB._IMAGE_DEFAULT == "gbench-skillsbench:9a1f4dd5-h10"
+    assert "rc={prepared.return_code}" in patch_text
+    assert SB.HARNESS_VERSION == "11" and SB._IMAGE_DEFAULT == "gbench-skillsbench:9a1f4dd5-h11"
 
     # Simulate host dockerd umask 0000:
     # 1) Fresh directory created under `umask 022 && mkdir -p` has mode 0755 (not group/world writable).

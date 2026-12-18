@@ -1890,6 +1890,10 @@ class QualityBenchmarkRunner(ServingBenchmarkRunner):
                             "baseUrl": CONTAINER_MODEL_BASE_URL,
                             "apiKey": KEY_PLACEHOLDER,
                             "api": "openai-completions",
+                            # Same loopback forwarder as "google" below: GemmaClaw's
+                            # SSRF guard (fetchWithSsrFGuard) blocks 127.0.0.1 unless
+                            # the provider opts in to private-network requests.
+                            "request": {"allowPrivateNetwork": True},
                             "models": [
                                 {
                                     "id": model_path,

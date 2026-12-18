@@ -1067,6 +1067,11 @@ def sweagent_command(instances_path: str, out_dir: str, model_name: str, relay_u
     if client_timeout_s:
         transport = ["--agent.model.completion_kwargs", json.dumps(
             {"timeout": int(client_timeout_s), "max_retries": swe_agentic.AGENT_CLIENT_RETRIES})]
+    if (os.environ.get("GBENCH_SMOKE") or "").strip().lower() in ("1", "true", "yes", "on"):
+        # SWE-agent's RetryConfig retries litellm.BadRequestError (HTTP 400) 20 times with
+        # 10-120 s exponential backoff; under --smoke the relay answers the follow-up with
+        # HTTP 400 GBENCH_SMOKE_STOP on purpose, so stop after the first attempt.
+        transport += ["--agent.model.retry.retries", "1"]
     cmd = ["docker", "run", "--rm", "--name", name, "--init", "--network", "host",
            "-v", f"{_DOCKER_SOCKET}:{_DOCKER_SOCKET}", "-v", f"{out_dir}:{out_dir}:rw",
            "-w", out_dir, "-e", "HOME=/tmp", "-e", "OPENAI_API_KEY=EMPTY"]

@@ -1,6 +1,6 @@
 --- a/benchflow/agents/install.py
 +++ b/benchflow/agents/install.py
-@@ -409,7 +409,7 @@
+@@ -409,13 +409,17 @@
                  raise RuntimeError("Invalid agent requirements-file recipe")
              prepared = await exec_raw(
                  env.exec,
@@ -9,6 +9,17 @@
                  + root_only_tree_check(BENCHFLOW_ROOT, "agent requirements upload"),
                  timeout_sec=30,
              )
+             if prepared.return_code != 0:
++                detail = (prepared.stderr or prepared.stdout or "").strip()
+                 raise RuntimeError(
+-                    "Agent requirements upload needs a protected /opt/runtime"
++                    "Agent requirements upload needs a protected /opt/runtime "
++                    f"(rc={prepared.return_code}"
++                    + (f": {detail[:500]}" if detail else ", no output")
++                    + ")"
+                 )
+             with tempfile.TemporaryDirectory(
+                 prefix="benchflow-agent-requirements-"
 --- a/benchflow/agents/registry.py
 +++ b/benchflow/agents/registry.py
 @@ -384,7 +384,7 @@

@@ -284,6 +284,43 @@ def _tau() -> Tuple[bool, str]:
     return ok, why
 
 
+def _mcp_atlas() -> Tuple[bool, str]:
+    """Mirror run_mcp_atlas's upfront gate: images/jsonschema AND all required MCP server
+    credentials (check_mcp_atlas_prerequisites checks only jsonschema, Docker, and the images)."""
+    m = _mod("mcp_atlas")
+    ok, reason = _call_tuple(m.check_mcp_atlas_prerequisites)
+    if not ok:
+        gaps = m.credential_gaps()
+        if gaps:
+            reason += (f" Also, {len(gaps)} of the {len(m.CREDENTIALED_SERVERS)} MCP servers that "
+                       "need credentials have variables unset: "
+                       + "; ".join(f"{s}: {', '.join(v)}" for s, v in gaps.items())
+                       + f" (see {m.DOCS_URL}, Requirements).")
+        return False, reason
+    return _call_raises(m._require_credentials)
+
+
+def _mcp_bench() -> Tuple[bool, str]:
+    """Mirror run_mcp_bench's upfront gate: image/Gemini/live-check of set keys AND all five
+    required server API keys (check_mcp_bench_prerequisites only checks keys that are set)."""
+    m = _mod("mcp_bench")
+    ok, reason = _call_tuple(m.check_mcp_bench_prerequisites)
+    missing = [k for k in m._REQUIRED_KEYS if not (os.environ.get(k) or "").strip()]
+    if not ok:
+        if missing and "Also unset:" not in reason:
+            reason += (" Also unset: " + ", ".join(
+                f"{k} ({m._REQUIRED_KEYS[k]})" for k in missing) + ".")
+        return False, reason
+    if missing:
+        return False, (
+            "required API keys unset: "
+            + ", ".join(f"{k} ({m._REQUIRED_KEYS[k]})" for k in missing)
+            + "; the MCP-Bench README lists all five as required, and gbench runs no task without "
+            f"every server (see {m.DOCS_URL})."
+        )
+    return True, ""
+
+
 def _sandbox(extra: Optional[Callable[[], Optional[str]]] = None) -> Tuple[bool, str]:
     from .runners.eval_suites.sandbox import sandbox_skip_reason
     why = sandbox_skip_reason() or (extra() if extra else None)
@@ -324,7 +361,7 @@ def _registry() -> Dict[str, Callable[[Optional[str]], Any]]:
     for s in ("agents_last_exam", "bigcodebench", "biomysterybench", "chartography",
               "complex_constraints", "cybergym", "deepswe", "multipl_e",
               "officeqa_pro", "ojbench", "programbench", "spider2", "coco_caption",
-              "complexfuncbench", "gaia", "gaia2", "mcp_atlas", "mcp_bench", "mobilegym",
+              "complexfuncbench", "gaia", "gaia2", "mobilegym",
               "mobilegym_pp", "skillsbench", "swe_atlas_qna",
               "terminal_bench", "terminal_bench_4", "terminal_bench_science", "toolbench",
               "wildclawbench", "putnam", "putnam_formal",
@@ -364,6 +401,8 @@ def _registry() -> Dict[str, Callable[[Optional[str]], Any]]:
         "bfcl_v4_agentic": lambda u: _bfcl("bfcl_v4_agentic", u),
         "tau2": lambda _u: _tau(),
         "tau3": lambda _u: _tau(),
+        "mcp_atlas": lambda _u: _mcp_atlas(),
+        "mcp_bench": lambda _u: _mcp_bench(),
     })
     return reg
 

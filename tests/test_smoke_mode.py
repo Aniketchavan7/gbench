@@ -649,3 +649,28 @@ def test_relays_started_since_returns_the_new_relays_records():
         assert len(recs) == 1 and recs[0]["relays_to"] == "http://127.0.0.1:9/v1"
     finally:
         relay.stop()
+
+
+def test_swe_bench_live_smoke_disables_sweagent_retry_backoff(monkeypatch):
+    from gbench.runners.eval_suites import swe_bench_live as SBL
+    monkeypatch.delenv("GBENCH_SMOKE", raising=False)
+    normal = SBL.sweagent_command("/i.json", "/out", "m", "http://127.0.0.1:9/v1", 1, "c1", 60)
+    assert "--agent.model.retry.retries" not in normal
+
+    monkeypatch.setenv("GBENCH_SMOKE", "1")
+    smoked = SBL.sweagent_command("/i.json", "/out", "m", "http://127.0.0.1:9/v1", 1, "c1", 60)
+    idx = smoked.index("--agent.model.retry.retries")
+    assert smoked[idx + 1] == "1"
+
+
+def test_terminal_bench_smoke_uses_single_trial(monkeypatch):
+    from gbench.runners.eval_suites import terminal_bench as TB
+    monkeypatch.delenv("GBENCH_SMOKE", raising=False)
+    assert TB.trial_count(1)[0] == TB.TERMINAL_BENCH_TRIALS
+    assert TB.trial_count(1, default_trials=3, label="custom")[0] == 3
+
+    monkeypatch.setenv("GBENCH_SMOKE", "1")
+    n, src = TB.trial_count(1)
+    assert n == 1 and "GBENCH_SMOKE=1" in src
+    n_custom, _ = TB.trial_count(1, default_trials=5, label="TB4")
+    assert n_custom == 1

@@ -293,6 +293,11 @@ def trial_count(attempt_count: Optional[int], *,
     to TERMINAL_BENCH_TRIALS), or an explicit --attempt-count when it is larger. A smaller
     --attempt-count keeps the protocol's count: running fewer trials than the leaderboard would
     measure less than it does."""
+    if (os.environ.get("GBENCH_SMOKE") or "").strip().lower() in ("1", "true", "yes", "on"):
+        # A smoke run checks only one episode's first reply, action and follow-up (no score);
+        # running the 5-trial leaderboard floor would launch extra trials that each hit
+        # GBENCH_SMOKE_STOP.
+        return 1, "gbench --smoke (GBENCH_SMOKE=1: 1 trial per task)"
     if default_trials is None:
         default_trials = TERMINAL_BENCH_TRIALS
     k = int(attempt_count or 1)

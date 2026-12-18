@@ -372,7 +372,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
         "revision": "9a1f4dd5f7659f75707435da3ce854b6e48321d1",
         "method": ("delegated to BenchFlow 0.10.5 (deterministic verifier); oracle pipeline "
                    "verified; the orchestrator image must carry label "
-                   "org.gbench.skillsbench-harness=10 (its launcher applies GBENCH_SHARD, exits "
+                   "org.gbench.skillsbench-harness=11 (its launcher applies GBENCH_SHARD, exits "
                    "on a malformed one, records n_tasks_full and tasks_selected, and runs the "
                    "with-skills condition with --skill-mode with-skill; gbench validates the "
                    "shard and forwards the normalized I/N), else infra_required naming the "
@@ -5366,14 +5366,14 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'upfront corpus preflight validation only: verify required RULER synthetic JSON files (PaulGrahamEssays.json, english_words.json, squad.json, hotpotqa.json) are present, non-LFS-pointer, and structurally valid before prepare.py and in --preflight; no prompt, haystack, or score changes'},
     'scicode': {"code_fp": '273f15c37bf7b32d',
         "reason": 'packaging path move only: moved to gbench/third_party/eval_suites with LICENSE; no request or score changes'},
-    'skillsbench': {"code_fp": 'bb156e6ceaa4b290',
-        "reason": 'diagnostic artifact capture only: include error-traceback.txt in ARTIFACT_ROLLOUT_FILES and attach its redacted tail in no_reward_causes; no container, agent, verifier, or score changes'},
+    'skillsbench': {"code_fp": '5e0ec16a576f8632',
+        "reason": 'diagnostic artifact capture and error reporting only: include error-traceback.txt in ARTIFACT_ROLLOUT_FILES, attach its redacted tail in no_reward_causes, and include prepared.return_code plus stderr/stdout in benchflow/agents/install.py RuntimeError (harness label 10 -> 11); no agent, prompt, verifier, or score changes'},
     'spider2': {"code_fp": 'ecb94de7e567ce47',
         "reason": "reporting only: leaderboard_comparable_reason names the --eval-limit subset and replies cut off by the run's token budget (record_budget_cutoffs); no request or score changes"},
     'swe_agentic': {"code_fp": '989fe4e8ae76f02c',
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/gbench in mini_swe_agent_v2.Dockerfile for non-root --user containers under restrictive host umask); no agent, prompt, or score changes'},
-    'swe_bench_live': {"code_fp": 'af477cc386ceecce',
-        "reason": 'run_tab_schedule submits the tab lanes inside its stop handling (a signal arriving during submission ends in TabScheduleStopped naming the tabs, not a bare SystemExit); a stopped suite has no score either way, no request, grading or score changes'},
+    'swe_bench_live': {"code_fp": '65cf1cffb449a1fe',
+        "reason": 'smoke-mode only: pass --agent.model.retry.retries 1 in sweagent_command when GBENCH_SMOKE=1 so SWE-agent does not retry the intentional HTTP 400 GBENCH_SMOKE_STOP 20 times with exponential backoff; normal (non-smoke) eval runs are unchanged'},
     'swe_bench_pro': {"code_fp": 'b335712f98b39221',
         "reason": 'container networking fix only: auto-detect Docker bridge gateway via swe_agentic.bridge_gateway() in forwarder_host() with 172.17.0.1 fallback; no prompt, agent, or score changes'},
     'swebench_common': {"code_fp": '6a61d116beecfa2f',
@@ -5384,8 +5384,8 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/srt and nobody read probe in docker/tau2.Dockerfile for non-root USER 65534:65534 under restrictive host umask); no package, prompt, or score changes'},
     'tau3': {"code_fp": 'd05ca392baea21d8',
         "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/srt and nobody read probe in docker/tau2.Dockerfile for non-root USER 65534:65534 under restrictive host umask); no package, prompt, or score changes'},
-    'terminal_bench': {"code_fp": 'ecd52aabe3a9d208',
-        "reason": 'diagnostic logging and provenance note only: warn and record provenance note when explicit --attempt-count is below protocol minimum; trial count, prompts, and scoring unchanged'},
+    'terminal_bench': {"code_fp": '892705c91693702c',
+        "reason": 'diagnostic logging, provenance note, and smoke-mode only: warn and record provenance note when explicit --attempt-count is below protocol minimum, and return 1 trial in trial_count when GBENCH_SMOKE=1; normal (non-smoke) trial count, prompts, and scoring unchanged'},
     'terminal_bench_4': {"code_fp": '66f285189f99fc9a',
         "reason": 'preflight check only: verify Docker NVIDIA GPU allocation (with timeout container reap) before running the 66-task GPU-including package (skipped when GBENCH_TB4_CPU_ONLY=1); no task, prompt, or scoring changes'},
     'wildclawbench': {"code_fp": '2a5d54d8242c87c2',
@@ -6086,13 +6086,13 @@ CODE_FP: Dict[str, str] = {
     "search_tool": "965649ec379f3ff2",
     "simpleqa": "7d614960a82d45b2",
     "simpleqa_verified": "d9dc92bb72f1c5a1",
-    "skillsbench": "bb156e6ceaa4b290",
+    "skillsbench": "5e0ec16a576f8632",
     "spider2": "ecb94de7e567ce47",
     "spoken_squad": "ba764bcd6dd4091e",
     "strongreject": "a8e99d1fb77b49da",
     "swe_agentic": "989fe4e8ae76f02c",
     "swe_atlas_qna": "509e8b6b98dab2ec",
-    "swe_bench_live": "86af3916d4f8d38f",
+    "swe_bench_live": "65cf1cffb449a1fe",
     "swe_bench_multilingual": "589139e0b8c2e76b",
     "swe_bench_pro": "b335712f98b39221",
     "swe_lancer": "9b4911f5d93de00a",
@@ -6103,7 +6103,7 @@ CODE_FP: Dict[str, str] = {
     "tau2": "9f4fa98f738ba33e",
     "tau3": "d05ca392baea21d8",
     "tau_common": "6493ab22a75c1367",
-    "terminal_bench": "ecd52aabe3a9d208",
+    "terminal_bench": "892705c91693702c",
     "terminal_bench_4": "66f285189f99fc9a",
     "terminal_bench_science": "a3a38809e9c7729c",
     "textvqa": "1b137b80e259bba7",

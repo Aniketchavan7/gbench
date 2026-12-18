@@ -119,7 +119,7 @@ def test_the_patch_targets_the_checked_upstream_file():
         in df
     assert 'LABEL org.gbench.benchflow_docker_sandbox_sha256="${BENCHFLOW_DOCKER_SANDBOX_SHA256}"' \
         in df
-    assert SB.HARNESS_VERSION == "10" and SB._IMAGE_DEFAULT == "gbench-skillsbench:9a1f4dd5-h10"
+    assert SB.HARNESS_VERSION == "11" and SB._IMAGE_DEFAULT == "gbench-skillsbench:9a1f4dd5-h11"
 
 
 def test_the_launcher_counts_benchflows_build_retries(monkeypatch):

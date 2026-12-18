@@ -10,7 +10,7 @@
 # provider; the deterministic verifier produces the reward. No judge, no GEMINI key.
 #
 # Build (context = gbench/docker):
-#   docker build -t gbench-skillsbench:9a1f4dd5-h10 -f gbench/docker/skillsbench.Dockerfile gbench/docker
+#   docker build -t gbench-skillsbench:9a1f4dd5-h11 -f gbench/docker/skillsbench.Dockerfile gbench/docker
 #
 # A graded run needs: a reachable Docker daemon (socket mounted), network egress (the ~28 tasks
 # that fetch public toolchains/data at build + the OpenCode agent install), and a served model at
@@ -127,7 +127,7 @@ LABEL org.gbench.benchflow_docker_sandbox_sha256="${BENCHFLOW_DOCKER_SANDBOX_SHA
 # /opt/runtime directories get mode 0755 instead of 0777, while leaving pre-existing tampered
 # directories untouched so root_only_tree_check still rejects them.
 ARG BENCHFLOW_INSTALL_UPSTREAM_SHA256=b24b8c41c27cdac65b4fab7acbf9dd3cc462c9392c31ad4d8dd677ba6a1f6269
-ARG BENCHFLOW_INSTALL_SHA256=cba9aca64cd44739efd9e988af86c6a7cb8df2e1b70bc6bf633a570e91d78a75
+ARG BENCHFLOW_INSTALL_SHA256=38ab8a11d9bdb06321adddc78a8a9c031e9140649ef923cd2ab1473ac02ae01f
 ARG BENCHFLOW_REGISTRY_PATCHED_SHA256=7595d5f5f7d9d08b45c575ff7334d6d78efa2d2645e51b8b8982d81c865221b6
 COPY skillsbench_benchflow_runtime_umask.patch /opt/gbench/skillsbench-benchflow-runtime-umask.patch
 RUN cd /app/skillsbench/.venv/lib/python3.12/site-packages \
@@ -159,10 +159,12 @@ RUN chmod +x /app/adapter/skillsbench_entrypoint.sh
 # since 9 it defaults BENCHFLOW_BFX_DELIVERY=volume (for Docker-out-of-Docker bfx delivery) and
 # chmods rollout files readable by the host process; since 10 it applies
 # skillsbench_benchflow_runtime_umask.patch so /opt/runtime creation uses umask 022 under host
-# dockerd umask 0000 while keeping root_only_tree_check intact.
+# dockerd umask 0000 while keeping root_only_tree_check intact; since 11 that patch also
+# includes prepared.return_code and stderr/stdout in install.py's RuntimeError so non-permission
+# exec failures (such as signal termination) are not masked.
 # The gbench runner refuses an image without this label at this value (skillsbench.HARNESS_VERSION),
 # so a stale image is rebuilt instead of silently ignoring a shard or taking the head of the task list.
-LABEL org.gbench.skillsbench-harness="10"
+LABEL org.gbench.skillsbench-harness="11"
 
 ENV SKILLSBENCH_DIR=/app/skillsbench
 ENV ADAPTER_DIR=/app/adapter

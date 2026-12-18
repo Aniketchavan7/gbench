@@ -32,7 +32,7 @@ verifier produces the reward. gbench authors no agent loop and no judge; it driv
   `pythonhosted.org`, `python.org`, `pytorch.org`, `nodejs.org`, `npmjs.org` or `npmjs.com` failing
   to resolve before its tests started (no pytest `test session starts` header), is a harness
   error, the DNS failure when something outside its task container corroborates it (another such
-  task in the run, or a fresh probe container of `gbench-skillsbench:9a1f4dd5-h10` after the run, on docker's
+  task in the run, or a fresh probe container of `gbench-skillsbench:9a1f4dd5-h11` after the run, on docker's
   default bridge and a new user-defined network, that cannot resolve one of the hosts either): it
   is listed per condition in `harness_error_tasks` (`kind` `dns` with the hosts, or
   `no_reward`), counted in `harness_errors`, left out of its condition's mean and `n_scored`, and
@@ -107,7 +107,7 @@ containers still reach the model through it, because it sets the run's temperatu
 
 - **Docker** with a **reachable daemon whose socket is mounted** (the harness passes
   `-v /var/run/docker.sock` + the identity-mounted workdir; docker-out-of-docker was verified).
-- **The `gbench-skillsbench:9a1f4dd5-h10` image, built LOCALLY** (never pulled): clones benchflow-ai/skillsbench
+- **The `gbench-skillsbench:9a1f4dd5-h11` image, built LOCALLY** (never pulled): clones benchflow-ai/skillsbench
   at a pinned commit and installs BenchFlow 0.10.5 against `gbench/docker/skillsbench.constraints.txt` on the image's Python 3.12 (recorded in
   `/opt/gbench/pip-freeze.txt`), and installs the Docker CLI **and the `docker compose` v2 plugin**
   (BenchFlow's docker sandbox drives `docker compose`) at pinned versions
@@ -116,7 +116,7 @@ containers still reach the model through it, because it sets the run's temperatu
   `org.gbench.docker_compose`; Debian packages from the Ubuntu archive snapshot `20260925T120000Z`,
   recorded in `/opt/gbench/dpkg-versions.txt`):
   ```bash
-  docker build -t gbench-skillsbench:9a1f4dd5-h10 -f gbench/docker/skillsbench.Dockerfile gbench/docker
+  docker build -t gbench-skillsbench:9a1f4dd5-h11 -f gbench/docker/skillsbench.Dockerfile gbench/docker
   ```
   The build applies `gbench/docker/skillsbench_benchflow_transport.patch` to BenchFlow's
   deepagents agent, checking each file's sha256 before and after: the agent's ChatOpenAI gets the
@@ -134,8 +134,10 @@ containers still reach the model through it, because it sets the run's temperatu
   `benchflow/agents/install.py` and `benchflow/agents/registry.py` (sha256 checked before and after,
   labels `org.gbench.benchflow_install_sha256` and `org.gbench.benchflow_registry_sha256`): prepends
   `umask 022 && ` before `mkdir -p /opt/runtime` so hosts whose `dockerd` runs with `umask 0000`
-  create `/opt/runtime` with mode `0755` instead of `0777` without weakening `root_only_tree_check`.
-  The image carries the label `org.gbench.skillsbench-harness=10` (the adapter that applies
+  create `/opt/runtime` with mode `0755` instead of `0777` without weakening `root_only_tree_check`,
+  and includes `prepared.return_code` plus `stderr`/`stdout` in `install.py`'s `RuntimeError` so
+  non-permission `exec` failures (such as signal termination) are not masked.
+  The image carries the label `org.gbench.skillsbench-harness=11` (the adapter that applies
   `--shard`, stops on a malformed `GBENCH_SHARD` instead of running the whole task set, draws an
   `--eval-limit` subset with a seeded draw balanced across the task categories, records the task
   lists it ran, runs the with-skills condition with `--skill-mode with-skill`, deals
@@ -160,7 +162,7 @@ containers still reach the model through it, because it sets the run's temperatu
   orchestrator starts, gbench checks that it is unreachable from docker's default bridge and from a
   user-defined bridge network, the kind BenchFlow's `docker compose` sandboxes use (gbench creates a
   temporary one, `gbench-metadata-probe-<id>`, and removes it right after): a short-lived probe
-  container of `gbench-skillsbench:9a1f4dd5-h10` (`--pull never`) opens and closes a TCP connection to
+  container of `gbench-skillsbench:9a1f4dd5-h11` (`--pull never`) opens and closes a TCP connection to
   `169.254.169.254:80` and sends nothing. Each task's verifier installs its test tools in the task
   container at run time (`apt-get` from the Ubuntu or Debian archive, uv from `astral.sh`, `uvx`
   fetching Python from GitHub and the test packages from PyPI), and so does BenchFlow's agent
@@ -186,7 +188,7 @@ containers still reach the model through it, because it sets the run's temperatu
 | var | effect |
 | --- | --- |
 | `GBENCH_SKILLSBENCH_TEMPERATURE` | the temperature gbench's relay sets on every model request, in both modes (default 1.0 with `--thinking`, 0.0 without, or `--temperature`) |
-| `GBENCH_SKILLSBENCH_IMAGE` | override the image name (default `gbench-skillsbench:9a1f4dd5-h10`) |
+| `GBENCH_SKILLSBENCH_IMAGE` | override the image name (default `gbench-skillsbench:9a1f4dd5-h11`) |
 | `GBENCH_SKILLSBENCH_CONDITIONS` | comma list from `{without-skills,with-skills}` (default `without-skills`) |
 | `GBENCH_SKILLSBENCH_AGENT` | agent (default `deepagents`; `oracle` for a model-free smoke) |
 | `GBENCH_SKILLSBENCH_TASK_HOST` | bridge host the task containers use to reach `/v1` (default `172.17.0.1`): where gbench's relay listens, which runs on every run |

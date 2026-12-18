@@ -101,6 +101,24 @@ RUN node /opt/gbench/quality_npm_cache.mjs /opt/gemmaclaw /opt/gbench/npm-cache 
  && chown -R qa:qa /opt/gbench/npm-cache \
  && chmod 0644 /opt/gbench/quality_npm_cache.mjs
 
+# Pre-install runtime dependencies of the core QA/memory bundled plugins that
+# pnpm build does not stage into dist/extensions/*/node_modules. Otherwise each
+# QA gateway worker runs `npm install` offline on its first turn (~15 s for
+# memory-core), exhausting the 15,000 ms default waitForOutboundMessage timeout
+# in scenarios such as dm-chat-baseline before the first model call is sent.
+RUN set -e; \
+    for p in memory-core qa-channel qa-lab; do \
+      d="/opt/gemmaclaw/dist/extensions/$p"; \
+      if [ -f "$d/package.json" ] && [ ! -d "$d/node_modules" ]; then \
+        npm --prefix "$d" install --ignore-scripts --legacy-peer-deps \
+          --no-audit --no-fund --no-save --no-package-lock \
+          --offline --cache /opt/gbench/npm-cache; \
+        chmod -R a+rX,go-w "$d/node_modules"; \
+      fi; \
+    done \
+ && rm -rf /root/.npm /root/.cache /opt/gbench/npm-cache/_logs \
+ && chown -R qa:qa /opt/gbench/npm-cache
+
 RUN install -d -o qa -g qa -m 0700 /opt/gemmaclaw/gbench_qa_out /opt/gemmaclaw/.artifacts \
       /home/qa \
  && install -d -o root -g gbrelay -m 0770 /gbench-status \

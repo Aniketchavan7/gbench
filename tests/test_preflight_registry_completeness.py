@@ -149,6 +149,29 @@ def test_acebench_preflight_fails_when_bwrap_missing(monkeypatch):
     assert "bwrap" in chk.reason
 
 
+def test_mcp_atlas_preflight_fails_when_server_credentials_missing(monkeypatch):
+    from gbench.runners.eval_suites import mcp_atlas
+
+    monkeypatch.setattr(mcp_atlas, "check_mcp_atlas_prerequisites", lambda: (True, ""))
+    for vars_ in mcp_atlas.ENVIRONMENT_SERVERS.values():
+        for var in vars_:
+            monkeypatch.delenv(var, raising=False)
+    chk = smoke.check_suite("mcp_atlas", base_url=None)
+    assert chk.ok is False
+    assert "AIRTABLE_API_KEY" in chk.reason
+
+
+def test_mcp_bench_preflight_fails_when_required_server_keys_unset(monkeypatch):
+    from gbench.runners.eval_suites import mcp_bench
+
+    monkeypatch.setattr(mcp_bench, "check_mcp_bench_prerequisites", lambda: (True, ""))
+    for var in mcp_bench._REQUIRED_KEYS:
+        monkeypatch.delenv(var, raising=False)
+    chk = smoke.check_suite("mcp_bench", base_url=None)
+    assert chk.ok is False
+    assert "NPS_API_KEY" in chk.reason
+
+
 def test_preflight_cli_does_not_require_tool_or_reasoning_parsers(monkeypatch):
     called = {}
 

@@ -737,6 +737,7 @@ def test_a_run_gives_the_suite_the_relay_and_records_every_gemini_call(tmp_path,
         assert google["models"][0]["id"] == "gemini-3.1-pro-preview"
         assert google["request"] == {"allowPrivateNetwork": True}
         assert vllm["baseUrl"] == Q.CONTAINER_MODEL_BASE_URL
+        assert vllm["request"] == {"allowPrivateNetwork": True}
         assert vllm["models"][0]["input"] == ["text"]            # a text-only model under test
         # the suite's Gemini and endpoint calls, as the forwarder hands them to the relay
         hdr = {"x-goog-api-key": google["apiKey"], "Content-Type": "application/json"}
