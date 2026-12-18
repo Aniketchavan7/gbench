@@ -537,8 +537,8 @@ def check_disk(path: Path, min_gb: float) -> Check:
     while not p.exists() and p != p.parent:
         p = p.parent
     free = shutil.disk_usage(p).free / 1e9
-    return Check(f"disk free at {p}", free >= min_gb,
-                 f"{free:.0f} GB free (minimum {min_gb:g}, GBENCH_PREFLIGHT_MIN_DISK_GB)",
+    return Check("disk free", free >= min_gb,
+                 f"{free:.0f} GB free at {p} (minimum {min_gb:g}, GBENCH_PREFLIGHT_MIN_DISK_GB)",
                  kind="global", fatal=True)
 
 

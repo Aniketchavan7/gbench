@@ -584,6 +584,21 @@ class LogManager:
             return []
         return sorted(logs_dir.glob("*.log"))
     
+    def list_top_level_result_files(self) -> list[Path]:
+        """List top-level JSON result files (eval, golden, specdec, summary) in results_dir."""
+        if not self.results_dir.exists():
+            return []
+        found: list[Path] = []
+        for pattern in ("eval_*.json", "golden_*.json", "specdec_*.json", "summary.json"):
+            found.extend(sorted(self.results_dir.glob(pattern)))
+        seen: set[Path] = set()
+        unique: list[Path] = []
+        for p in found:
+            if p not in seen:
+                seen.add(p)
+                unique.append(p)
+        return unique
+
     def get_summary(self) -> dict[str, Any]:
         """Get summary of all results in this run.
         
@@ -592,7 +607,8 @@ class LogManager:
         """
         perf_files = self.list_result_files()
         qual_files = self.list_quality_result_files()
-        result_files = perf_files + qual_files
+        top_files = self.list_top_level_result_files()
+        result_files = perf_files + qual_files + top_files
         log_files = self.list_log_files()
         
         return {

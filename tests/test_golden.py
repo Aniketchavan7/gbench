@@ -1765,14 +1765,7 @@ def test_non_golden_results_do_not_affect_the_exit_code():
     ],
 )
 def test_footer_contradicts_nothing(mock_config, capsys, status, expect_note):
-    """A red Golden Set is called out under the generic footer.
-
-    A configuration counts as successful once its runner returns, and a
-    golden run that returned a FAIL or ERROR verdict is one of those, so
-    the generic line says "All 1 configurations passed" regardless. The
-    added line is what stops that reading as a contradiction next to a
-    non-zero exit code.
-    """
+    """A red Golden Set never prints 'All 1 configurations passed' above a failure note."""
     # The summary prints file locations through the log manager, which
     # only exists after initialize().
     mock_config.initialize()
@@ -1788,8 +1781,13 @@ def test_footer_contradicts_nothing(mock_config, capsys, status, expect_note):
     }], mock_config)
 
     out = capsys.readouterr().out
-    assert "All 1 configurations passed" in out
-    assert ("Golden Set did not pass" in out) is expect_note
+    if expect_note:
+        assert "All 1 configurations passed" not in out
+        assert "non-passing verdicts or errors" in out
+        assert "Golden Set did not pass" in out
+    else:
+        assert "All 1 configurations passed" in out
+        assert "Golden Set did not pass" not in out
 
 
 # ----------------------------------------------------------------------

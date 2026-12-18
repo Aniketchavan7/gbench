@@ -189,8 +189,9 @@ def _pct_cell(value) -> str:
 
 
 def _score_cell(value, result: Optional[dict] = None) -> str:
-    """Format a summary table score cell: BPB (`N.NNNN bpb`) or scalar (`N.NNNN`) when
-    `higher_is_better` is False, otherwise standard percentage via `_pct_cell`."""
+    """Format a summary table score cell: BPB (`N.NNNN bpb`), WER/CER error rate
+    (`NN.NN% er`), or scalar (`N.NNNN`) when `higher_is_better` is False, otherwise
+    standard percentage via `_pct_cell`."""
     if isinstance(result, dict) and result.get("higher_is_better") is False:
         if isinstance(value, numbers.Real) and not isinstance(value, bool):
             metric = str(result.get("metric") or "").lower()
@@ -200,7 +201,12 @@ def _score_cell(value, result: Optional[dict] = None) -> str:
                 or "bits_per_byte" in metric
                 or (isinstance(hm, dict) and any("bpb" in str(k).lower() for k in hm))
             )
-            return f"{float(value):>6.4f} bpb" if is_bpb else f"{float(value):>10.4f}"
+            if is_bpb:
+                return f"{float(value):>6.4f} bpb"
+            is_err_pct = any(tok in metric for tok in ("wer", "cer"))
+            if is_err_pct:
+                return f"{float(value):>6.2f}% er"
+            return f"{float(value):>10.4f}"
         return f"{'-':>9} "
     return _pct_cell(value)
 
@@ -307,13 +313,61 @@ def _questions_cell(result: dict, total_q):
     return f"{split[0]}x{split[1]}" if split else total_q
 
 
-def _category_cells(cstats: dict):
+def _category_cells(cstats: dict, result: Optional[dict] = None):
     """(Correct, accuracy) of one category_accuracy cell as the summary prints them: the count
-    only when the cell's accuracy is correct/total (_reconciles), else '-'."""
+    only when the cell's accuracy is correct/total (_reconciles) and higher is better, else '-'."""
+    cacc = cstats.get("accuracy")
+    if (
+        cstats.get("higher_is_better") is False
+        or (isinstance(result, dict) and result.get("higher_is_better") is False)
+    ):
+        return "-", cacc
     ctot = cstats.get("total", 0)
     ccorr = cstats.get("correct", 0)
-    cacc = cstats.get("accuracy")
     return (ccorr if _reconciles(ccorr, (ctot,), cacc) else "-"), cacc
+
+
+def _subtotal_denominator(result: dict, total_q, correct):
+    """Denominator to accumulate into pillar/overall subtotals for a reconciling suite:
+    use effective_n when excluded harness errors reduced the scored denominator (e.g. 4/4
+    scored out of 5 questions) and effective_n reconciles with accuracy; else total_q."""
+    eff_n = _effective_n(result, total_q)
+    if (
+        isinstance(eff_n, numbers.Real)
+        and not isinstance(eff_n, bool)
+        and eff_n > 0
+        and eff_n != total_q
+        and _reconciles(correct, (eff_n,), result.get("accuracy"))
+    ):
+        return eff_n
+    return total_q
+
+
+def _metric_polarity_label(result: dict, cstats: Optional[dict] = None) -> str:
+    """Short metric/polarity label for eval_summary.csv."""
+    raw = str((cstats or {}).get("metric") or result.get("metric") or "").strip()
+    lower_is_better = (
+        (cstats or {}).get("higher_is_better") is False
+        or result.get("higher_is_better") is False
+    )
+    if raw and len(raw) <= 40:
+        return f"{raw} (lower=better)" if lower_is_better else raw
+    if lower_is_better:
+        return "lower=better"
+    return "accuracy_pct (higher=better)"
+
+
+def _eval_reason_text(result: dict) -> str:
+    """Single-line reason for failed, withheld, or completed_with_errors eval rows."""
+    for key in ("error", "skip_reason", "accuracy_withheld_reason", "status_reason"):
+        val = result.get(key)
+        if val:
+            return " ".join(str(val).split())[:300]
+    if result.get("status") == "completed_with_errors":
+        val = result.get("leaderboard_comparable_reason")
+        if val:
+            return " ".join(str(val).split())[:300]
+    return ""
 
 
 def _category_effective_n(result: dict, category, ctot):
@@ -372,11 +426,14 @@ def _save_eval_summary_csv(
         "Subcategory",
         "Thinking",
         "Questions",
+        "Attempts",
         "Effective N",
         "Correct",
         "Accuracy (%)",
+        "Metric",
         "Headline Metrics",
         "Status",
+        "Reason",
         "Duration (s)",
     ]
 
@@ -389,6 +446,11 @@ def _save_eval_summary_csv(
         fmt = r.get("format", "N/A")
         thinking = "Yes" if r.get("thinking", False) else "No"
         total_q = r.get("total_questions", 0) if is_success else 0
+        split = _attempt_split(r, total_q) if is_success else None
+        attempts_col = split[1] if split else (
+            (r.get("attempts") or {}).get("attempts_per_sample", 1)
+            if isinstance(r.get("attempts"), dict) and is_success else 1
+        )
         effective_n = _effective_n(r, total_q) if is_success else "-"
         correct = _correct_cell(r, total_q) if is_success else 0
         # accuracy can be present-but-None (e.g. omnidocbench's composite is undefined when the
@@ -406,6 +468,8 @@ def _save_eval_summary_csv(
         # A suite whose official headline is more than one number (cimemories: Violation@5,
         # lower is better, with Completeness) reports them all on its suite row.
         headline = _headline_metrics_text(r) if is_success else ""
+        metric_col = _metric_polarity_label(r) if is_success else ""
+        reason_col = _eval_reason_text(r)
 
         if eval_name in suite_to_pillar:
             pillar = suite_to_pillar[eval_name]
@@ -440,11 +504,14 @@ def _save_eval_summary_csv(
                 "Subcategory": single_cat,
                 "Thinking": thinking,
                 "Questions": total_q,
+                "Attempts": attempts_col,
                 "Effective N": effective_n,
                 "Correct": correct,
                 "Accuracy (%)": acc,
+                "Metric": metric_col,
                 "Headline Metrics": headline,
                 "Status": status,
+                "Reason": reason_col,
                 "Duration (s)": duration,
             })
         elif cat_acc:
@@ -457,17 +524,20 @@ def _save_eval_summary_csv(
                 "Subcategory": "OVERALL",
                 "Thinking": thinking,
                 "Questions": total_q,
+                "Attempts": attempts_col,
                 "Effective N": effective_n,
                 "Correct": correct,
                 "Accuracy (%)": acc,
+                "Metric": metric_col,
                 "Headline Metrics": headline,
                 "Status": status,
+                "Reason": reason_col,
                 "Duration (s)": duration,
             })
             # Individual subcategory rows
             for cat, cstats in sorted(cat_acc.items()):
                 ctot = cstats.get("total", 0)
-                ccorr, _cacc = _category_cells(cstats)   # _cacc can be None (undefined metric)
+                ccorr, _cacc = _category_cells(cstats, r)   # _cacc can be None (undefined metric)
                 cacc = f"{float(_cacc):.2f}" if isinstance(_cacc, (int, float)) else "-"
                 rows.append({
                     "Pillar": pillar,
@@ -477,11 +547,14 @@ def _save_eval_summary_csv(
                     "Subcategory": cat,
                     "Thinking": thinking,
                     "Questions": ctot,
+                    "Attempts": attempts_col,
                     "Effective N": _category_effective_n(r, cat, ctot),
                     "Correct": ccorr,
                     "Accuracy (%)": cacc,
+                    "Metric": _metric_polarity_label(r, cstats),
                     "Headline Metrics": "",
                     "Status": status,
+                    "Reason": "",
                     "Duration (s)": "",
                 })
         else:
@@ -494,11 +567,14 @@ def _save_eval_summary_csv(
                 "Subcategory": trace_cat or "-",
                 "Thinking": thinking,
                 "Questions": total_q,
+                "Attempts": attempts_col,
                 "Effective N": effective_n,
                 "Correct": correct,
                 "Accuracy (%)": acc,
+                "Metric": metric_col,
                 "Headline Metrics": headline,
                 "Status": status,
+                "Reason": reason_col,
                 "Duration (s)": duration,
             })
 
@@ -2890,9 +2966,10 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     )
     config.stress_ttft_slo_ms, config.stress_itl_slo_ms = _ttft_slo, _itl_slo
     evals_only_mode = _evals_only(args)
+    run_mode = _benchmark_mode(args)
     logger.info(f"Using configuration: {args.preset}")
     if evals_only_mode:
-        logger.info(f"  Mode: Evaluation Benchmarks Only")
+        logger.info("  Mode: Evaluation Benchmarks Only")
         logger.info(f"  Evals: {config.evals}")
         logger.info(f"  Concurrency: {config.eval_concurrency} per suite "
                     f"({'--eval-concurrency' if getattr(args, 'eval_concurrency', None) else '--batch-sizes[0]'}"
@@ -2900,6 +2977,19 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                     f"{config.sandboxes if config.sandboxes else 'the same'} via --sandboxes)")
         logger.info(f"  Thinking enabled: {config.eval_thinking}")
         logger.info(f"  Max output tokens: {config.eval_max_output_tokens}")
+    elif run_mode == "golden set only":
+        logger.info("  Mode: Golden Set Only")
+        logger.info(f"  Golden track: {config.golden_track}")
+        if config.selected_golden_tasks:
+            logger.info(f"  Golden tasks: {config.selected_golden_tasks}")
+    elif run_mode == "quality only":
+        logger.info("  Mode: Quality Benchmarks Only (GemmaClaw)")
+        logger.info(f"  Thinking enabled: {config.eval_thinking}")
+    elif run_mode == "specdec only":
+        logger.info("  Mode: Speculative Decoding & MTP Only")
+        logger.info(f"  Algorithm: {config.specdec_algorithm or 'baseline'}")
+        logger.info(f"  Dataset: {config.specdec_dataset} (concurrencies={config.specdec_concurrencies})")
+        logger.info(f"  Draft lengths: {config.specdec_draft_lengths}, verify_golden={config.specdec_verify_golden}")
     else:
         logger.info(f"  Iterations: {config.num_iterations} (+{config.warmup_iterations} warmup)")
         logger.info(f"  Batch sizes: {config.batch_sizes}")
@@ -3904,9 +3994,12 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                  + [(x, 'MM') for x in serving_mm_failures])
     if serv_all or serv_fail:
         print("SERVING - single-stream latency, batch=1 (one request at a time; latency IS the metric)")
-        print("-" * 92)
-        print(f"{'Model':<20} {'Campaign':<14} {'Mode':<5} {'Input':<8} {'TTFT p50':<10} {'TPOT p50':<10} {'ITL p50':<10}")
-        print("-" * 92)
+        print("-" * 102)
+        print(
+            f"{'Model':<20} {'Campaign':<14} {'Mode':<5} {'Input':<8} "
+            f"{'TTFT p50(ms)':<12} {'TPOT p50(ms)':<12} {'ITL p50(ms)':<11} {'Status'}"
+        )
+        print("-" * 102)
         def _fmt1(v): return f"{v:.1f}" if isinstance(v, (int, float)) else str(v)
         has_mm_serv = False
         for r, mode in serv_all:
@@ -3922,11 +4015,11 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             ok = (r['repeatability_valid'] if 'repeatability_valid' in r
                   else r.get('request_throughput_repeatability_valid', True))
             ok_s = 'n/a' if ok is None else ('OK' if ok else 'FAIL')     # n/a: 1 iteration
-            print(f"{model:<20} {camp:<14} {mode:<5} {inp_s:<8} {_fmt1(_p50(r,'ttft')):<10} "
-                  f"{_fmt1(_p50(r,'tpot')):<10} {_fmt1(_p50(r,'itl')):<10} {ok_s}")
+            print(f"{model:<20} {camp:<14} {mode:<5} {inp_s:<8} {_fmt1(_p50(r,'ttft')):<12} "
+                  f"{_fmt1(_p50(r,'tpot')):<12} {_fmt1(_p50(r,'itl')):<11} {ok_s}")
         for r, mode in serv_fail:
             model = r.get('model', 'N/A')[:20]; camp = str(r.get('campaign', '-'))[:14]
-            print(f"{model:<20} {camp:<14} {mode:<5} {'-':<8} {'FAILED':<10} {'-':<10} {'-':<10} FAIL")
+            print(f"{model:<20} {camp:<14} {mode:<5} {'-':<8} {'FAILED':<12} {'-':<12} {'-':<11} FAIL")
         print("  note: pooled across iterations, shown as P50 (median). batch=1 = single-stream,")
         print("        so P99~P50 (no queueing) - use --batch-sizes for tail-under-load latency.")
         print("        TPOT = per token (server token count); ITL = gap between streamed chunks")
@@ -3973,7 +4066,7 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     if thr_all or thr_fail:
         print("THROUGHPUT - offline peak: max batching (<= max_num_seqs, KV-bound), LATENCY IGNORED")
         print("-" * 92)
-        print(f"{'Model':<20} {'Campaign':<14} {'Mode':<5} {'In/Out':<12} {'out tok/s':<11} {'CV%':<7}")
+        print(f"{'Model':<20} {'Campaign':<14} {'Mode':<5} {'In/Out':<12} {'out tok/s':<11} {'CV%':<7} {'Status'}")
         print("-" * 92)
         has_mm = False
         for r, mode in thr_all:
@@ -4212,13 +4305,13 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     # Print quality benchmarks results table
     if quality_results or quality_failures:
         print("QUALITY BENCHMARKS (AGENTIC)")
-        print("-" * 80)
-        print(f"{'Model':<20} {'Format':<8} {'Commit':<12} {'Scenarios':<12} {'Pass Rate':<10}")
-        print("-" * 80)
+        print("-" * 88)
+        print(f"{'Model':<20} {'Format':<16} {'Commit':<12} {'Scenarios':<12} {'Pass Rate':<10}")
+        print("-" * 88)
         
         for r in quality_results:
             model = r.get('model_short', 'N/A')[:20]
-            fmt = r.get('format', 'N/A')
+            fmt = str(r.get('format', 'N/A'))[:16]
             commit = r.get('gemmaclaw_commit', 'N/A')[:7]
             passed = r.get('passed_scenarios', 0)
             total = r.get('total_scenarios', 0)
@@ -4227,13 +4320,13 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             # null when the quality runner withheld it (pass_rate_withheld_reason; docs/quality.md)
             rate = "withheld" if pass_rate is None else f"{pass_rate:.1f}%"
 
-            print(f"{model:<20} {fmt:<8} {commit:<12} {scenarios_str:<12} {rate}")
+            print(f"{model:<20} {fmt:<16} {commit:<12} {scenarios_str:<12} {rate}")
         
         # Print failures
         for r in quality_failures:
             model = r.get('model', 'N/A')[:20]
-            fmt = r.get('format', 'N/A')
-            print(f"{model:<20} {fmt:<8} {'-':<12} {'FAILED':<12} -")
+            fmt = str(r.get('format', 'N/A'))[:16]
+            print(f"{model:<20} {fmt:<16} {'-':<12} {'FAILED':<12} -")
         
         print()
 
@@ -4294,9 +4387,13 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                     correct = _correct_cell(r, total_q)
                     acc = r.get('accuracy', 0.0)
                     if correct != "-":
-                        p_tot += total_q
+                        p_tot += _subtotal_denominator(r, total_q, correct)
                         p_corr += correct
                     print(f"{model:<18} {fmt:<16} {suite:<36} {thinking:<10} {_questions_cell(r, total_q):>9} {correct:>9} {_score_cell(acc, r)}")
+                    if r.get("status") == "completed_with_errors":
+                        err_reason = _eval_reason_text(r)
+                        note = f" ({err_reason[:160]})" if err_reason else ""
+                        print(f"  - status: completed_with_errors{note}")
                     if _headline_metrics_text(r):
                         print(f"  - headline: {_headline_metrics_text(r)}")
 
@@ -4309,7 +4406,7 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                         for cat, cstats in sorted(cat_acc.items()):
                             cat_label = f"  - {cat}"[:label_width]
                             ctot = cstats.get("total", 0)
-                            ccorr, cacc = _category_cells(cstats)
+                            ccorr, cacc = _category_cells(cstats, r)
                             print(f"{cat_label:<{label_width}} {ctot:>9} {ccorr:>9} {_score_cell(cacc, r)}")
 
                 for r in p_fails:
@@ -4387,9 +4484,13 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                     correct = _correct_cell(r, total_q)
                     acc = r.get('accuracy', 0.0)
                     if correct != "-":
-                        cp_tot += total_q
+                        cp_tot += _subtotal_denominator(r, total_q, correct)
                         cp_corr += correct
                     print(f"{model:<18} {fmt:<16} {suite:<36} {thinking:<10} {_questions_cell(r, total_q):>9} {correct:>9} {_score_cell(acc, r)}")
+                    if r.get("status") == "completed_with_errors":
+                        err_reason = _eval_reason_text(r)
+                        note = f" ({err_reason[:160]})" if err_reason else ""
+                        print(f"  - status: completed_with_errors{note}")
                     if _headline_metrics_text(r):
                         print(f"  - headline: {_headline_metrics_text(r)}")
 
@@ -4402,7 +4503,7 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                         for cat, cstats in sorted(cat_acc.items()):
                             cat_label = f"  - {cat}"[:label_width]
                             ctot = cstats.get("total", 0)
-                            ccorr, cacc = _category_cells(cstats)
+                            ccorr, cacc = _category_cells(cstats, r)
                             print(f"{cat_label:<{label_width}} {ctot:>9} {ccorr:>9} {_score_cell(cacc, r)}")
 
                 for r in cp_fails:
@@ -4433,9 +4534,13 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                     correct = _correct_cell(r, total_q)
                     acc = r.get('accuracy', 0.0)
                     if correct != "-":
-                        uncat_tot += total_q
+                        uncat_tot += _subtotal_denominator(r, total_q, correct)
                         uncat_corr += correct
                     print(f"{model:<18} {fmt:<16} {suite:<36} {thinking:<10} {_questions_cell(r, total_q):>9} {correct:>9} {_score_cell(acc, r)}")
+                    if r.get("status") == "completed_with_errors":
+                        err_reason = _eval_reason_text(r)
+                        note = f" ({err_reason[:160]})" if err_reason else ""
+                        print(f"  - status: completed_with_errors{note}")
 
                     if r.get("low_diversity"):
                         eff_n = r.get("effective_n", total_q)
@@ -4535,8 +4640,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             if na:
                 na_ids = [t.get('task_id') for t in r.get('task_results', [])
                           if t.get('status') == 'not_applicable']
-                print(f"  - {na} case(s) N/A (model lacks the required "
-                      f"modality): {', '.join(na_ids)}")
+                print(f"  - {na} case(s) N/A (not applicable to this model's "
+                      f"capabilities): {', '.join(na_ids)}")
 
         print()
 
@@ -4662,9 +4767,14 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
         results_dir = getattr(config, "results_dir", "results")
         print(f"\nResults Directory: {results_dir}")
 
-    # Statistical validation summary
+    # Statistical validation / run summary
+    has_perf_results = bool(
+        serving_results or serving_mm_results or serving_failures or serving_mm_failures
+        or throughput_results or throughput_mm_results or throughput_failures
+        or stress_results or stress_failures
+    )
     print("\n" + "="*80)
-    print("STATISTICAL VALIDATION")
+    print("STATISTICAL VALIDATION" if has_perf_results else "RUN SUMMARY")
     print("="*80)
     
     total_configs = len(results)
@@ -4676,18 +4786,34 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     if num_failed > 0:
         print(f"Failed: {num_failed}")
     
+    golden_bad = [r for r in golden_results
+                  if r.get('status') in ('failed', 'error')]
+    specdec_golden_bad = [
+        r for r in specdec_results
+        if isinstance(r.get('golden_verification'), dict)
+        and r['golden_verification'].get('status') in ('failed', 'error')
+    ]
+    quality_withheld = [
+        r for r in quality_results
+        if r.get('pass_rate') is None or r.get('status') == 'completed_with_errors'
+    ]
+    eval_partial_errors = [
+        r for r in eval_results
+        if r.get('status') == 'completed_with_errors'
+    ]
+    has_caveats = bool(golden_bad or specdec_golden_bad or quality_withheld or eval_partial_errors)
+
     print("\n" + "="*80)
     if num_failed > 0:
         print(f"Benchmark suite complete! {num_passed} passed, {num_failed} failed.")
+    elif has_caveats:
+        print(
+            f"Benchmark suite complete! {total_configs} configuration(s) completed with "
+            "non-passing verdicts or errors (see details below)."
+        )
     else:
         print(f"Benchmark suite complete! All {total_configs} configurations passed.")
 
-    # A configuration "passed" here only means its runner returned. A
-    # Golden Set run that returned a FAIL or ERROR verdict is one of
-    # those, so without this line the footer reads "All 1 configurations
-    # passed" directly above a non-zero exit code.
-    golden_bad = [r for r in golden_results
-                  if r.get('status') in ('failed', 'error')]
     if golden_bad:
         verdicts = ", ".join(
             f"{r.get('model_short', r.get('model', 'N/A'))} "
@@ -4695,6 +4821,23 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             for r in golden_bad
         )
         print(f"Golden Set did not pass: {verdicts}. See the table above.")
+    if specdec_golden_bad:
+        verdicts = ", ".join(
+            f"{r.get('model', 'N/A')} "
+            f"{GOLDEN_VERDICT.get(r['golden_verification'].get('status'), 'UNKNOWN')}"
+            for r in specdec_golden_bad
+        )
+        print(f"SpecDec Golden verification did not pass: {verdicts}. See the table above.")
+    if quality_withheld:
+        names = ", ".join(
+            f"{r.get('model_short', r.get('model_name', 'N/A'))}"
+            f" ({'withheld' if r.get('pass_rate') is None else r.get('status')})"
+            for r in quality_withheld
+        )
+        print(f"Quality benchmark had errors or withheld pass rate: {names}. See the table above.")
+    if eval_partial_errors:
+        suites = ", ".join(sorted({str(r.get('eval_name', '?')) for r in eval_partial_errors}))
+        print(f"Eval suite(s) completed with errors: {suites}. See the table above.")
     print("="*80 + "\n")
 
 

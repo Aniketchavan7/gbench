@@ -2479,7 +2479,9 @@ class StressTestRunner:
                 self._rep_seed = 83 + rep * 101   # varied, deterministic per rep
                 self._rep_idx = rep
                 logger.info("=" * 78)
-                logger.info(f"Sweep rep {rep + 1}/{reps} ({self._num_client_procs} client procs)")
+                logger.info(
+                    f"Sweep rep {rep + 1}/{reps} (up to {self._num_client_procs} client procs)"
+                )
                 logger.info(
                     f"{'Rate':>9}   {'Achieved':>9}   {'P99 TTFT':>9}   "
                     f"{'P99 ITL':>9}   {'%SLO':>5}   Status"
@@ -2497,8 +2499,9 @@ class StressTestRunner:
             med_idx = summary.get("median_rep", 0)
             med = rep_results[med_idx] if rep_results else {}
             logger.info("-" * 78)
-            logger.info(f"Certifying the median repeat's bracket {med.get('bracket')} "
-                        f"(probes of >= {self._certify_n()} cohort requests)...")
+            if certify_settings(self.config)[0] != "off":
+                logger.info(f"Certifying the median repeat's bracket {med.get('bracket')} "
+                            f"(probes of >= {self._certify_n()} cohort requests)...")
             self._rep_idx = reps            # certification probes: their own payload keys
             cert = self._certify_knee(model, format, med.get("bracket") or {})
             if summary.get("headline", 0.0) == 0.0 and not cert["certified"]:

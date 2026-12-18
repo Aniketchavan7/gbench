@@ -240,12 +240,20 @@ def run_librispeech_asr(
 
     headline: Dict[str, float] = {}
     split_wers: List[float] = []
+    cat_acc: Dict[str, Dict[str, Any]] = {}
     for sp in SPLITS:
         refs, hyps = split_pairs[sp]
         if refs:
             wer = corpus_wer_pct(refs, hyps)
             headline[f"test_{sp}_wer_pct"] = wer
             split_wers.append(wer)
+            cat_acc[f"test_{sp}"] = {
+                "total": len(refs),
+                "correct": 0,
+                "accuracy": wer,
+                "metric": "wer_pct",
+                "higher_is_better": False,
+            }
 
     avg_wer = round(sum(split_wers) / len(split_wers), 4) if split_wers else None
     headline["avg_wer_pct"] = avg_wer if avg_wer is not None else 0.0
@@ -253,4 +261,5 @@ def run_librispeech_asr(
     res["higher_is_better"] = False
     res["metric"] = "wer_pct"
     res["headline_metrics"] = headline
+    res["category_accuracy"] = cat_acc
     return res

@@ -254,16 +254,26 @@ def run_fleurs_asr(
 
     headline: Dict[str, float] = {}
     lang_scores: List[float] = []
+    cat_acc: Dict[str, Dict[str, Any]] = {}
     for lang, (refs, hyps) in sorted(by_lang.items()):
         if not refs:
             continue
         if lang in CER_LANGUAGES:
             err = corpus_cer_pct(refs, hyps)
             headline[f"{lang}_cer_pct"] = err
+            cat_metric = "cer_pct"
         else:
             err = corpus_wer_pct(refs, hyps)
             headline[f"{lang}_wer_pct"] = err
+            cat_metric = "wer_pct"
         lang_scores.append(err)
+        cat_acc[lang] = {
+            "total": len(refs),
+            "correct": 0,
+            "accuracy": err,
+            "metric": cat_metric,
+            "higher_is_better": False,
+        }
 
     macro_err = round(sum(lang_scores) / len(lang_scores), 4) if lang_scores else None
     headline["macro_wer_cer_pct"] = macro_err if macro_err is not None else 0.0
@@ -271,4 +281,5 @@ def run_fleurs_asr(
     res["higher_is_better"] = False
     res["metric"] = "wer_cer_pct"
     res["headline_metrics"] = headline
+    res["category_accuracy"] = cat_acc
     return res
