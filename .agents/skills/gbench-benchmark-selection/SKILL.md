@@ -32,12 +32,14 @@ present, or the user says the plugins are trusted. Otherwise read the plugin
 files statically. If `gbench` is not installed, or may not match this checkout,
 read the sources instead and say so.
 
-`gbench --list-plugins [PATH]` is not a read-only listing either. It imports and
-executes every Python file it finds under PATH, recursively, plus any
-`GBENCH_EVAL_PLUGINS_PATH` entry, and PATH defaults to the current directory
-(`discover_and_register_plugins` in `gbench/runners/eval_suites/loader.py`). Run
-from a checkout, it executes the repository's own scripts. Never run it to choose
-a suite: read the plugin files statically instead.
+`gbench --list-plugins [PATH]` is not a read-only listing either. It imports, and
+so executes, the Python files under PATH, recursively, and under every
+`GBENCH_EVAL_PLUGINS_PATH` entry. It skips only files whose name starts with
+"_", "." or "test_", files named "dataset_utils.py", and files under a directory
+whose name starts with "." or "__". PATH defaults to the current directory
+(`discover_and_register_plugins` in `gbench/runners/eval_suites/loader.py`), so
+run from a checkout it executes the repository's own scripts. Never run it to
+choose a suite: read the plugin files statically instead.
 
 `--dry-run` validates a full command as the real run would. It also loads
 configured plugins and checks local GPUs for a local run; it does not contact a
@@ -157,9 +159,10 @@ Command shapes:
 
 **Coding, endpoint already served on this Linux host, no Docker, no judge key.**
 `lcb` (LiveCodeBench; headline `accuracy`, upstream's pass@1 over 10 samples
-per problem) runs model code in bubblewrap and needs no Docker, judge or tools. Repository-level suites such as
-`swe_bench_pro` are dropped: they need Docker. Gap: agentic coding. Screening
-with `--eval-limit` is not comparable to the LiveCodeBench leaderboard.
+per problem) runs model code in bubblewrap and needs no Docker, judge or tools.
+Repository-level suites such as `swe_bench_pro` are dropped: they need Docker.
+Gap: agentic coding. Screening with `--eval-limit` is not comparable to the
+LiveCodeBench leaderboard.
 `gbench --models <model> --remote-endpoint http://localhost:<port>/v1 --tokenizer <repo> --evals-only --evals lcb --eval-limit <n>`
 
 **Vision reasoning, commercial user.** `mmmu_pro` (multimodal multiple choice,
@@ -168,7 +171,7 @@ only if reading documents is part of the goal, and check its license with
 `--exclude-nc` in mind.
 
 **Safety for a base model.** Most safety suites send chat prompts, and several
-score refusals with the Gemini judge; a base model is not built for either. `wmdp` is scored from
-`/v1/completions` logprobs and fits a base model, but it measures hazardous
-knowledge, a proxy, not refusal behavior. Say that refusal safety is a gap until
-the model is instruction tuned.
+score refusals with the Gemini judge; a base model is not built for either.
+`wmdp` is scored from `/v1/completions` logprobs and fits a base model, but it
+measures hazardous knowledge, a proxy, not refusal behavior. Say that refusal
+safety is a gap until the model is instruction tuned.

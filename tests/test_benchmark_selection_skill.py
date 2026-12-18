@@ -237,8 +237,8 @@ def test_skill_warns_that_list_plugins_executes_files():
     safe_list = SKILL.split("These commands print and exit", 1)[1].split("\n\n")[1]
     assert "--list-plugins" not in safe_list
     warning = _list_plugins_paragraph()
-    for claim in ("executes every Python file", "recursively", "GBENCH_EVAL_PLUGINS_PATH",
-                  "defaults to the current directory", "Never run it"):
+    for claim in ("imports, and so executes", "recursively", "GBENCH_EVAL_PLUGINS_PATH",
+                  "skips only", "defaults to the current directory", "Never run it"):
         assert claim in warning, f"--list-plugins warning lost: {claim!r}"
     _, parser = _option_strings()
     action = next(a for a in parser._actions if "--list-plugins" in a.option_strings)
@@ -247,7 +247,11 @@ def test_skill_warns_that_list_plugins_executes_files():
 
 @pytest.fixture
 def plugin_canaries(tmp_path, monkeypatch):
-    """An isolated fixture: two inert files that only record that they were imported."""
+    """An isolated fixture: inert files that only record that they were imported.
+
+    top_canary.py and a/b/deep_canary.py are loaded; the others carry names the loader skips
+    (the skip list the skill states), so an exact match on what ran also checks that list.
+    """
     import sys
     import gbench.runners.eval_suites.loader as loader
     root = tmp_path / "fixture"
@@ -259,6 +263,10 @@ def plugin_canaries(tmp_path, monkeypatch):
             "    f.write(Path(__file__).name + '\\n')\n")
     (root / "top_canary.py").write_text(body.format(m=str(marker)), encoding="utf-8")
     (nested / "deep_canary.py").write_text(body.format(m=str(marker)), encoding="utf-8")
+    for skipped in ("_private_canary.py", "test_canary.py", "dataset_utils.py",
+                    ".hidden/hidden_canary.py", "__skipped__/dunder_canary.py"):
+        (root / skipped).parent.mkdir(parents=True, exist_ok=True)
+        (root / skipped).write_text(body.format(m=str(marker)), encoding="utf-8")
     monkeypatch.delenv("GBENCH_EVAL_PLUGINS_PATH", raising=False)
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(loader, "CUSTOM_PILLARS", dict(loader.CUSTOM_PILLARS))
