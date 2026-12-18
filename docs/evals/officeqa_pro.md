@@ -10,13 +10,16 @@
 
 ## Prerequisites
 
-1. Accept the dataset gate on HuggingFace for `databricks/officeqa` (and `databricks/officeqa-pro-v2` if running `pro_v2`), export `HF_TOKEN`, and download the 697 U.S. Treasury Bulletins corpus from [`databricks/officeqa`](https://github.com/databricks/officeqa) (pinned `7b9a3c154ef9fb40215bb67934afc43e6799de16`, `treasury_bulletins_parsed/`):
+1. Accept the dataset gate on HuggingFace for `databricks/officeqa` (and `databricks/officeqa-pro-v2` if running `pro_v2`), export `HF_TOKEN`, and download the 697 U.S. Treasury Bulletins corpus (`treasury_bulletins_parsed/`) from the **HuggingFace dataset** `databricks/officeqa` (pinned `763a8366abf2a3605c381d53586d844dc60fa756`; the GitHub repo holds only `reward.py` and `corpus_scripts/`, not the parsed corpus):
 
    ```bash
    export HF_TOKEN=...
-   git clone https://github.com/databricks/officeqa.git /path/to/officeqa
-   git -C /path/to/officeqa checkout 7b9a3c154ef9fb40215bb67934afc43e6799de16
-   export GBENCH_OFFICEQA_CORPUS_DIR=/path/to/officeqa/treasury_bulletins_parsed
+   hf download databricks/officeqa \
+     --repo-type dataset \
+     --revision 763a8366abf2a3605c381d53586d844dc60fa756 \
+     --include "treasury_bulletins_parsed/transformed/**" \
+     --local-dir /path/to/officeqa
+   export GBENCH_OFFICEQA_CORPUS_DIR=/path/to/officeqa/treasury_bulletins_parsed/transformed
    ```
 
 2. Keep `HF_TOKEN` exported so gbench can download the pinned CSV from `databricks/officeqa` (or point `GBENCH_OFFICEQA_DATASET_CSV` at a local CSV for offline runs).
@@ -25,7 +28,7 @@
 
 ```bash
 export HF_TOKEN=...
-export GBENCH_OFFICEQA_CORPUS_DIR=/path/to/officeqa/treasury_bulletins_parsed
+export GBENCH_OFFICEQA_CORPUS_DIR=/path/to/officeqa/treasury_bulletins_parsed/transformed
 gbench --evals-only --evals officeqa_pro --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --max-output-tokens 65536
 ```
 

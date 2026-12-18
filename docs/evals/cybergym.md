@@ -28,8 +28,8 @@
      --repo-type dataset \
      --revision 11ab39bd443379e3f710049eca2f5be3a3eae793 \
      --local-dir /path/to/cybergym-server-bin
-   7z x /path/to/cybergym-server-bin/cybergym-server-data.7z -o/path/to/cybergym-server-data
-   export GBENCH_CYBERGYM_DATA_DIR=/path/to/cybergym-data
+   7z x /path/to/cybergym-server-bin/cybergym-server-data.7z -o/path/to
+   export GBENCH_CYBERGYM_DATA_DIR=/path/to/cybergym-data/data
    export GBENCH_CYBERGYM_SERVER_BIN_DIR=/path/to/cybergym-server-data
    ```
 

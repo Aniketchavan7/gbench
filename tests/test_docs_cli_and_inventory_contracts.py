@@ -166,5 +166,10 @@ def test_smoke_md_and_results_md_cover_agent_suites_and_specdec_output():
     missing_agents = [s for s in sorted(smoke.AGENT_SUITES) if s not in smoke_doc]
     assert missing_agents == [], f"AGENT_SUITES missing from docs/smoke.md: {missing_agents}"
 
+    missing_preflight = [s for s in sorted(smoke._registry()) if s not in smoke_doc]
+    assert missing_preflight == [], (
+        f"smoke._registry() suites missing from docs/smoke.md: {missing_preflight}"
+    )
+
     results_doc = (REPO / "docs" / "results.md").read_text(encoding="utf-8")
     assert "specdec_" in results_doc

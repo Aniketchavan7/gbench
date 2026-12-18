@@ -88,7 +88,7 @@ Global:
 
 | Check | FAIL when | Stops `--smoke` |
 |---|---|---|
-| disk free at `--results-dir` | below `GBENCH_PREFLIGHT_MIN_DISK_GB` (default 100) GB | yes |
+| disk free | `--results-dir` (shown in the reason column) is below `GBENCH_PREFLIGHT_MIN_DISK_GB` (default 100) GB | yes |
 | docker daemon | `docker info` fails | yes |
 | endpoint from this host | `GET <endpoint>/v1/models` fails or lists no model | yes |
 | endpoint from a bridge container | the same request from an existing local image (`--network bridge`, `host.docker.internal` mapped to the bridge gateway) fails | no (the suites that need it fail their own checks) |
