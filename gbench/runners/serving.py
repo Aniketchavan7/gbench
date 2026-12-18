@@ -45,6 +45,7 @@ from ..utils.log_manager import write_redacted_json
 from ..analysis.perf_method import (
     counter_delta, methodology_record, parse_metrics, per_token_tpot_ms,
 )
+from . import sse
 from .perf_payload import PayloadFactory, chat_messages, special_token_count
 from ..analysis.statistics import (
     aggregate_benchmark_results,
@@ -942,15 +943,12 @@ class ServingBenchmarkRunner:
                         choice_keys = set()
                         delta_keys = set()
                         async for raw_line in resp.content:
-                            line = raw_line.decode("utf-8", errors="ignore").strip()
-                            if not line.startswith("data:"):
-                                continue
-                            data_str = line[5:].strip()
-                            if data_str == "[DONE]":
+                            payload = sse.data_payload(raw_line.decode("utf-8", errors="ignore"))
+                            if payload is None or sse.is_done(payload):
                                 continue
                             n_data_chunks += 1
                             try:
-                                data = json.loads(data_str)
+                                data = json.loads(payload)
                                 choices = data.get("choices") or []
                                 if choices:
                                     choice_keys.update(choices[0].keys())
@@ -1343,12 +1341,12 @@ class ServingBenchmarkRunner:
                         await resp.text()
                         raise _HTTPStatus(resp.status)
                     async for raw in resp.content:
-                        line_str = raw.decode("utf-8", errors="ignore").strip()
-                        if not line_str.startswith("data: ") or line_str == "data: [DONE]":
+                        payload = sse.data_payload(raw.decode("utf-8", errors="ignore"))
+                        if payload is None or sse.is_done(payload):
                             continue
                         n_data_chunks += 1
                         try:
-                            data = json.loads(line_str[6:])
+                            data = json.loads(payload)
                             choices = data.get("choices") or []
                             if choices:
                                 choice_keys.update(choices[0].keys())

@@ -39,6 +39,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Optional
 
+from . import sse
+
 import numpy as np
 
 from ..core.config import BenchmarkConfig, get_max_model_len
@@ -144,14 +146,11 @@ def _stress_client_worker(task: dict) -> dict:
                         rec["done"] = time.time()
                         return
                     async for raw in resp.content:
-                        line = raw.decode("utf-8", errors="ignore").strip()
-                        if not line.startswith("data:"):
-                            continue
-                        data_str = line[5:].strip()
-                        if data_str == "[DONE]":
+                        payload = sse.data_payload(raw.decode("utf-8", errors="ignore"))
+                        if payload is None or sse.is_done(payload):
                             continue
                         try:
-                            obj = json.loads(data_str)
+                            obj = json.loads(payload)
                             usage = obj.get("usage") or {}
                             if usage.get("prompt_tokens") is not None:
                                 rec["prompt_tokens"] = int(usage["prompt_tokens"])

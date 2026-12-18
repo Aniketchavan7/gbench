@@ -43,11 +43,14 @@ class StubServer:
     def __init__(self, prefill_ms: float = 5.0, per_token_ms: float = 2.0,
                  chunk_tokens: int = 1, slots: Optional[int] = None, vllm: bool = True,
                  honor_ignore_eos: bool = True, spec_decode: bool = False,
-                 token_text: str = "tok "):
+                 token_text: str = "tok ", compact_sse: bool = False):
         self.prefill_ms, self.per_token_ms = prefill_ms, per_token_ms
         self.chunk_tokens, self.slots, self.vllm = max(1, chunk_tokens), slots, vllm
         self.honor_ignore_eos, self.spec_decode = honor_ignore_eos, spec_decode
         self.token_text = token_text
+        # The space after the colon is optional in the SSE grammar; some servers omit
+        # it. `compact_sse` streams `data:{...}` the way those do.
+        self.compact_sse = compact_sse
         self.tokens_per_step = self.chunk_tokens if spec_decode else 1
         self.c = {"generation_tokens": 0.0, "prompt_tokens": 0.0, "spec_draft_tokens": 0.0}
         self.success = {"length": 0.0, "stop": 0.0}
@@ -59,6 +62,12 @@ class StubServer:
         self._loop = None
         self._thread = None
         self.port = None
+
+    def _event(self, payload) -> bytes:
+        """One SSE `data:` frame, with or without the space after the colon."""
+        body = payload if isinstance(payload, str) else json.dumps(payload)
+        sep = "" if self.compact_sse else " "
+        return f"data:{sep}{body}\n\n".encode()
 
     # ── handlers ──────────────────────────────────────────────────────────────
     def _observe_itl(self, gap_s: float) -> None:
@@ -131,12 +140,12 @@ class StubServer:
                 finished = sent >= n_out
                 if finished:
                     choice["finish_reason"] = "length" if n_out == body.get("max_tokens") else "stop"
-                await resp.write(f"data: {json.dumps({'choices': [choice]})}\n\n".encode())
+                await resp.write(self._event({'choices': [choice]}))
             if self.vllm and (body.get("stream_options") or {}).get("include_usage"):
                 usage = {"prompt_tokens": n_in, "completion_tokens": n_out,
                          "total_tokens": n_in + n_out}
-                await resp.write(f"data: {json.dumps({'choices': [], 'usage': usage})}\n\n".encode())
-            await resp.write(b"data: [DONE]\n\n")
+                await resp.write(self._event({'choices': [], 'usage': usage}))
+            await resp.write(self._event("[DONE]"))
             self.success["length" if n_out == body.get("max_tokens") else "stop"] += 1
         finally:
             self.running -= 1

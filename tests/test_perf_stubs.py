@@ -296,3 +296,47 @@ def test_stress_worker_keeps_chunks_whose_text_contains_done():
     assert rec["completion_tokens"] == 8
     assert rec["ttft"] is not None
     assert len(rec["itls"]) == 7          # 8 one-token chunks -> 7 inter-chunk gaps
+
+def test_stress_worker_reads_a_stream_without_the_space_after_the_colon():
+    """The space after `data:` is optional in the SSE grammar; a server that omits it
+    still streams tokens, so the single-stream measurement must count them."""
+    from gbench.runners.stress import _stress_client_worker
+    stub = StubServer(prefill_ms=2, per_token_ms=1, compact_sse=True, token_text="tok ")
+    base = stub.start()
+    try:
+        out = _stress_client_worker({
+            "payloads": [{"model": "stub", "messages": [{"role": "user", "content": "x"}],
+                          "max_tokens": 8, "ignore_eos": True, "stream": True,
+                          "stream_options": {"include_usage": True}}],
+            "api_url": base + "/chat/completions", "content_field": "delta",
+            "request_timeout": 30, "max_point_s": 30, "itl_cap": 64,
+        })
+    finally:
+        stub.stop()
+    (rec,) = out["records"]
+    assert rec["ok"]
+    assert rec["ttft"] is not None
+    assert len(rec["itls"]) == 7
+
+
+def test_serving_concurrency_reads_a_stream_without_the_space_after_the_colon():
+    """The concurrency path reads the same wire format as the single-stream one. When it
+    demanded the space, every chunk of a compliant stream was dropped and the run blamed
+    the server for empty replies."""
+    import asyncio
+
+    from gbench.core.config import BenchmarkConfig
+    from gbench.runners.serving import ServingBenchmarkRunner
+    stub = StubServer(prefill_ms=5, per_token_ms=1, compact_sse=True)
+    base = stub.start()
+    try:
+        cfg = BenchmarkConfig()
+        cfg.remote_endpoint = base
+        r = ServingBenchmarkRunner(cfg)
+        reqs = [type("Q", (), {"prompt": f"p{i}", "expected_output_len": 8})() for i in range(4)]
+        m = asyncio.run(r._run_lightweight_remote_benchmark(base, "stub", reqs, batch_size=4))
+    finally:
+        stub.stop()
+    assert m["completed"] == 4
+    assert m["empty"] == 0, "the parser dropped chunks that were on the wire"
+    assert m["mean_ttft_ms"] > 0
