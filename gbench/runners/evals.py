@@ -599,21 +599,22 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
     # Daemon thread: if the suite exceeds its wall-clock budget and is abandoned, Python's
     # interpreter shutdown (atexit) must not block forever waiting on the stuck worker.
     thread = threading.Thread(target=_call, name=f"suite-{eval_name}", daemon=True)
-    thread.start()
     try:
+        thread.start()
         finished = done.wait(timeout=budget)
     except SystemExit:
         # A SIGTERM/SIGHUP (the CLI's handler) reaches this thread only: hand it to the suite's
         # worker thread, which checks it before it starts more work (swe_bench_live).
         stop = process_groups.stop_requested()
         if stop:
-            for _ in range(50):
-                if worker.get("thread") is not None:
+            for _ in range(200):
+                if worker.get("thread") is not None or thread.ident is not None:
                     break
                 import time as _time
                 _time.sleep(0.001)
-            if worker.get("thread") is not None:
-                process_groups.request_stop(stop[0], thread=worker["thread"])
+            tid = worker.get("thread") or thread.ident
+            if tid is not None:
+                process_groups.request_stop(stop[0], thread=tid)
         raise
     if not finished:
         if worker.get("thread") is not None:
