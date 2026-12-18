@@ -43,6 +43,7 @@ NON_SUITE_TOKENS = {
     "all", "safety", "pt", "audio", "plugins", "evals", "pillars", "golden",
     "scaffold_id", "subject_id", "leaderboard_comparable", "leaderboard_comparable_reason",
     "match_served_model", "_handle_list", "create_parser", "accuracy", "gbench",
+    "discover_and_register_plugins",
 }
 
 _CODE = re.compile(r"`([^`\n]+)`")
@@ -223,6 +224,72 @@ def test_list_all_loads_plugins_from_the_working_directory(no_plugin_loading, ca
     (tmp_path / "plugins").mkdir()
     assert _handle_list(types.SimpleNamespace(list_what="all", eval_plugins_dir=None)) == 0
     assert no_plugin_loading == [["plugins"]]
+
+
+def _list_plugins_paragraph():
+    paragraphs = [p for p in SKILL.split("\n\n") if "--list-plugins" in p]
+    assert len(paragraphs) == 1, "the skill should warn about --list-plugins in one paragraph"
+    return " ".join(paragraphs[0].split())
+
+
+def test_skill_warns_that_list_plugins_executes_files():
+    """--list-plugins is not in the safe list, and the skill says why."""
+    safe_list = SKILL.split("These commands print and exit", 1)[1].split("\n\n")[1]
+    assert "--list-plugins" not in safe_list
+    warning = _list_plugins_paragraph()
+    for claim in ("executes every Python file", "recursively", "GBENCH_EVAL_PLUGINS_PATH",
+                  "defaults to the current directory", "Never run it"):
+        assert claim in warning, f"--list-plugins warning lost: {claim!r}"
+    _, parser = _option_strings()
+    action = next(a for a in parser._actions if "--list-plugins" in a.option_strings)
+    assert action.const == ".", "--list-plugins no longer defaults to the working directory"
+
+
+@pytest.fixture
+def plugin_canaries(tmp_path, monkeypatch):
+    """An isolated fixture: two inert files that only record that they were imported."""
+    import sys
+    import gbench.runners.eval_suites.loader as loader
+    root = tmp_path / "fixture"
+    nested = root / "a" / "b"
+    nested.mkdir(parents=True)
+    marker = tmp_path / "executed.txt"
+    body = ("from pathlib import Path\n"
+            "with open({m!r}, 'a', encoding='utf-8') as f:\n"
+            "    f.write(Path(__file__).name + '\\n')\n")
+    (root / "top_canary.py").write_text(body.format(m=str(marker)), encoding="utf-8")
+    (nested / "deep_canary.py").write_text(body.format(m=str(marker)), encoding="utf-8")
+    monkeypatch.delenv("GBENCH_EVAL_PLUGINS_PATH", raising=False)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(loader, "CUSTOM_PILLARS", dict(loader.CUSTOM_PILLARS))
+    yield root, marker
+    for name in ("gbench_custom_top_canary", "gbench_custom_deep_canary"):
+        sys.modules.pop(name, None)
+
+
+def _executed(marker):
+    return sorted(marker.read_text(encoding="utf-8").split()) if marker.exists() else []
+
+
+def test_list_plugins_executes_files_under_the_current_directory(plugin_canaries, monkeypatch,
+                                                                  capsys):
+    """Backs the skill's warning: with no PATH, files under the working directory run."""
+    from gbench.cli import main
+    root, marker = plugin_canaries
+    monkeypatch.chdir(root)
+    assert main(["--list-plugins"]) == 0
+    assert _executed(marker) == ["deep_canary.py", "top_canary.py"]
+
+
+def test_list_plugins_executes_files_under_an_explicit_path(plugin_canaries, monkeypatch, capsys,
+                                                             tmp_path):
+    from gbench.cli import main
+    root, marker = plugin_canaries
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert main(["--list-plugins", str(root / "a")]) == 0
+    assert _executed(marker) == ["deep_canary.py"]
 
 
 def test_eval_provenance_loads_no_plugin(no_plugin_loading, capsys):

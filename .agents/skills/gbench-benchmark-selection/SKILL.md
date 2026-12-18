@@ -32,6 +32,13 @@ present, or the user says the plugins are trusted. Otherwise read the plugin
 files statically. If `gbench` is not installed, or may not match this checkout,
 read the sources instead and say so.
 
+`gbench --list-plugins [PATH]` is not a read-only listing either. It imports and
+executes every Python file it finds under PATH, recursively, plus any
+`GBENCH_EVAL_PLUGINS_PATH` entry, and PATH defaults to the current directory
+(`discover_and_register_plugins` in `gbench/runners/eval_suites/loader.py`). Run
+from a checkout, it executes the repository's own scripts. Never run it to choose
+a suite: read the plugin files statically instead.
+
 `--dry-run` validates a full command as the real run would. It also loads
 configured plugins and checks local GPUs for a local run; it does not contact a
 `--remote-endpoint`. Run it only when the user explicitly asks.
