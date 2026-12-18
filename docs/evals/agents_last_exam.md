@@ -34,7 +34,7 @@
    # Or run upstream's scripts/fetch_task_data.sh from rdi-berkeley/agents-last-exam@2e91edd3
    ```
 
-5. **Graders and credentials:** gbench runs the orchestrator container with a credential-free environment (it never forwards raw external judge API keys into the container). Local Docker runs therefore cover deterministic-grader tasks; tasks requiring an external LLM judge (`judge_preflight.py`) are not evaluated with host judge keys.
+5. **Graders and credentials:** gbench runs the orchestrator container with a credential-free environment (it never forwards raw external judge API keys into the container). Local Docker runs therefore cover deterministic-grader tasks; tasks requiring an external LLM judge (`judge_preflight.py`) are not evaluated with host judge keys. Deterministic graders require the hidden `reference/` files from the gated `agents-last-exam/agents-last-exam-data-archive` (if absent, gbench flags the task as a `missing_reference_data` harness error rather than scoring `0.0`). Note also that at upstream `2e91edd3`, `Terminus2Deployer` can leave a detached `tmux` server running inside the sandbox after `harbor-terminus2` exits, causing `ale_run.executors._sandbox_entry.supervise()` to wait until the task's `timeout_s` budget expires.
 
 ## Running
 

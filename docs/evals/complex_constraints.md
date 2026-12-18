@@ -17,6 +17,11 @@
 - `GBENCH_COMPLEX_CONSTRAINTS_DATASET_DIR`: required path to the locally provisioned 75-task Harbor directory (`<dir>/<task>/task.toml`).
 - `GBENCH_COMPLEX_CONSTRAINTS_ALLOW_SAMPLE=1`: opt-in flag allowing `<75` tasks (e.g., the 2 public HuggingFace sample tasks; marks `leaderboard_comparable=False`).
 - `GEMINI_API_KEY` or `GEMINI_API_KEYS` for the `GeminiRelay`.
+- **Known upstream task-image note (`13a702ac`):** the public sample tasks'
+  `environment/Dockerfile` pipes the unpinned `https://opencode.ai/install` script with
+  `VERSION=1.18.14`; if upstream's live installer changes the expected tarball layout
+  (`package/bin/opencode`), the task image build fails with `exit code 1` and gbench reports
+  `infra_required`.
 
 ## Example
 ```bash

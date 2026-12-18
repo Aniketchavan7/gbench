@@ -200,9 +200,9 @@ count as failed requests. L3 steps are sent as one `user` message, the row's `in
 - pip: the **checkout's own runtime deps** (NOT part of gbench's `evals` extra; install into the
   same environment gbench runs in): `rouge` (ROUGE-L scoring in the checkout's `evaluator.py`),
   `sentence-transformers` (ToolSearcher loads `paraphrase-MiniLM-L3-v2`, ~60MB, downloaded
-  once) and `nltk` (the checkout's `apis/search_engine.py`):
+  once), `rank-bm25` and `nltk` (the checkout's `apis/search_engine.py`):
   ```bash
-  pip install rouge sentence-transformers nltk
+  pip install rouge rank-bm25 sentence-transformers nltk
   ```
   Use the environment's current `sentence-transformers`. Do **not** downpin to the checkout's
   `requirements.txt==2.2.2`; gbench's ToolSearcher path works with the modern release.
