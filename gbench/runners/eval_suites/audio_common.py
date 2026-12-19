@@ -260,7 +260,10 @@ def probe_audio_capability(
                 ],
             }
         ],
-        max_tokens=4,
+        # One-token probe with explicit temperature so smoke.is_probe()
+        # recognizes and skips it in both --no-thinking and --thinking modes.
+        max_tokens=1,
+        temperature=0.0,
     )
     try:
         resp = requests.post(url, json=payload, headers=headers, timeout=timeout_s)

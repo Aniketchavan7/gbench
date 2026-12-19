@@ -128,12 +128,26 @@ def test_swe_lancer_reads_the_harness_report(monkeypatch, tmp_path):
             {"question_id": "b", "variant": "ic_swe", "price": 250.0, "correct": False,
              "earned": 0.0, "available": 250.0, "system_error": None}]
 
-    def fake_run(cmd, **k):
-        if cmd[:2] == ["docker", "run"]:
-            report = [a.split("=", 1)[1] for a in cmd if a.startswith("swelancer.report_path=")][0]
-            open(report, "w").write(json.dumps({"summary": {"total_earned": 500.0}, "tasks": rows}))
-        return MagicMock(returncode=0)
-    monkeypatch.setattr(SL.subprocess, "run", fake_run)
+    def fake_popen(cmd, **k):
+        report = [
+            a.split("=", 1)[1]
+            for a in cmd
+            if a.startswith("swelancer.report_path=")
+        ][0]
+        with open(report, "w", encoding="utf-8") as fh:
+            fh.write(
+                json.dumps({"summary": {"total_earned": 500.0}, "tasks": rows})
+            )
+        return MagicMock(
+            returncode=0,
+            poll=lambda: 0,
+            wait=lambda timeout=None: 0,
+        )
+
+    monkeypatch.setattr(SL.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        SL.subprocess, "run", lambda *a, **k: MagicMock(returncode=0)
+    )
     res = SL._run_variant("ic_swe", ["a", "b"], True, "m", "http://127.0.0.1:1/v1", 1, str(tmp_path))
     assert (res["correct_answers"], res["total_questions"], res["accuracy"]) == (1, 2, 50.0)
     assert (res["earned_usd"], res["available_usd"], res["status"]) == (500.0, 750.0, "success")

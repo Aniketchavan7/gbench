@@ -221,6 +221,43 @@ def _evals_only(args) -> bool:
     ))
 
 
+class _TrackPresetAction(argparse.Action):
+    """Record whether ``--preset`` was explicitly passed on the CLI."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        setattr(namespace, "_preset_explicit", True)
+
+
+def _specdec_only(args) -> bool:
+    """Return True when the invocation selects only the SpecDec/MTP pillar.
+
+    ``--preset`` keeps ``default="default"`` for downstream consumers, so we
+    check ``_preset_explicit`` (set by ``_TrackPresetAction``) rather than
+    truthiness of ``args.preset``; otherwise bare ``--specdec`` would always
+    fall through into the default serving and stress benchmarks.
+    """
+    preset_explicit = bool(getattr(args, "_preset_explicit", False)) or (
+        getattr(args, "preset", None) not in (None, "default")
+    )
+    return bool(
+        getattr(args, "specdec_only", False)
+        or (
+            getattr(args, "specdec", False)
+            and not getattr(args, "campaign", None)
+            and not preset_explicit
+            and not getattr(args, "input_lengths", None)
+            and not getattr(args, "output_lengths", None)
+            and not getattr(args, "serving_only", False)
+            and not getattr(args, "throughput_only", False)
+            and not getattr(args, "stress_test", False)
+            and not getattr(args, "evals", None)
+            and not getattr(args, "golden", False)
+            and not getattr(args, "quality", False)
+        )
+    )
+
+
 def _benchmark_mode(args) -> str:
     """The run's benchmark mode, as logged ("Benchmark mode: ...") and recorded in
     metadata.json: evals only, golden set only, quality only, multimodal only, text and
@@ -232,16 +269,7 @@ def _benchmark_mode(args) -> str:
         return "golden set only"
     if getattr(args, "quality_only", False):
         return "quality only"
-    if getattr(args, "specdec_only", False) or (
-        getattr(args, "specdec", False)
-        and not getattr(args, "campaign", None)
-        and not getattr(args, "preset", None)
-        and not getattr(args, "input_lengths", None)
-        and not getattr(args, "output_lengths", None)
-        and not getattr(args, "evals", None)
-        and not getattr(args, "golden", False)
-        and not getattr(args, "quality", False)
-    ):
+    if _specdec_only(args):
         return "specdec only"
     if getattr(args, "multimodal_only", False):
         return "multimodal only"
@@ -1259,6 +1287,7 @@ raised, an unreachable endpoint): not a verdict on the model.
     config_group = parser.add_argument_group("Configuration")
     config_group.add_argument(
         "--preset",
+        action=_TrackPresetAction,
         choices=["quick", "default"],
         default="default",
         help="Configuration preset (default: default)",
@@ -1663,6 +1692,7 @@ def get_config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
         config.output_lengths = args.output_lengths
     if args.num_prompts:
         config.num_prompts = args.num_prompts
+        config.num_prompts_throughput = args.num_prompts
     if getattr(args, "dataset", None):
         config.dataset = args.dataset
     if getattr(args, "dataset_path", None):
@@ -2954,10 +2984,26 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     if evals_only_mode:
         logger.info("  Mode: Evaluation Benchmarks Only")
         logger.info(f"  Evals: {config.evals}")
-        logger.info(f"  Concurrency: {config.eval_concurrency} per suite "
-                    f"({'--eval-concurrency' if getattr(args, 'eval_concurrency', None) else '--batch-sizes[0]'}"
-                    f"; containerized suites: "
-                    f"{config.sandboxes if config.sandboxes else 'the same'} via --sandboxes)")
+        _ec_src = (
+            "--eval-concurrency"
+            if getattr(args, "eval_concurrency", None)
+            else "--batch-sizes[0]"
+        )
+        _sb_fallback = (
+            config.batch_sizes[0]
+            if config.batch_sizes
+            else config.eval_concurrency
+        )
+        _sb_desc = (
+            f"{config.sandboxes} via --sandboxes"
+            if config.sandboxes is not None
+            else f"{_sb_fallback} via --batch-sizes[0] "
+            "(override with --sandboxes)"
+        )
+        logger.info(
+            f"  Concurrency: {config.eval_concurrency} per suite "
+            f"({_ec_src}; containerized suites: {_sb_desc})"
+        )
         logger.info(f"  Thinking enabled: {config.eval_thinking}")
         logger.info(f"  Max output tokens: {config.eval_max_output_tokens}")
     elif run_mode == "golden set only":
@@ -3256,19 +3302,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     # --serving-only / --throughput-only: control benchmark type, not text vs multimodal
     evals_only = _evals_only(args)
     run_specdec = bool(getattr(args, "specdec", False) or getattr(args, "specdec_only", False))
-    specdec_only = bool(
-        getattr(args, "specdec_only", False)
-        or (
-            getattr(args, "specdec", False)
-            and not getattr(args, "campaign", None)
-            and not getattr(args, "preset", None)
-            and not getattr(args, "input_lengths", None)
-            and not getattr(args, "output_lengths", None)
-            and not getattr(args, "evals", None)
-            and not getattr(args, "golden", False)
-            and not getattr(args, "quality", False)
-        )
-    )
+    specdec_only = _specdec_only(args)
     run_golden = args.golden or args.golden_only
     run_quality = args.quality or args.quality_only
     run_text = not args.multimodal_only and not args.quality_only and not args.golden_only and not evals_only and not specdec_only
@@ -3777,12 +3811,16 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                     logger.info("Running Speculative Decoding / MTP benchmark...")
                     _sd_prov = _condition_provenance(Pillar.SPECDEC, model, format)
                     try:
-                        specdec_res = _stamp(
-                            specdec_runner.run(
+                        with _endpoint_hold(exclusive=True):
+                            raw_sd = specdec_runner.run(
                                 model,
                                 serving_format=format,
-                                detected_algorithm=_specdec_detected_algos.get(model.name),
-                            ),
+                                detected_algorithm=_specdec_detected_algos.get(
+                                    model.name
+                                ),
+                            )
+                        specdec_res = _stamp(
+                            raw_sd,
                             "specdec",
                             model,
                             format,

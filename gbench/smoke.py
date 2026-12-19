@@ -351,6 +351,35 @@ def _generic(suite: str) -> Tuple[bool, str]:
     return True, ""
 
 
+def _t_eval() -> Tuple[bool, str]:
+    """Check t_eval's optional scorer packages without importing torch."""
+    missing = _mod("t_eval").missing_packages()
+    if missing:
+        pkgs = " ".join(missing)
+        return (
+            False,
+            f"missing required package(s): {', '.join(missing)} "
+            f"(install with `pip install {pkgs}`)",
+        )
+    return True, ""
+
+
+def _i18n_translate() -> Tuple[bool, str]:
+    """Check i18n_translate's sacrebleu and portalocker dependencies."""
+    import importlib.util
+
+    ok, why = _call_raises(_mod("i18n_translate")._require_sacrebleu)
+    if not ok:
+        return ok, why
+    if importlib.util.find_spec("portalocker") is None:
+        return (
+            False,
+            "missing required package `portalocker` "
+            "(install with `pip install -e '.[evals]'`)",
+        )
+    return True, ""
+
+
 def _registry() -> Dict[str, Callable[[Optional[str]], Any]]:
     """suite -> check(base_url) returning (ok, reason) or (ok, reason, notes): each runner's own
     first-thing prerequisite check, called as the runner calls it."""
@@ -403,6 +432,18 @@ def _registry() -> Dict[str, Callable[[Optional[str]], Any]]:
         "tau3": lambda _u: _tau(),
         "mcp_atlas": lambda _u: _mcp_atlas(),
         "mcp_bench": lambda _u: _mcp_bench(),
+        "t_eval": lambda _u: _t_eval(),
+        "causalbench": lambda _u: _call_raises(
+            _mod("causalbench")._require_nltk
+        ),
+        "ifeval": lambda _u: _call_raises(_mod("ifeval")._scorer),
+        "agent_dojo": lambda _u: _call_raises(
+            _mod("agent_dojo")._load_agentdojo
+        ),
+        "bundled_detection": lambda _u: _call_raises(
+            _mod("bundled_detection")._require_pycocotools
+        ),
+        "i18n_translate": lambda _u: _i18n_translate(),
     })
     return reg
 

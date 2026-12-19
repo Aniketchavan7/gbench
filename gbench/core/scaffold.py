@@ -1120,9 +1120,19 @@ def _applied_serve_args(config: ConfigLike, context: str, serve_args_for) -> Tup
     every server)."""
     out: List[str] = []
     soft = getattr(config, "eval_max_soft_tokens", None)
+    extra = list(serve_args_for(config, context))
     if context == "native" and soft is not None:
-        out += ["--mm-processor-kwargs", json.dumps({"max_soft_tokens": int(soft)})]
-    out += list(serve_args_for(config, context))
+        out += [
+            "--mm-processor-kwargs",
+            json.dumps({"max_soft_tokens": int(soft)}),
+        ]
+        if not any(
+            t.split("=", 1)[0]
+            in ("--trust-request-mm-kwargs", "--trust_request_mm_kwargs")
+            for t in extra
+        ):
+            out.append("--trust-request-mm-kwargs")
+    out += extra
     return tuple(out)
 
 

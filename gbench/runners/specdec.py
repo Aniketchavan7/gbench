@@ -418,11 +418,17 @@ async def _run_streaming_turn(
             choices = obj.get("choices") or []
             if choices:
                 delta = choices[0].get("delta") or {}
-                piece = delta.get("content") or delta.get("reasoning_content") or ""
-                if piece:
+                content_piece = delta.get("content") or ""
+                reasoning_piece = (
+                    delta.get("reasoning")
+                    or delta.get("reasoning_content")
+                    or ""
+                )
+                if content_piece or reasoning_piece:
                     if t_first is None:
                         t_first = time.perf_counter()
-                    chunks_text.append(piece)
+                    if content_piece:
+                        chunks_text.append(content_piece)
                     content_chunks += 1
 
     t_end = time.perf_counter()

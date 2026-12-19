@@ -78,6 +78,10 @@ Per suite:
   tau3).
 - A suite without a check of its own: the local image its module names, if any
   (`docker image inspect`, never pulled).
+- Python-package and tokenizer-data checks for in-process scorers: `t_eval`
+  (`sentence-transformers`, `networkx`), `causalbench` (`nltk` and `punkt` data),
+  `ifeval` (`langdetect`, `nltk` and `punkt` data), `agent_dojo` (`agentdojo`),
+  `bundled_detection` (`pycocotools`), and `i18n_translate` (`sacrebleu`, `portalocker`).
 - The suites that use the Gemini cascade: the key is set (presence only; the suites whose own check
   validates the key with the Gemini API's model list do so, which spends no generation quota).
 - `swe_bench_live`'s Windows tab needs a Windows host: on Linux it is listed as a note, because the

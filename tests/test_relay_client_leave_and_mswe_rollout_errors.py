@@ -455,8 +455,8 @@ def test_the_spec_carries_the_client_timeout(monkeypatch, tmp_path):
 
 def test_the_image_carries_driver_4_and_the_docs_describe_it():
     dockerfile = open(os.path.join(REPO, "gbench", "docker", "mswe_agent.Dockerfile")).read()
-    assert M.MSWE_AGENT_DRIVER_VERSION == "4"
-    assert 'org.gbench.mswe_agent_driver="4"' in dockerfile
+    assert M.MSWE_AGENT_DRIVER_VERSION == "5"
+    assert 'org.gbench.mswe_agent_driver="5"' in dockerfile
     assert 'grep -q "^def install_rollout_error_record"' in dockerfile
     assert "install_client_timeout(d.CLIENT_TIMEOUT_S)" in dockerfile
     doc = " ".join(open(os.path.join(REPO, "docs", "evals", "multi_swe_bench.md")).read().split())

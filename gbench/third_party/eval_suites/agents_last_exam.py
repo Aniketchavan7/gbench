@@ -246,7 +246,140 @@ def discover_tasks(
     return ids
 
 
-def check_agents_last_exam_prerequisites() -> Tuple[bool, str]:
+#: Tasks in rdi-berkeley/agents-last-exam@2e91edd3 whose evaluator imports
+#: shared LLM-judge helpers (discovered by upstream
+#: ale_run/orchestration/judge_preflight.py:judge_requirements).
+JUDGE_REQUIRED_TASKS = frozenset({
+    "business_finance/digital_marketing_ab_test_analysis_1",
+    "business_finance/saas_onepager_brand_refresh_instance_1",
+    "engineering/2d_drawings_to_3d_building_model",
+    "engineering/humanoid_wbc_policy_evaluation",
+    "engineering/robotics_blender_tabletop_reconstruction",
+    "health_medicine/ltmle_targeted_bootstrap_simulation_study",
+    "life_sciences/spatial_transcriptomics_spatial_domain_identification",
+    "other/mota_exploration",
+    "visual_media/chroma_key_from_reference",
+    "visual_media/music_transcription",
+    "visual_media/project_migration",
+    "visual_media/skeletal_animation_reproduction",
+    "visual_media/uv_reproduction",
+    "visual_media/video_storyboard_001",
+})
+_JUDGE_ENV_VARS = ("JUDGE_BASE_URL", "JUDGE_API_KEY", "JUDGE_MODEL")
+_STOP_POLL_S = 0.5
+
+
+def _has_reference_data(local_dir: str, tasks: Sequence[str]) -> bool:
+    """Return True if at least one task carries a non-empty reference/ dir.
+
+    Upstream's local task-data backend stages
+    ``<root>/<domain>/<task>/<variant>/reference`` (from the gated
+    ``agents-last-exam/agents-last-exam-data-archive``). The public
+    ``agents-last-exam-data`` repo omits ``reference/``.
+    """
+    root = Path(local_dir)
+    tasks_root = root / "tasks" if (root / "tasks").is_dir() else root
+    for tid in tasks:
+        tdir = tasks_root / tid
+        if not tdir.is_dir():
+            continue
+        direct = tdir / "reference"
+        if direct.is_dir() and any(direct.iterdir()):
+            return True
+        for child in tdir.iterdir():
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            ref = child / "reference"
+            if ref.is_dir() and any(ref.iterdir()):
+                return True
+    return False
+
+
+def _judge_prereq_error(tasks: Sequence[str]) -> Optional[str]:
+    """Return an error string if ``tasks`` need an unconfigured LLM judge."""
+    judged = [t for t in tasks if t in JUDGE_REQUIRED_TASKS]
+    if not judged:
+        return None
+    missing = [
+        v for v in _JUDGE_ENV_VARS if not (os.environ.get(v) or "").strip()
+    ]
+    if not missing:
+        return None
+    return (
+        f"{len(judged)} selected ALE task(s) require an external LLM judge "
+        f"(upstream judge_preflight.py; e.g. {judged[0]}), and "
+        f"{', '.join(missing)} unset. gbench does not forward raw host judge "
+        "API keys into the orchestrator container; restrict "
+        f"{DATA_DIR_ENV} to deterministic-grader tasks (see {DOCS_URL})."
+    )
+
+
+def _list_ale_sandbox_containers() -> set[str]:
+    """Return names of currently present ``ale-*`` Docker containers."""
+    try:
+        out = subprocess.run(
+            [
+                "docker", "ps", "-a",
+                "--filter", "name=^ale-",
+                "--format", "{{.Names}}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    if out.returncode != 0:
+        return set()
+    return {ln.strip() for ln in (out.stdout or "").splitlines() if ln.strip()}
+
+
+def _ale_sandbox_prefixes(tasks: Sequence[str]) -> Tuple[str, ...]:
+    """Container-name prefixes matching upstream _generate_container_name."""
+    import re
+
+    prefixes = []
+    for tid in tasks:
+        body = re.sub(r"[^a-z0-9]", "-", tid.lower()).strip("-")[:40]
+        if body:
+            prefixes.append(f"ale-{body}-")
+    return tuple(dict.fromkeys(prefixes))
+
+
+def _stop_ale_containers(
+    container_name: str,
+    proc: Optional[subprocess.Popen],
+    before_sandboxes: set[str],
+    sandbox_prefixes: Tuple[str, ...],
+) -> None:
+    """Stop the ALE orchestrator and any sibling sandboxes it spawned."""
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    targets = [container_name]
+    if sandbox_prefixes:
+        for name in sorted(_list_ale_sandbox_containers() - before_sandboxes):
+            if name.startswith(sandbox_prefixes):
+                targets.append(name)
+    try:
+        subprocess.run(
+            ["docker", "rm", "-f", *targets],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def check_agents_last_exam_prerequisites(
+    *, check_judge: bool = True
+) -> Tuple[bool, str]:
     """Docker, socket, pinned local orchestrator + sandbox images, and provisioned GBENCH_ALE_DATA_DIR."""
     if not shutil.which("docker"):
         return False, f"Docker CLI is not found on PATH (see {DOCS_URL})."
@@ -280,6 +413,17 @@ def check_agents_last_exam_prerequisites() -> Tuple[bool, str]:
     tasks = discover_tasks(local_dir, tset)
     if not tasks:
         return False, f"{DATA_DIR_ENV}={local_dir!r} contains no ALE tasks for task set {tset!r} (see {DOCS_URL})."
+    if not _has_reference_data(local_dir, tasks):
+        return False, (
+            f"{DATA_DIR_ENV}={local_dir!r} contains no reference/ data for "
+            f"the {len(tasks)} discovered task(s); download the gated "
+            "agents-last-exam/agents-last-exam-data-archive (see "
+            f"{DOCS_URL})."
+        )
+    if check_judge:
+        judge_err = _judge_prereq_error(tasks)
+        if judge_err:
+            return False, judge_err
     simg = sandbox_image()
     if not _image_labels(simg)[0]:
         return False, (
@@ -525,10 +669,56 @@ def run_agents_last_exam(
         "sandbox_image": sandbox_image(),
     }, indent=2), encoding="utf-8")
 
-    cmd = build_docker_command(spec_path, workdir, local_dir)
+    import atexit
+
+    from ...utils import process_groups as _pg
+
+    container_name = f"gbench-ale-{uuid.uuid4().hex[:8]}"
+    cmd = build_docker_command(
+        spec_path, workdir, local_dir, container_name=container_name
+    )
+    before_sandboxes = _list_ale_sandbox_containers()
+    sandbox_prefixes = _ale_sandbox_prefixes(selected)
+    orch_log = os.path.join(workdir, "orchestrator.log")
+    proc: Optional[subprocess.Popen] = None
+    proc_rc: Optional[int] = None
+
+    def _atexit_stop() -> None:
+        _stop_ale_containers(
+            container_name, proc, before_sandboxes, sandbox_prefixes
+        )
+
+    atexit.register(_atexit_stop)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        with open(orch_log, "w", encoding="utf-8") as log_fh:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+            )
+            while True:
+                if _pg.stop_requested() is not None:
+                    _stop_ale_containers(
+                        container_name,
+                        proc,
+                        before_sandboxes,
+                        sandbox_prefixes,
+                    )
+                    raise RuntimeError(
+                        "agents_last_exam stopped after stop request / "
+                        "--suite-timeout"
+                    )
+                try:
+                    proc_rc = proc.wait(timeout=_STOP_POLL_S)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
     finally:
+        atexit.unregister(_atexit_stop)
+        _stop_ale_containers(
+            container_name, proc, before_sandboxes, sandbox_prefixes
+        )
         relay.stop()
 
     summary_path = Path(workdir) / "summary.json"
@@ -606,7 +796,7 @@ def run_agents_last_exam(
             "agent": "terminus_2",
             "task_set": tset,
             "data_dir": local_dir,
-            "returncode": proc.returncode,
+            "returncode": proc_rc,
         },
         "relay": relay.record(),
         "agent_output_dir": workdir,

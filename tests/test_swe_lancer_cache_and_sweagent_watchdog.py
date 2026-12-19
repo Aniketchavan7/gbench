@@ -120,15 +120,39 @@ def test_swe_lancer_runs_past_the_cache_file_an_older_gbench_wrote(monkeypatch, 
     def _run(cmd, **k):
         if SL._TASKS_SCRIPT in cmd:
             return _proc(stdout=json.dumps(TABLE) + "\n")
-        if cmd[:2] == ["docker", "run"]:
-            harness.append(list(cmd))
-            report = [a.split("=", 1)[1] for a in cmd if a.startswith("swelancer.report_path=")][0]
-            with open(report, "w", encoding="utf-8") as f:
-                json.dump({"summary": {}, "tasks": [
-                    {"question_id": "1_1", "variant": "ic_swe", "price": 500.0, "correct": True,
-                     "earned": 500.0, "available": 500.0, "system_error": None}]}, f)
         return _proc()
+
+    def _popen(cmd, **k):
+        harness.append(list(cmd))
+        report = [
+            a.split("=", 1)[1]
+            for a in cmd
+            if a.startswith("swelancer.report_path=")
+        ][0]
+        with open(report, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "summary": {},
+                    "tasks": [
+                        {
+                            "question_id": "1_1",
+                            "variant": "ic_swe",
+                            "price": 500.0,
+                            "correct": True,
+                            "earned": 500.0,
+                            "available": 500.0,
+                            "system_error": None,
+                        }
+                    ],
+                },
+                f,
+            )
+        return types.SimpleNamespace(
+            returncode=0, poll=lambda: 0, wait=lambda timeout=None: 0
+        )
+
     monkeypatch.setattr(SL.subprocess, "run", _run)
+    monkeypatch.setattr(SL.subprocess, "Popen", _popen)
     res = SL.run_swe_lancer("m", "http://127.0.0.1:9/v1", 1, variant="ic_swe")
     assert res["status"] == "success" and res["accuracy"] == 100.0
     assert len(harness) == 1 and 'swelancer.taskset=["1_1"]' in harness[0]

@@ -35,11 +35,13 @@ def test_no_think_fields_disables_reasoning_by_default():
     }
 
 
-def test_no_think_fields_empty_under_thinking():
-    """--thinking must NOT suppress reasoning (the model reasons on purpose)."""
+def test_no_think_fields_enables_thinking_under_thinking():
+    """--thinking sends enable_thinking=True for default-false templates."""
     cfg = BenchmarkConfig()
     cfg.thinking = True
-    assert ServingBenchmarkRunner(cfg).no_think_fields() == {}
+    assert ServingBenchmarkRunner(cfg).no_think_fields() == {
+        "chat_template_kwargs": {"enable_thinking": True},
+    }
 
 
 @pytest.fixture(autouse=True)

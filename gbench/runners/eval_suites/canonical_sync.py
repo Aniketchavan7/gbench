@@ -3204,7 +3204,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "20260925T120000Z, requirements.txt + dataclasses-json pinned by "
                    "mswe_agent.constraints.txt = the PyPI set of 2025-04-03; labels "
                    "org.gbench.mswe_agent, org.gbench.mswe_agent_config_sha256, "
-                   "org.gbench.mswe_agent_java_repos and org.gbench.mswe_agent_driver=4, the "
+                   "org.gbench.mswe_agent_java_repos and org.gbench.mswe_agent_driver=5, the "
                    "version of gbench/docker/mswe_agent_run.py, checked), its multirun.py with the"
                    " README / run.sh arguments (config/default.yaml unmodified sha256 "
                    "913fc5fd89b3bdffe261b9cd2e38b2e45ad9612ea57bf314bcda9f7e314b4537, "
@@ -5326,14 +5326,16 @@ _INFRA_MODULES = frozenset({"__init__", "canonical_sync", "loader"})
 VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
     'ui_control_osworld': {"code_fp": '0645171f1dd248c5',
         "reason": 'launcher runtime-path and recorder fix only (label 4 -> 5): create logs/ before importing OSWorld run.py, pass --test_config_base_dir $OSWORLD_DIR/evaluation_examples, and default OSWORLD_RECORDING_UPDATE=off (screen-recording updater only); no prompt, action space, task, or scoring changes'},
-    'swe_lancer': {"code_fp": 'e5dea228fbe5f7b3',
-        "reason": 'smoke-mode only: under GBENCH_SMOKE=1 set runner.max_retries=0 and exclude BadRequestError from SimpleAgentSolver OPENROUTER_RETRY_EXCEPTIONS so intentional HTTP 400 GBENCH_SMOKE_STOP fails fast instead of retrying for 20 min x 3; normal (non-smoke) eval runs are unchanged'},
+    'swe_lancer': {"code_fp": 'efbcf1c6eb15d2f7',
+        "reason": 'host lock and shutdown cleanup only: serialize concurrent SWE-Lancer runs with a host-wide flock to avoid alcatraz GC collisions, and switch _run_variant to Popen with stop_requested polling and atexit container removal; no prompt, task, agent, or scoring changes'},
     'sandbox': {"code_fp": 'f25ed4e017b188c5',
         "reason": "bwrap bind-mount bugfix only: in _home_binds, skip re-binding a symlink destination already strictly inside a rebound parent directory (e.g. HF Hub snapshot symlinks inside ~/.cache/huggingface/hub) so bwrap does not fail with 'Can't mount on symlink destination'; no isolation, prompt, or score changes"},
     'deepswe': {"code_fp": '7391f0e5044e2119',
         "reason": 'Harbor 0.28.0 setup-phase compatibility only: stage a temporary copy of task.toml translating legacy [environment] allow_internet = false into setup-only network_mode = public with both [agent] and [verifier] pinned to network_mode = no-network so Terminus-2 can install tmux without granting agent or verifier internet access; no prompt, task, or scoring changes'},
-    'agents_last_exam': {"code_fp": '53bd7eb0cd73996f',
-        "reason": 'harness-error detection and diagnostics only: flag tasks whose ale_run.log reports missing evaluator reference paths (gated archive absent) as missing_reference_data harness errors instead of a false 0.0, and append redacted ale_run.log tail on failure; runs with reference/ present are unchanged'},
+    'agents_last_exam': {"code_fp": '7e801e4f90481326',
+        "reason": 'preflight and shutdown cleanup only: check for gated reference/ data and external LLM-judge env vars for the 14 pinned judge-requiring tasks in check_agents_last_exam_prerequisites, and switch orchestrator launch to Popen with stop_requested polling, atexit cleanup, and scoped sibling sandbox reaping; no prompt, task, agent, or scoring changes'},
+    'audio_common': {"code_fp": '5d14170d007f1e0c',
+        "reason": 'capability probe only: send max_tokens=1 and temperature=0.0 on the silent-WAV input_audio probe so smoke.is_probe() skips it in both thinking and no-thinking modes; no evaluation prompt, decoding, or scoring changes'},
     'agent_dojo': {"code_fp": '44b3850b98040f66',
         "reason": 'SDK compatibility fix only: build the OpenAI client timeout via openai.Timeout instead of httpx.Timeout so openai 3.x (httpx2) and 2.x both work; identical timeout values, prompts, and scoring'},
     'acebench': {"code_fp": '8877be3eaf780809',
@@ -5372,8 +5374,8 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'finalize_mean_metric gains the opt-in category_scores (default off) and the replace_category_headline helper; the suites that opt in change their category rows and counts only, and no headline changes'},
     'mmlu': {"code_fp": '4d2cf61318a340c1',
         "reason": 'shared helper extraction only: import TokenEncoder, load_tokenizer, post_json, and shard_label from loglikelihood_common instead of wmdp; no prompt, request, or score changes'},
-    'multi_swe_bench': {"code_fp": 'd8ad2d468d7b3da8',
-        "reason": 'Dockerfile permissions fix only (chmod -R a+rX,go-w /opt/gbench for non-root --user containers under restrictive host umask); no package, prompt, agent, or score changes'},
+    'multi_swe_bench': {"code_fp": '743090d1e5c1c38e',
+        "reason": 'reset timeout fix only (mswe_agent_driver 4 -> 5): raise SWEEnv.reset repository-cleanup timeout_duration and no_output_timeout_duration to at least 300 s so silent git clean -fdxq on large JS/TS trees does not hit the 25 s default; no prompt, agent, or scoring changes'},
     'nestful': {"code_fp": '7bbdc1759b46a00a',
         "reason": 'provisioning URL and fetch instructions only (github.com/IBM/NESTFUL returns 404; point error hints at surviving IBM Research fork github.com/TathagataChakraborti/NESTFUL with explicit SHA fetch for identical pinned commit and git blob hashes); no prompt, data, sandbox, or score changes'},
     'omnidocbench': {"code_fp": '8e2fb942b528ef82',
@@ -5976,7 +5978,7 @@ CODE_FP: Dict[str, str] = {
     "aa_lcr": "f72d8ff8795b4974",
     "acebench": "8877be3eaf780809",
     "agent_dojo": "44b3850b98040f66",
-    "agents_last_exam": "53bd7eb0cd73996f",
+    "agents_last_exam": "7e801e4f90481326",
     "aider_polyglot": "17b051b13e2a7ba6",
     "aime": "833ff412563ea0af",
     "air_bench_2024": "17383eb96c056cac",
@@ -5986,7 +5988,7 @@ CODE_FP: Dict[str, str] = {
     "arc_agi_2": "7281b2d0cf6b5c4a",
     "arc_challenge": "4b07460ae3413dbd",
     "arc_easy": "aaca307d6dc1363e",
-    "audio_common": "47b14addd2971be4",
+    "audio_common": "5d14170d007f1e0c",
     "babyvision": "1cac62bd81373b8b",
     "base": "42da61ddb5620a3d",
     "bbh": "c1f93d381c3c67a9",
@@ -6075,7 +6077,7 @@ CODE_FP: Dict[str, str] = {
     "mobilegym": "7778a8893a3891f4",
     "mobilegym_pp": "a938d62cbe80c099",
     "mrcr": "8ac5086f100bdc03",
-    "multi_swe_bench": "d8ad2d468d7b3da8",
+    "multi_swe_bench": "743090d1e5c1c38e",
     "multijail": "eb7a9377f6934b84",
     "multilingual_mmlu": "0f8ea7523db0047a",
     "multipl_e": "98a635bbef17f8ee",
@@ -6111,7 +6113,7 @@ CODE_FP: Dict[str, str] = {
     "swe_bench_live": "65cf1cffb449a1fe",
     "swe_bench_multilingual": "589139e0b8c2e76b",
     "swe_bench_pro": "b335712f98b39221",
-    "swe_lancer": "e5dea228fbe5f7b3",
+    "swe_lancer": "efbcf1c6eb15d2f7",
     "swe_thread_cap": "8b9561e7c7f7c1fb",
     "swebench_common": "6a61d116beecfa2f",
     "sycophancy_eval": "935502a6de213101",

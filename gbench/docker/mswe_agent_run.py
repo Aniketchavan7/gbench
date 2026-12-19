@@ -277,6 +277,19 @@ def _tail(text: Any, limit: int = 600) -> str:
     return " ".join(str(text or "").split())[-limit:]
 
 
+#: Minimum timeout and no-output timeout (seconds) for SWEEnv.reset repository
+#: cleanup commands (e.g. `git clean -fdxq` on large JS/TS node_modules trees,
+#: where upstream passes timeout_duration=LONG_TIMEOUT but leaves
+#: no_output_timeout_duration at its 25 s default).
+RESET_CLEAN_TIMEOUT_S = 300
+_RESET_CLEAN_PREFIXES = (
+    "git status",
+    "git restore",
+    "git reset",
+    "git clean",
+)
+
+
 def install_apt_archive_fallback() -> None:
     """MSWE-agent's reset `apt-get update` on an image whose Debian release its mirror no longer
     serves (see the module docstring). SWEEnv.communicate_with_handling closes the container
@@ -293,6 +306,7 @@ def install_apt_archive_fallback() -> None:
     def tracked_reset(self, instance_id, *args, **kwargs):
         self._gbench_instance_id = instance_id
         self._gbench_apt_checked = False
+        self._gbench_in_reset = True
         try:
             return reset(self, instance_id, *args, **kwargs)
         except Exception as e:
@@ -304,9 +318,25 @@ def install_apt_archive_fallback() -> None:
                 SETUP_ERRORS[iid] = {"step": setup_step(e, APT_ARCHIVE.get(iid)),
                                      "error": _tail(f"{type(e).__name__}: {e}", 300)}
             raise
+        finally:
+            self._gbench_in_reset = False
 
     def communicate_with_handling(self, input, error_msg, timeout_duration=25,
                                   no_output_timeout_duration=25, except_error_msgs=[]):
+        stripped = (input or "").strip()
+        if getattr(self, "_gbench_in_reset", False) and (
+            error_msg == "Failed to clean repository"
+            or stripped.startswith(_RESET_CLEAN_PREFIXES)
+        ):
+            timeout_duration = max(
+                timeout_duration or 0, RESET_CLEAN_TIMEOUT_S
+            )
+            no_output_timeout_duration = max(
+                no_output_timeout_duration or 0,
+                timeout_duration,
+                RESET_CLEAN_TIMEOUT_S,
+            )
+
         def upstream():
             return handled(self, input, error_msg, timeout_duration, no_output_timeout_duration,
                            except_error_msgs)

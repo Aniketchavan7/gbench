@@ -463,8 +463,10 @@ harness. Always `leaderboard_comparable: false`.
   after that commit: `openai` 1.70.0, `swebench` 3.0.15, ...; resolved set recorded in
   `/opt/mswe-agent-pip-freeze.txt`), adds the six Java repository definitions described above
   (the build checks they register) and copies gbench's driver (`gbench/docker/mswe_agent_run.py`,
-  label `org.gbench.mswe_agent_driver`, version `4`: with the archive.debian.org fallback above,
-  recording which setup step of an instance's reset failed and the exception an instance's
+  label `org.gbench.mswe_agent_driver`, version `5`: with the archive.debian.org fallback above,
+  raising `SWEEnv.reset` repository-cleanup `timeout_duration` and `no_output_timeout_duration`
+  to at least 300 s (so silent `git clean -fdxq` on large JS/TS trees does not hit the 25 s
+  default), recording which setup step of an instance's reset failed and the exception an instance's
   rollout raised, and giving MSWE-agent's OpenAI client the spec's `client_timeout_s`, 3,660 s
   when a spec names none).
   The build checks the commit and the config sha256, and that a client built the way MSWE-agent
