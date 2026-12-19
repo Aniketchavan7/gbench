@@ -892,16 +892,37 @@ def _lancer_stubs(monkeypatch, rows_by_variant, tasks):
     monkeypatch.setattr(SL, "load_tasks", lambda: tasks)
     runs = []
 
-    def _run(cmd, **kw):
-        if cmd[:2] == ["docker", "run"]:
-            runs.append(cmd)
-            variant = [a.split("=", 1)[1] for a in cmd if a.startswith("swelancer.task_type=")][0]
-            report = [a.split("=", 1)[1] for a in cmd if a.startswith("swelancer.report_path=")][0]
-            if rows_by_variant.get(variant) is not None:
-                json.dump({"summary": {"total_earned": 1}, "tasks": rows_by_variant[variant]},
-                          open(report, "w"))
-        return types.SimpleNamespace(returncode=0)
-    monkeypatch.setattr(SL.subprocess, "run", _run)
+    def _popen(cmd, **kw):
+        runs.append(cmd)
+        variant = [
+            a.split("=", 1)[1]
+            for a in cmd
+            if a.startswith("swelancer.task_type=")
+        ][0]
+        report = [
+            a.split("=", 1)[1]
+            for a in cmd
+            if a.startswith("swelancer.report_path=")
+        ][0]
+        if rows_by_variant.get(variant) is not None:
+            with open(report, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "summary": {"total_earned": 1},
+                        "tasks": rows_by_variant[variant],
+                    },
+                    fh,
+                )
+        return types.SimpleNamespace(
+            returncode=0, poll=lambda: 0, wait=lambda timeout=None: 0
+        )
+
+    monkeypatch.setattr(SL.subprocess, "Popen", _popen)
+    monkeypatch.setattr(
+        SL.subprocess,
+        "run",
+        lambda *a, **k: types.SimpleNamespace(returncode=0),
+    )
     return runs
 
 

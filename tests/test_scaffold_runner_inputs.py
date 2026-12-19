@@ -809,7 +809,11 @@ def test_the_soft_token_setting_is_part_of_the_native_server_every_native_pillar
     run on the same server, so their scaffolds move with it too, and the perf servers do not."""
     plain, soft = _Config(), _Config(eval_max_soft_tokens=280)
     env = build_serving_environment(soft, context="native")
-    assert env.serve_args == ("--mm-processor-kwargs", '{"max_soft_tokens": 280}')
+    assert env.serve_args == (
+        "--mm-processor-kwargs",
+        '{"max_soft_tokens": 280}',
+        "--trust-request-mm-kwargs",
+    )
     assert _id(build_quality_scaffold(soft)) != _id(build_quality_scaffold(plain))
     assert _id(build_golden_scaffold(DATASET, config=soft)) != _id(
         build_golden_scaffold(DATASET, config=plain))

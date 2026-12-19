@@ -68,21 +68,32 @@ network (the kind alcatraz creates for the task containers, whose internet it di
 each has started); infra_required otherwise.
 """
 
+import atexit
+import contextlib
 import json
 import logging
 import os
 import subprocess
+import tempfile
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
+from . import swebench_common
 from .base import (
-    OfficialSampling, gbench_cache_dir, get_run_knob, resolve_official_sampling,
+    OfficialSampling,
+    gbench_cache_dir,
+    get_run_knob,
+    resolve_official_sampling,
     resolve_token_budget,
 )
-from . import swebench_common
 from .limit_plan import eval_limit_plan
-from .sampling import allocate_limit, parse_shard, shard_select, stratified_sample
+from .sampling import (
+    allocate_limit,
+    parse_shard,
+    shard_select,
+    stratified_sample,
+)
 from .swebench_common import EndpointRelay, infra_required
 
 logger = logging.getLogger(__name__)
@@ -355,9 +366,90 @@ def harness_command(name: str, workdir: str, variant: str, taskset: Optional[Seq
     return cmd + [image(), _PYTHON, "-c", entry, *args]
 
 
+_ALCATRAZ_LOCK_NAME = "gbench-swe-lancer-alcatraz.lock"
+_STOP_POLL_S = 0.5
+
+
+@contextlib.contextmanager
+def _alcatraz_host_lock(
+    lock_path: Optional[str] = None,
+) -> Iterator[None]:
+    """Serialize SWE-Lancer harness runs on one host.
+
+    Upstream alcatraz runs host-wide container garbage collection that can
+    destroy sibling SWE-Lancer task containers started by a concurrent gbench
+    process. Poll ``LOCK_EX | LOCK_NB`` so a waiting run still honors
+    ``process_groups.stop_requested()`` (e.g. ``--suite-timeout`` or SIGTERM).
+    """
+    try:
+        import fcntl
+    except ImportError:  # pragma: no cover - non-POSIX
+        yield
+        return
+
+    from ...utils import process_groups as _pg
+
+    path = lock_path or os.path.join(
+        tempfile.gettempdir(), _ALCATRAZ_LOCK_NAME
+    )
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    logged_wait = False
+    acquired = False
+    try:
+        while True:
+            if _pg.stop_requested() is not None:
+                raise RuntimeError(
+                    "swe_lancer stopped while waiting for the host alcatraz "
+                    "lock"
+                )
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except BlockingIOError:
+                if not logged_wait:
+                    logger.info(
+                        "swe_lancer: waiting for another run holding %s to "
+                        "avoid concurrent alcatraz container GC",
+                        path,
+                    )
+                    logged_wait = True
+                time.sleep(_STOP_POLL_S)
+        yield
+    finally:
+        try:
+            if acquired:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _stop_container(
+    name: str, proc: Optional[subprocess.Popen] = None
+) -> None:
+    """Terminate the harness client process and force-remove its container."""
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    try:
+        subprocess.run(
+            ["docker", "rm", "-f", name], capture_output=True, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _run_variant(variant: str, ids: List[str], full: bool, model_name: str, relay_url: str,
                  concurrency: int, workdir: str) -> Dict[str, Any]:
     """One upstream run of one task type, and its result."""
+    from ...utils import process_groups as _pg
+
     start = time.time()
     report_path = os.path.join(workdir, f"{variant}_report.json")
     name = f"gbench-swelancer-{variant}-{uuid.uuid4().hex[:10]}"
@@ -365,12 +457,36 @@ def _run_variant(variant: str, ids: List[str], full: bool, model_name: str, rela
                           concurrency, report_path)
     log_path = os.path.join(workdir, f"harness_{variant}.log")
     rc = None
-    try:
-        with open(log_path, "w", encoding="utf-8") as log:
-            rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT).returncode
-    finally:
-        subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    proc: Optional[subprocess.Popen] = None
+
+    def _atexit_stop() -> None:
+        _stop_container(name, proc)
+
+    with _alcatraz_host_lock():
+        atexit.register(_atexit_stop)
+        try:
+            with open(log_path, "w", encoding="utf-8") as log:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                )
+                while True:
+                    if _pg.stop_requested() is not None:
+                        _stop_container(name, proc)
+                        raise RuntimeError(
+                            "swe_lancer stopped after stop request / "
+                            "--suite-timeout"
+                        )
+                    try:
+                        rc = proc.wait(timeout=_STOP_POLL_S)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+        finally:
+            atexit.unregister(_atexit_stop)
+            _stop_container(name, proc)
     try:
         with open(report_path, encoding="utf-8") as f:
             report = json.load(f)

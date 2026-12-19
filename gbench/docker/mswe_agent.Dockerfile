@@ -18,7 +18,7 @@
 #     Without them MSWE-agent cannot load the Java set at all (Instance.create raises for an
 #     unregistered repository), while the leaderboard's MSWE-agent Java rows cover all 128 instances.
 #
-# gbench's driver (mswe_agent_run.py, label org.gbench.mswe_agent_driver=4, which gbench checks)
+# gbench's driver (mswe_agent_run.py, label org.gbench.mswe_agent_driver=5, which gbench checks)
 # adds, at run time, MSWE-agent's registration of the served model, the leaderboard runs' 50-step
 # limit, the archive.debian.org fallback for the reset's `apt-get update` on instance images
 # whose Debian release the Debian mirrors no longer serve (buster: the gcc:7-based C++ images), a
@@ -118,6 +118,6 @@ LABEL org.gbench.mswe_agent="${MSWE_AGENT_REF}" \
       org.gbench.mswe_agent_config_sha256="${MSWE_AGENT_CONFIG_SHA256}" \
       org.gbench.mswe_agent_java_repos="multi-swe-bench@${MSWE_HARNESS_JAVA_REF}: ${MSWE_JAVA_ORGS}" \
       org.gbench.docker_cli="${DOCKER_CLI_VERSION}" \
-      org.gbench.mswe_agent_driver="4"
+      org.gbench.mswe_agent_driver="5"
 
 # No ENTRYPOINT: gbench runs `docker run <image> /opt/MSWE-agent/venv/bin/python /opt/gbench/mswe_agent_run.py --spec ...`.

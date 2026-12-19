@@ -738,9 +738,11 @@ class StressTestRunner:
                     "model": model_path, "messages": self._chat_messages(content),
                     "max_tokens": max_tokens, "ignore_eos": True, "stream": True, **nt, **extra,
                 })
+                # Allow +-1 token for BPE boundary shifts where the chat
+                # template, image placeholders, and per-request nonce meet.
                 meta.append({"planned": (text_tokens + n_img * self._per_image()
                                          if mism is not None else None),
-                             "tol": abs(mism or 0)})
+                             "tol": abs(mism or 0) + 1})
             self._payload_meta = meta
             return api_url, "delta", payloads
 
@@ -1949,7 +1951,9 @@ class StressTestRunner:
         return (n / qps + 3.0 * l_est + drain_gap_s(getattr(self, "_cold_preprocess_s", None))
                 ) / 60.0
 
-    def _certify_knee(self, model, format, bracket: dict) -> dict:
+    def _certify_knee(
+        self, model, format, bracket: dict, *, consistent: bool = True
+    ) -> dict:
         """Certify a limit inside [pass, fail] with percentile-sized probes, within the
         time budget.
 
@@ -2057,6 +2061,32 @@ class StressTestRunner:
                 rate = nxt
             if best is None and not out_of_budget and undecided is None:
                 out["below_floor"] = floor
+        if (
+            not consistent
+            and best is not None
+            and bracket_fail
+            and hi == float(bracket_fail)
+            and not out_of_budget
+            and undecided is None
+        ):
+            # Sweep repeats disagreed on the bracket and every bisection probe
+            # below `hi` passed, so `hi` was never tested at n_cert. Re-probe
+            # `hi` once so a noisy low sweep repeat does not silently lock in
+            # an unverified upper bound (zero extra cost when consistent=True).
+            hi_res = probe(_sig(hi))
+            if hi_res is True:
+                best = _sig(hi)
+                lo = best
+                out["upper_bracket_passed"] = True
+                if best >= float(self.max_qps):
+                    out["censored_at_cap"] = True
+                else:
+                    hi = min(_sig(2.0 * best), float(self.max_qps))
+                    out["upper_bound_certified"] = False
+            elif hi_res is False:
+                out["upper_bound_certified"] = True
+            else:
+                out["upper_bound_certified"] = False
         out["spent_min"] = round(spent, 1)
         self._cert_points = sorted(cache.values(), key=lambda r: r["request_rate_qps"])
         if best is not None:
@@ -2076,6 +2106,11 @@ class StressTestRunner:
                                    + (f"; +-9% needs ~{out['needed_min']:.0f} min "
                                       f"(--stress-certify-budget {int(out['needed_min']) + 1})"
                                       if out.get("needed_min") else ""))
+                elif out.get("upper_bound_certified") is False:
+                    out["note"] = (
+                        f"sweep repeats disagreed and upper bracket {hi:g} "
+                        f"req/s could not be re-probed at n={n_cert}"
+                    )
         elif undecided is not None:
             out.update(outcome="unverified",
                        reason=f"the certification probe at {undecided:g} req/s stayed "
@@ -2503,7 +2538,12 @@ class StressTestRunner:
                 logger.info(f"Certifying the median repeat's bracket {med.get('bracket')} "
                             f"(probes of >= {self._certify_n()} cohort requests)...")
             self._rep_idx = reps            # certification probes: their own payload keys
-            cert = self._certify_knee(model, format, med.get("bracket") or {})
+            cert = self._certify_knee(
+                model,
+                format,
+                med.get("bracket") or {},
+                consistent=bool(summary.get("consistent", True)),
+            )
             if summary.get("headline", 0.0) == 0.0 and not cert["certified"]:
                 max_qps = None                     # nothing passed down to the floor
             elif cert.get("outcome") == "refuted":

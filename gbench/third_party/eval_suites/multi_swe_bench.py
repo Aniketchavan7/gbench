@@ -175,7 +175,7 @@ MSWE_AGENT_IMAGE_DEFAULT = "gbench-mswe-agent:88217624"
 #: (`rollout_error`: type, message, model turns started, kind of the last model reply) and
 #: giving MSWE-agent's OpenAI client the spec's client_timeout_s (`openai_client`).
 MSWE_AGENT_DRIVER_LABEL = "org.gbench.mswe_agent_driver"
-MSWE_AGENT_DRIVER_VERSION = "4"
+MSWE_AGENT_DRIVER_VERSION = "5"
 #: EndpointRelay's class default per-turn limit plus 60 s: the driver's own fallback
 #: (mswe_agent_run.CLIENT_TIMEOUT_S) for a spec that names no client_timeout_s. gbench's specs
 #: always name one: this run's relay safety cap plus swe_agentic.AGENT_CLIENT_MARGIN_S

@@ -643,12 +643,24 @@ def test_lancer_leaves_system_errors_out_of_pass_at_1(monkeypatch, tmp_path):
             {"question_id": "q3", "variant": "ic_swe", "price": 50.0, "correct": False,
              "earned": 0.0, "available": 50.0, "system_error": "RolloutSystemError: setup"}]
 
-    def _run(cmd, **kw):
-        if cmd[:2] == ["docker", "run"]:
-            report = [a.split("=", 1)[1] for a in cmd if a.startswith("swelancer.report_path=")]
-            json.dump({"summary": {}, "tasks": rows}, open(report[0], "w"))
-        return types.SimpleNamespace(returncode=0)
-    monkeypatch.setattr(SL.subprocess, "run", _run)
+    def _popen(cmd, **kw):
+        report = [
+            a.split("=", 1)[1]
+            for a in cmd
+            if a.startswith("swelancer.report_path=")
+        ]
+        with open(report[0], "w", encoding="utf-8") as fh:
+            json.dump({"summary": {}, "tasks": rows}, fh)
+        return types.SimpleNamespace(
+            returncode=0, poll=lambda: 0, wait=lambda timeout=None: 0
+        )
+
+    monkeypatch.setattr(SL.subprocess, "Popen", _popen)
+    monkeypatch.setattr(
+        SL.subprocess,
+        "run",
+        lambda *a, **k: types.SimpleNamespace(returncode=0),
+    )
     res = SL._run_variant("ic_swe", ["q1", "q2", "q3"], True, "m", "http://r/v1", 1,
                           str(tmp_path))
     assert res["accuracy"] == 50.0 and res["scored_tasks"] == 2

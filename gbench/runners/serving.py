@@ -220,14 +220,17 @@ class ServingBenchmarkRunner:
                       "length and formatting instructions.")
 
     def no_think_fields(self) -> dict:
-        """Portable no-think request fields for the PERF path. The serving/stress
-        workload is a controlled, fixed-length generation, so a reasoning prefix is
-        uncontrolled noise that must not enter the measurement. NOTHINK_SYSTEM alone
-        does not stop some backends, so also send the switches vLLM/SGLang honor;
-        backends that don't support them ignore them (HTTP 200, no error). Returns {}
-        under --thinking (then the model reasons on purpose)."""
+        """Portable thinking-mode request fields for the PERF path.
+
+        By default the serving/stress workload suppresses reasoning so
+        fixed-length measurements stay controlled, sending the switches
+        vLLM/SGLang honor (backends that do not support them ignore them).
+        Under ``--thinking``, explicitly send ``enable_thinking: True`` so
+        chat templates whose default is ``false`` (such as Gemma 4) actually
+        enable reasoning instead of treating ``--thinking`` as a no-op.
+        """
         if getattr(self.config, "thinking", False):
-            return {}
+            return {"chat_template_kwargs": {"enable_thinking": True}}
         return {"chat_template_kwargs": {"enable_thinking": False}, "reasoning_effort": "none"}
 
     def __init__(self, config: BenchmarkConfig):
@@ -697,16 +700,34 @@ class ServingBenchmarkRunner:
             if not dataset_path:
                 raise ValueError("--dataset-path is required when using hf dataset")
                 
+            out_len = (
+                self.config.output_lengths[0]
+                if self.config.output_lengths
+                else 128
+            )
             args = argparse.Namespace(
                 dataset_name="hf",
                 dataset_path=dataset_path,
                 hf_name=dataset_path,
-                hf_split="train",
+                # Leave hf_split unset so vLLM selects each dataset's own
+                # default split (e.g. test for GSM8K/HumanEval, val for
+                # MMStar, validation for MMVU, train for VisionArena/MTBench).
+                hf_split=None,
                 hf_subset=None,
+                hf_output_len=out_len,
+                backend="openai-chat",
+                no_stream=False,
+                trust_remote_code=_tokenizer_trust(self.config),
+                enable_multimodal_chat=False,
+                bfcl_categories=None,
+                asr_min_audio_len_sec=None,
+                asr_max_audio_len_sec=None,
+                blazedit_min_distance=None,
+                blazedit_max_distance=None,
                 disable_shuffle=False,
                 seed=83,
                 num_prompts=num_prompts,
-                custom_output_len=self.config.output_lengths[0] if self.config.output_lengths else 128,
+                custom_output_len=out_len,
                 skip_chat_template=False,
                 request_id_prefix="",
                 no_oversample=True,
@@ -2667,6 +2688,15 @@ class ServingBenchmarkRunner:
                                  "--vllm-serve-args both set the processor's kwargs: put "
                                  "max_soft_tokens inside --mm-processor-kwargs instead")
             cmd += ["--mm-processor-kwargs", json.dumps({"max_soft_tokens": int(soft)})]
+            # Vision eval suites also pass per-request mm_processor_kwargs,
+            # which vLLM rejects with HTTP 400 unless --trust-request-mm-kwargs
+            # is enabled on the server.
+            if not any(
+                t.split("=", 1)[0]
+                in ("--trust-request-mm-kwargs", "--trust_request_mm_kwargs")
+                for t in extra
+            ):
+                cmd.append("--trust-request-mm-kwargs")
 
         # The operator's model-specific settings, last (config.serve_args_for).
         cmd += extra
