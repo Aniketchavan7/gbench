@@ -205,9 +205,72 @@ def test_the_jail_empties_the_home_and_hides_credentials_by_their_target(host):
 
 
 def test_a_home_holding_the_interpreter_is_not_emptied(monkeypatch):
-    monkeypatch.setenv("HOME", os.path.realpath(sys.prefix))
-    assert os.path.realpath(sys.prefix) not in sandbox.masked_homes()
-    assert os.path.realpath(sys.prefix) not in sandbox._home_rebinds(sandbox.masked_homes())
+    import pwd
+    import types
+
+    prefix = os.path.realpath(sys.prefix)
+    monkeypatch.setenv("HOME", prefix)
+    # Stub pw_dir too so a real account home containing the test venv does not
+    # stay in masked_homes() and cause prefix to be rebound inside it.
+    monkeypatch.setattr(
+        pwd, "getpwuid", lambda _uid: types.SimpleNamespace(pw_dir=prefix)
+    )
+    assert prefix not in sandbox.masked_homes()
+    assert prefix not in sandbox._home_rebinds(sandbox.masked_homes())
+
+
+def test_a_venv_inside_home_is_rebound_read_only(monkeypatch, tmp_path):
+    import pwd
+    import types
+
+    fake_home = tmp_path / "home"
+    fake_venv = fake_home / "venv"
+    fake_venv.mkdir(parents=True)
+    real_home = os.path.realpath(fake_home)
+    real_venv = os.path.realpath(fake_venv)
+    monkeypatch.setenv("HOME", real_home)
+    monkeypatch.setattr(
+        pwd, "getpwuid", lambda _uid: types.SimpleNamespace(pw_dir=real_home)
+    )
+    monkeypatch.setattr(sys, "prefix", real_venv)
+    monkeypatch.setattr(sys, "exec_prefix", real_venv)
+    homes = sandbox.masked_homes()
+    assert real_home in homes
+    assert real_venv in sandbox._home_rebinds(homes)
+
+
+def test_a_venv_inside_tmp_is_rebound_without_rebinding_tmp_itself(
+    monkeypatch,
+):
+    import tempfile
+
+    tmp_root = os.path.realpath("/tmp")
+    with tempfile.TemporaryDirectory(
+        prefix="gbench_tmp_venv_", dir=tmp_root
+    ) as d:
+        real_venv = os.path.realpath(d)
+        cred = os.path.join(real_venv, "gac.json")
+        with open(cred, "w", encoding="utf-8") as fh:
+            fh.write("{}")
+        monkeypatch.setattr(sys, "prefix", real_venv)
+        monkeypatch.setattr(sys, "exec_prefix", real_venv)
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", cred)
+        argv = sandbox.wrap_argv(["python3", "-c", "pass"], force=True)
+        triples = list(zip(argv, argv[1:], argv[2:]))
+        assert ("--ro-bind", real_venv, real_venv) in triples
+        assert ("--ro-bind", tmp_root, tmp_root) not in triples
+        # A credential inside the rebound /tmp venv is still masked.
+        assert ("--ro-bind", "/dev/null", cred) in triples
+        # The /tmp tmpfs mount precedes the venv rebind.
+        tmpfs_idx = next(
+            i for i in range(len(argv) - 1)
+            if argv[i] == "--tmpfs" and argv[i + 1] == "/tmp"
+        )
+        rebind_idx = next(
+            i for i in range(len(argv) - 2)
+            if argv[i] == "--ro-bind" and argv[i + 1] == real_venv
+        )
+        assert tmpfs_idx < rebind_idx
 
 
 def test_nothing_bound_back_contains_a_home(host):

@@ -320,26 +320,77 @@ def test_the_suites_stop_before_generating_without_the_image(monkeypatch):
 def test_gbench_never_imports_bfcl_eval_and_writes_nothing_next_to_it(tmp_path):
     """The parent process used to import bfcl_eval's eval_config (creating result/, score/ and
     .file_locks/ beside the package); now only the image imports bfcl_eval."""
-    code = ("import sys, json, os\n"
-            "from unittest import mock\n"
-            "from gbench.runners.eval_suites import bfcl, bfcl_live, bfcl_v4_agentic as AG\n"
-            "AG.check_bfcl_prerequisites = lambda url: (True, '', list(AG.AGENTIC_CATEGORIES))\n"
-            "AG._run_cli = lambda *a, **k: (0, '')\n"
-            "AG._parse_scores = lambda root, m, cats: {c: {'correct': 1, 'total': 2} for c in cats}\n"
-            "AG.run_bfcl_v4_agentic('m', 'http://x/v1', 1, eval_categories='memory_kv')\n"
-            "print(json.dumps(sorted(m for m in sys.modules if m.startswith('bfcl_eval'))))\n")
     import importlib.util
+
     spec = importlib.util.find_spec("bfcl_eval")
-    pkg_parent = Path(spec.origin).resolve().parents[1] if spec else None
-    before = {p.name for p in pkg_parent.iterdir()} if pkg_parent else set()
+    pkg_parent = (
+        str(Path(spec.origin).resolve().parents[1])
+        if spec and spec.origin
+        else ""
+    )
+    # Observe only this subprocess's own filesystem writes via an audit hook
+    # rather than snapshotting site-packages (which races with sibling xdist
+    # workers that intentionally import bfcl_eval in-process).
+    code = (
+        "import json, os, sys\n"
+        f"_root = {pkg_parent!r}\n"
+        "_cwd = os.getcwd()\n"
+        "_wflags = (os.O_WRONLY | os.O_RDWR | os.O_CREAT"
+        " | os.O_TRUNC | os.O_APPEND)\n"
+        "_writes = []\n"
+        "def _hook(event, args):\n"
+        "    if not _root:\n"
+        "        return\n"
+        "    if event == 'os.mkdir':\n"
+        "        raw = args[0]\n"
+        "    elif event == 'open':\n"
+        "        raw, mode, flags = args[0], args[1], args[2]\n"
+        "        is_w = (isinstance(mode, str)"
+        " and any(c in mode for c in 'wxa+'))"
+        " or (isinstance(flags, int) and bool(flags & _wflags))\n"
+        "        if not is_w:\n"
+        "            return\n"
+        "    else:\n"
+        "        return\n"
+        "    if isinstance(raw, (str, bytes, os.PathLike)):\n"
+        "        p = os.fsdecode(raw)\n"
+        "        if not os.path.isabs(p):\n"
+        "            p = os.path.join(_cwd, p)\n"
+        "        p = os.path.normpath(p)\n"
+        "        if (p == _root or p.startswith(_root + os.sep))"
+        " and '__pycache__' not in p.split(os.sep):\n"
+        "            _writes.append([event, p])\n"
+        "sys.addaudithook(_hook)\n"
+        "from gbench.runners.eval_suites import (\n"
+        "    bfcl, bfcl_live, bfcl_v4_agentic as AG,\n"
+        ")\n"
+        "AG.check_bfcl_prerequisites = (\n"
+        "    lambda url: (True, '', list(AG.AGENTIC_CATEGORIES))\n"
+        ")\n"
+        "AG._run_cli = lambda *a, **k: (0, '')\n"
+        "AG._parse_scores = lambda root, m, cats: (\n"
+        "    {c: {'correct': 1, 'total': 2} for c in cats}\n"
+        ")\n"
+        "AG.run_bfcl_v4_agentic(\n"
+        "    'm', 'http://x/v1', 1, eval_categories='memory_kv'\n"
+        ")\n"
+        "mods = sorted(m for m in sys.modules if m.startswith('bfcl_eval'))\n"
+        "print(json.dumps({'mods': mods, 'writes': _writes}))\n"
+    )
     env = {k: v for k, v in os.environ.items() if k != "BFCL_PROJECT_ROOT"}
     env["GBENCH_BFCL_PROJECT_ROOT"] = str(tmp_path / "bfcl")
-    out = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env, capture_output=True,
-                         text=True, timeout=300)
+    out = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
     assert out.returncode == 0, out.stderr[-2000:]
-    assert json.loads(out.stdout.strip().splitlines()[-1]) == []
-    if pkg_parent:
-        assert {p.name for p in pkg_parent.iterdir()} - before == set()
+    report = json.loads(out.stdout.strip().splitlines()[-1])
+    assert report["mods"] == []
+    assert report["writes"] == []
 
 
 # --------------------------------------------------------------------------- #
@@ -557,6 +608,7 @@ def _chat_handler(answer, log):
 
 
 @image
+@pytest.mark.real_docker
 def test_image_probe_holds_the_pinned_release():
     assert AG.image_problem() is None
     found = AG.run_in_image("t", "bfcl", "image_probe",
@@ -570,6 +622,7 @@ def test_image_probe_holds_the_pinned_release():
 
 
 @image
+@pytest.mark.real_docker
 def test_image_single_turn_checker_scores_as_eval_runner():
     doc = [{"name": "math.add", "description": "Add.", "parameters": {
         "type": "dict", "required": ["a"], "properties": {"a": {"type": "integer", "description": "A"}}}}]
@@ -591,6 +644,7 @@ def test_image_single_turn_checker_scores_as_eval_runner():
 
 
 @image
+@pytest.mark.real_docker
 def test_image_multi_turn_replays_the_ground_truth(tmp_path):
     items = AG.run_in_image("t", "bfcl", "load_multi_turn_entries",
                             {"categories": ["multi_turn_base", "multi_turn_miss_func"]}, timeout=900)
@@ -643,6 +697,7 @@ def test_image_multi_turn_replays_the_ground_truth(tmp_path):
 
 
 @image
+@pytest.mark.real_docker
 def test_image_agentic_memory_runs_end_to_end(tmp_path, monkeypatch):
     log = []
     srv, url = _server(_chat_handler(lambda req: {"role": "assistant", "content": "I do not know."},
@@ -662,6 +717,7 @@ def test_image_agentic_memory_runs_end_to_end(tmp_path, monkeypatch):
 
 
 @image
+@pytest.mark.real_docker
 def test_image_transport_error_reaches_the_model_without_the_key(tmp_path):
     """The pinned release's WebSearchAPI.search_engine_query served by Gemini grounding, with the
     grounding endpoint unreachable (the container has no network): the error the model would get

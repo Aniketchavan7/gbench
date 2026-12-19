@@ -3226,8 +3226,8 @@ def run_tab_schedule(schedule: Dict[str, Any], mode: str, model_name: str, base_
     down it logs and raises TabScheduleStopped (SystemExit 128 + the signal) whose record names
     the signal and every tab the stop halted (cut short or never started), so no halted tab goes
     missing from a result that looks complete and the run stops, as the serial run did."""
-    import concurrent.futures
     import contextvars
+    import queue
     import threading
 
     from ...utils import process_groups
@@ -3334,48 +3334,131 @@ def run_tab_schedule(schedule: Dict[str, Any], mode: str, model_name: str, base_
         ctx.run(swe_thread_cap.SUITE_CONTAINERS.set, int(schedule["concurrency"]))
         return ctx
 
-    with concurrent.futures.ThreadPoolExecutor(
-            max_workers=max(1, schedule["concurrent_lanes"]),
-            thread_name_prefix="swe-live-tab") as ex:
-        # submitted inside the try: a signal that arrives as soon as a tab runs is handled too
-        futures: List[concurrent.futures.Future] = []
-        interrupted: Optional[BaseException] = None
-        try:
+    # Use an explicit queue and Thread list instead of ThreadPoolExecutor:
+    # CPython's _adjust_thread_count() calls t.start() before adding t to
+    # self._threads, so a SIGTERM raising SystemExit in that window lets
+    # ex.shutdown(wait=True) return while the new worker is still running.
+    # Recording each Thread in `spawned` before t.start() guarantees `finally`
+    # joins every worker that was started.
+    work: "queue.Queue[Tuple[contextvars.Context, List[str]]]" = queue.Queue()
+    for lane in lanes:
+        work.put((_tab_context(), lane))
+    n_workers = min(len(lanes), max(1, int(schedule["concurrent_lanes"])))
+    spawned: List[threading.Thread] = []
+    starting: Optional[threading.Thread] = None
+    active_workers = 0
+    all_done = threading.Event()
+    if n_workers == 0:
+        all_done.set()
+
+    def _drain_work() -> None:
+        while True:
             try:
-                for lane in lanes:
-                    futures.append(ex.submit(_tab_context().run, _guarded, lane))
-                pending = set(futures)
-                handed = False
-                while pending:
-                    _, pending = concurrent.futures.wait(pending, timeout=TAB_STOP_POLL_S)
-                    stop = process_groups.stop_requested(caller)
-                    if stop:
-                        # Re-hand on every poll: a tab thread that took up a lane since then
-                        # (it sees `halt` and starts nothing) gets it too.
-                        _hand_stop(stop[0])
-                        if not handed:
-                            handed = True
-                            for f in futures:
-                                f.cancel()
-            except BaseException as e:
-                # The CLI's SIGTERM/SIGHUP handler (SystemExit) or Ctrl-C in this thread: start
-                # no further tab, hand the stop to the running ones; leaving the pool waits for
-                # them, and they end with their batches and remove their containers.
-                interrupted = e
-                stop = process_groups.stop_requested(caller)
-                if stop is None and isinstance(e, SystemExit) and isinstance(e.code, int) \
-                        and 128 < e.code < 128 + 65:
-                    stop = (e.code - 128, 0.0)
-                if stop:
-                    _hand_stop(stop[0])
-                halt.set()
-                for f in futures:
-                    f.cancel()
+                work.get_nowait()
+            except queue.Empty:
+                return
+
+    def _worker() -> None:
+        nonlocal active_workers
+        try:
+            while not halt.is_set():
+                try:
+                    ctx, lane = work.get_nowait()
+                except queue.Empty:
+                    return
+                try:
+                    ctx.run(_guarded, lane)
+                except BaseException:
+                    # _guarded already recorded the failure in `fatal` and set
+                    # `halt`; swallow here so threading.excepthook stays quiet.
+                    return
         finally:
-            ex.shutdown(wait=True)
-            for tid in used_threads:
-                # pool thread idents are reused by later threads: forget what was handed over
-                process_groups.clear_stop(tid)
+            with lock:
+                active_workers -= 1
+                if active_workers <= 0 and (work.empty() or halt.is_set()):
+                    all_done.set()
+
+    def _join_worker(thread: threading.Thread, was_starting: bool) -> None:
+        if was_starting and thread.ident is None:
+            # If a signal interrupted Thread.start() after the OS thread was
+            # created but before it published `ident`, give it a short window
+            # to finish bootstrapping so we still join it.
+            deadline = time.monotonic() + 0.2
+            while thread.ident is None and time.monotonic() < deadline:
+                time.sleep(0.005)
+        if thread.ident is None:
+            return
+        while True:
+            if stop_sig:
+                _hand_stop(stop_sig[0])
+            try:
+                thread.join(timeout=TAB_STOP_POLL_S)
+            except RuntimeError:
+                # `ident` is set just before Thread._started in CPython.
+                time.sleep(0.005)
+                continue
+            if not thread.is_alive():
+                return
+
+    interrupted: Optional[BaseException] = None
+    try:
+        try:
+            for idx in range(n_workers):
+                if halt.is_set():
+                    break
+                t = threading.Thread(
+                    target=_worker,
+                    name=f"swe-live-tab_{idx}",
+                    daemon=True,
+                )
+                with lock:
+                    active_workers += 1
+                    all_done.clear()
+                spawned.append(t)
+                starting = t
+                try:
+                    t.start()
+                except BaseException:
+                    # If the OS thread never launched, _worker's finally will
+                    # not run; the outer finally drains and joins safely.
+                    raise
+                starting = None
+            while not all_done.is_set():
+                all_done.wait(timeout=TAB_STOP_POLL_S)
+                stop = process_groups.stop_requested(caller)
+                if stop:
+                    # Re-hand on every poll: a tab thread that took up a lane
+                    # since then (it sees `halt` and starts nothing) gets it.
+                    _hand_stop(stop[0])
+                    _drain_work()
+        except BaseException as e:
+            # The CLI's SIGTERM/SIGHUP handler (SystemExit) or Ctrl-C in this
+            # thread: start no further tab, hand the stop to the running ones,
+            # and join every spawned worker in `finally` so they end with their
+            # batches and remove their containers.
+            interrupted = e
+            stop = process_groups.stop_requested(caller)
+            if (
+                stop is None
+                and isinstance(e, SystemExit)
+                and isinstance(e.code, int)
+                and 128 < e.code < 128 + 65
+            ):
+                stop = (e.code - 128, 0.0)
+            if stop:
+                _hand_stop(stop[0])
+            halt.set()
+            _drain_work()
+    finally:
+        halt.set()
+        _drain_work()
+        if stop_sig:
+            _hand_stop(stop_sig[0])
+        for t in spawned:
+            _join_worker(t, was_starting=(t is starting))
+        for tid in used_threads:
+            # Thread idents are reused by later threads: forget handed stops.
+            process_groups.clear_stop(tid)
     if not stop_sig:
         # a tab that saw the stop itself (the run's, _raise_if_stop_requested) and raised
         for e in fatal:

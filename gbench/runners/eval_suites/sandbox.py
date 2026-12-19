@@ -176,7 +176,21 @@ def wrap_argv(argv: Sequence[str], writable: Sequence[str] = (), network: bool =
     homes = masked_homes()
     for home in homes:
         cmd += ["--tmpfs", home]
+    # Rebind wanted paths inside emptied homes (including explicit `readable`
+    # paths), plus interpreter/venv/site-packages/cache paths strictly inside
+    # /tmp (never /tmp itself, and never arbitrary `readable` files under /tmp
+    # so callers that rely on --tmpfs /tmp hiding /tmp fixtures stay isolated).
+    # Keep `homes` separate for credential_paths while passing every rebound
+    # source in `shown` so credentials inside a rebound directory stay masked.
     binds = _home_binds(homes, readable)
+    tmp_root = os.path.realpath("/tmp")
+    if tmp_root != os.sep and tmp_root not in homes:
+        for pair in _home_binds([tmp_root], ()):
+            if pair not in binds and not any(
+                _under(h, pair[0]) for h in homes
+            ):
+                binds.append(pair)
+        binds.sort(key=lambda p: (p[1].count(os.sep), p[1]))
     for src, dest in binds:
         cmd += ["--ro-bind", src, dest]
     shown = [p for p in writable if p and os.path.isdir(p)]

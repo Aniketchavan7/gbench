@@ -195,7 +195,8 @@ def _no_real_metadata_probe(request, monkeypatch):
 
     if name != "test_container_guard.py":
         _reset()
-    if name not in _METADATA_GATE_TEST_FILES:
+    is_real_docker = request.node.get_closest_marker("real_docker") is not None
+    if name not in _METADATA_GATE_TEST_FILES and not is_real_docker:
         monkeypatch.setattr(swebench_common, "require_task_network_blocked",
                             lambda *a, **k: None)
         real_probe = container_guard._run_probe

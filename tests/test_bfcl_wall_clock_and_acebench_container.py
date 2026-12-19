@@ -512,7 +512,19 @@ def test_the_evaluator_runs_in_its_own_container_whatever_gbench_sandbox_says(mo
     assert argv[argv.index("--cap-drop") + 1] == "ALL"
     binds = [argv[i + 1] for i, a in enumerate(argv) if a in ("--ro-bind", "--bind")]
     assert "/" not in binds and "--proc" not in argv
-    assert not any(b == "/run" or b.startswith(("/run/", "/var", "/home", "/proc")) for b in binds)
+    interp_dirs = set(AB._interpreter_dirs())
+    home_dirs = {
+        os.path.realpath(os.path.expanduser("~")),
+        os.path.abspath(os.path.expanduser("~")),
+    }
+    for b in binds:
+        assert b not in ("/run", "/var", "/home", "/proc")
+        assert b not in home_dirs and os.path.realpath(b) not in home_dirs
+        assert not b.startswith(("/run/", "/var/run", "/proc"))
+        if b.startswith(("/var/", "/home/")):
+            assert b in interp_dirs, (
+                f"unexpected bind under /var or /home: {b}"
+            )
     assert argv[-4:-1] == [sys.executable, "-I", "-c"]
 
 
@@ -739,6 +751,7 @@ def _slow_server(delay):
 
 
 @image
+@pytest.mark.real_docker
 def test_image_a_stopped_multi_turn_part_keeps_its_finished_entries(monkeypatch):
     monkeypatch.setenv("GBENCH_BFCL_TIMEOUT_S", "40")
     srv, url = _slow_server(3)
@@ -755,6 +768,7 @@ def test_image_a_stopped_multi_turn_part_keeps_its_finished_entries(monkeypatch)
 
 
 @image
+@pytest.mark.real_docker
 def test_image_a_stopped_generate_still_produces_a_result(tmp_path, monkeypatch):
     monkeypatch.setenv("GBENCH_BFCL_TIMEOUT_S", "45")
     monkeypatch.setenv("GBENCH_BFCL_PROJECT_ROOT", str(tmp_path / "bfcl"))

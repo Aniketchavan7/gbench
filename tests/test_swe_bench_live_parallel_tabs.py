@@ -467,6 +467,68 @@ def test_a_signal_as_soon_as_the_first_tab_starts_still_names_every_tab(monkeypa
         assert sorted(rec["tabs_stopped"] + rec["tabs_completed"]) == sorted(tabs)
 
 
+def test_a_signal_during_worker_start_still_joins_the_spawned_worker(
+    monkeypatch,
+):
+    """Regression: if SIGTERM raises SystemExit right as Thread.start() returns
+    (the window before CPython's ThreadPoolExecutor adds the thread to
+    _threads), run_tab_schedule still joins that worker before exiting."""
+    import signal
+
+    from gbench.utils import process_groups
+
+    monkeypatch.setattr(LV, "TAB_STOP_POLL_S", 0.02)
+    monkeypatch.setattr(LV, "_raise_if_stop_requested", lambda where: None)
+    second_entered = threading.Event()
+    release = threading.Event()
+    finished = []
+    finished_lock = threading.Lock()
+    worker_threads = []
+
+    def _fake_run(setting, mode, model, url, workers, kw):
+        if threading.current_thread().name == "swe-live-tab_1":
+            second_entered.set()
+        release.wait(timeout=10)
+        time.sleep(0.05)
+        with finished_lock:
+            finished.append(setting)
+        return {"status": "success", "accuracy": 0.0}
+
+    monkeypatch.setattr(LV, "_run_setting", _fake_run)
+    orig_start = threading.Thread.start
+    orig_request_stop = process_groups.request_stop
+
+    def _track_stop(signum, thread=None):
+        orig_request_stop(signum, thread=thread)
+        if thread is not None:
+            release.set()
+
+    def _interrupting_start(self):
+        orig_start(self)
+        if self.name.startswith("swe-live-tab_"):
+            worker_threads.append(self)
+        if self.name == "swe-live-tab_1":
+            assert second_entered.wait(timeout=10)
+            raise SystemExit(128 + signal.SIGTERM)
+
+    monkeypatch.setattr(process_groups, "request_stop", _track_stop)
+    monkeypatch.setattr(threading.Thread, "start", _interrupting_start)
+    sched = LV.tab_schedule(
+        ["lite", "ccpp"], {"lite": 1, "ccpp": 1}, 2
+    )
+    process_groups.clear_stop()
+    try:
+        with pytest.raises(LV.TabScheduleStopped) as exc:
+            LV.run_tab_schedule(
+                sched, SA.AGENTIC, "m", "http://h/v1", {}, None, {}
+            )
+    finally:
+        release.set()
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert all(not t.is_alive() for t in worker_threads)
+    assert "ccpp" in finished
+
+
 def test_tab_stop_record_lists_every_tab_once_in_schedule_order():
     rec = LV.tab_stop_record(1, ["lite", "full", "verified", "go"], ["lite", "go"], ["go"])
     assert rec["tabs_completed"] == ["lite"] and rec["tabs_cut_short"] == ["go"]

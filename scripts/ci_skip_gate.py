@@ -46,6 +46,7 @@ else:                                                                     # prag
 #: Distributions whose import name is not their normalized project name.
 IMPORT_NAMES: Dict[str, List[str]] = {
     "bfcl-eval": ["bfcl_eval"],
+    "google-cloud-storage": ["google.cloud.storage"],
     "google-genai": ["google.genai"],
     "mini-swe-agent": ["minisweagent"],
     "python-docx": ["docx"],

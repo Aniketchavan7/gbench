@@ -57,9 +57,12 @@ def test_build_messages_keeps_consecutive_same_role_turns_apart():
 
 
 @needs_checkout
+@pytest.mark.real_docker
 def test_l1_execution_scores_gold_and_rejects_garbage():
     """Feeding the GOLD call reproduces the gold result via real backend execution -> mostly
     correct (some APIs have strict checks, canonically counted wrong); garbage -> wrong."""
+    pytest.importorskip("rouge")
+    pytest.importorskip("rank_bm25")
     d = A._checkout_dir()
     api_traces, resp_trace = [], None
     with A._in_checkout(d):

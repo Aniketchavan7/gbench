@@ -172,7 +172,12 @@ def test_session_state_persists_across_heredoc_commands(runtimes, monkeypatch, t
 def test_a_background_job_then_a_command(runtimes, monkeypatch, tmp_path):
     """`a &` then `b` on the next line: the stock join made it `a & ; b`, a syntax error."""
     stock, patched = runtimes
-    command = f"(sleep 0.2; echo bg > {tmp_path}/bg.txt) &\necho started"
+    gate = tmp_path / "go"
+    bg_out = tmp_path / "bg.txt"
+    command = (
+        f"(while [ ! -f {gate} ]; do sleep 0.05; done; "
+        f"echo bg > {bg_out}) &\necho started"
+    )
     obs, _ = _run(_session(stock, monkeypatch, tmp_path), command)
     assert "syntax error" in obs.output and obs.exit_code == 2
     assert patched._join_bash_commands(["sleep 1 &", "echo x"]) == "sleep 1 & echo x"
@@ -181,7 +186,12 @@ def test_a_background_job_then_a_command(runtimes, monkeypatch, tmp_path):
     s = _session(patched, monkeypatch, tmp_path)
     obs, _ = _run(s, command)
     assert obs.exit_code == 0 and obs.output.strip().endswith("started")
-    obs, _ = _run(s, f"sleep 0.5; cat {tmp_path}/bg.txt")
+    gate.write_text("1", encoding="utf-8")
+    obs, _ = _run(
+        s,
+        f"for _ in $(seq 1 100); do [ -s {bg_out} ] && break; "
+        f"sleep 0.05; done; cat {bg_out}",
+    )
     assert obs.output.strip().endswith("bg")
 
 
