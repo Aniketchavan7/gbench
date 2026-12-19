@@ -652,6 +652,7 @@ def run_spider2(
     # gbench runs ONLY the offline local* (SQLite) subset of Spider2-lite (the BigQuery + Snowflake
     # instances need live cloud accounts and are excluded), so the number is NEVER comparable to the
     # published Spider2-lite leaderboard, which is over the full set. Record that unconditionally.
+    result["metric"] = "execution_accuracy"
     result["leaderboard_comparable"] = False
     result["leaderboard_comparable_reason"] = (
         "SQLite-only subset of Spider2-lite (BigQuery + Snowflake instances excluded); not the "

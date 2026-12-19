@@ -351,6 +351,7 @@ def aggregate_records(
         "effective_n": scored,
         "correct_answers": resolved_count,
         "accuracy": accuracy,
+        "metric": "resolved_rate",
         "mean_test_pass_rate": mean_test_pass,
         "headline_metrics": {
             "resolved_rate": accuracy,

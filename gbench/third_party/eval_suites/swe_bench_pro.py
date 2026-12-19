@@ -906,6 +906,7 @@ def _run_v2(model_name: str, base_url: str, concurrency: int, enable_thinking: b
         "mode": swe_agentic.AGENTIC,
         "mode_source": swe_agentic.resolve_mode("swe_bench_pro")[1],
         "scoring_mode": "execution",
+        "metric": "resolved_rate",
         "temperature": temperature,
         "temperature_source": temperature_source,
         "max_output_tokens_per_turn": run_max_tokens,

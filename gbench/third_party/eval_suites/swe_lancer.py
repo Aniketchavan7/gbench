@@ -799,6 +799,7 @@ def run_swe_lancer(
     result: Dict[str, Any] = {
         "benchmark_type": "eval", "eval_name": "swe_lancer", "model_name": model_name,
         "thinking": enable_thinking, "mode": "agentic", "scoring_mode": "execution",
+        "metric": "pass@1",
         "temperature": temperature, "temperature_source": temperature_source,
         "official_sampling": {**OFFICIAL_SAMPLING.record(temperature, temperature_source),
                               **budget.record()},

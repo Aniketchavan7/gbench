@@ -385,17 +385,93 @@ def _metric_polarity_label(result: dict, cstats: Optional[dict] = None) -> str:
     return "accuracy_pct (higher=better)"
 
 
-def _eval_reason_text(result: dict) -> str:
-    """Single-line reason for failed, withheld, or completed_with_errors eval rows."""
-    for key in ("error", "skip_reason", "accuracy_withheld_reason", "status_reason"):
+def _eval_reason_text(
+    result: dict, *, max_len: Optional[int] = None
+) -> str:
+    """Single-line reason for failed, withheld, or partial eval rows.
+
+    Args:
+        result: Eval result dictionary.
+        max_len: Optional character cap (used by console display). When None,
+            the full single-line reason is returned so CSV exports are never
+            truncated mid-word.
+    """
+    text = ""
+    for key in (
+        "error",
+        "skip_reason",
+        "accuracy_withheld_reason",
+        "status_reason",
+    ):
         val = result.get(key)
         if val:
-            return " ".join(str(val).split())[:300]
-    if result.get("status") == "completed_with_errors":
+            text = " ".join(str(val).split())
+            break
+    if not text and result.get("status") == "completed_with_errors":
         val = result.get("leaderboard_comparable_reason")
         if val:
-            return " ".join(str(val).split())[:300]
-    return ""
+            text = " ".join(str(val).split())
+    if max_len is not None and len(text) > max_len:
+        return text[:max_len]
+    return text
+
+
+def _errored_missing_categories(
+    result: dict, cat_acc: dict
+) -> List[Tuple[str, int, str, str]]:
+    """Return (category, count, status, reason) for 0-scored error categories.
+
+    Only categories absent from ``cat_acc`` whose every trace was excluded from
+    scoring (or failed with a harness/infra error) are returned, so suites
+    whose ``category_accuracy`` uses different keys than ``sample_traces`` do
+    not get duplicate rows.
+    """
+    traces = result.get("sample_traces")
+    if not isinstance(traces, list) or not traces:
+        return []
+    grouped: Dict[str, List[dict]] = {}
+    for tr in traces:
+        if not isinstance(tr, dict):
+            continue
+        cat = tr.get("category")
+        if not isinstance(cat, str) or not cat or cat in cat_acc:
+            continue
+        grouped.setdefault(cat, []).append(tr)
+    out: List[Tuple[str, int, str, str]] = []
+    for cat in sorted(grouped):
+        items = grouped[cat]
+        all_excluded = all(
+            bool(t.get("scoring_excluded"))
+            or bool(t.get("agent_infra_error"))
+            or str(t.get("status") or "").upper()
+            in ("HARNESS_ERROR", "ERROR", "INFRA_REQUIRED")
+            for t in items
+        )
+        if not all_excluded:
+            continue
+        is_infra = all(
+            str(t.get("status") or "").upper() == "INFRA_REQUIRED"
+            for t in items
+        )
+        reason = ""
+        for t in items:
+            raw = (
+                t.get("agent_error")
+                or t.get("harness_error_reason")
+                or t.get("harness_error")
+                or t.get("error")
+                or t.get("status")
+            )
+            if raw:
+                reason = " ".join(str(raw).split())
+                break
+        out.append((
+            cat,
+            len(items),
+            "infra_required" if is_infra else "error",
+            reason,
+        ))
+    return out
 
 
 def _category_effective_n(result: dict, category, ctot):
@@ -564,8 +640,37 @@ def _save_eval_summary_csv(
                     "Accuracy (%)": cacc,
                     "Metric": _metric_polarity_label(r, cstats),
                     "Headline Metrics": "",
-                    "Status": status,
-                    "Reason": "",
+                    "Status": (
+                        cstats.get("status") or status
+                        if isinstance(cstats, dict)
+                        else status
+                    ),
+                    "Reason": (
+                        " ".join(str(cstats.get("error") or "").split())
+                        if isinstance(cstats, dict)
+                        else ""
+                    ),
+                    "Duration (s)": "",
+                })
+            for ecat, ecount, estatus, ereason in _errored_missing_categories(
+                r, cat_acc
+            ):
+                rows.append({
+                    "Pillar": pillar,
+                    "Model": model,
+                    "Format": fmt,
+                    "Eval Suite": eval_name.upper(),
+                    "Subcategory": ecat,
+                    "Thinking": thinking,
+                    "Questions": ecount,
+                    "Attempts": attempts_col,
+                    "Effective N": 0,
+                    "Correct": "-",
+                    "Accuracy (%)": "-",
+                    "Metric": metric_col,
+                    "Headline Metrics": "",
+                    "Status": estatus,
+                    "Reason": ereason,
                     "Duration (s)": "",
                 })
         else:
@@ -697,9 +802,11 @@ raised, an unreachable endpoint): not a verdict on the model.
         "--personal",
         action="store_true",
         help="Personal-device mode: 'what will this model do on my machine'. "
-             "Single-stream, text-only, serving-only, few samples, full decode; "
-             "reports peak decode tok/s + TTFT. Use with --remote-endpoint (e.g. "
-             "Ollama). Incompatible with --campaign.",
+             "Single-stream, serving-only, few samples, full decode (text, "
+             "plus probe-gated multimodal at 1 image/request on "
+             "vision-capable models); reports peak decode tok/s + TTFT. Use "
+             "with --remote-endpoint (e.g. Ollama). Incompatible with "
+             "--campaign.",
     )
     bench_group.add_argument(
         "--serving-only",
@@ -2022,7 +2129,10 @@ def _handle_list(args) -> int:
         if show("evals"):
             from .runners.eval_suites import suite_requires_tool_calling
             from .runners.eval_suites.canonical_sync import canonical_sync_for
-            print(f"\nBuilt-in eval suites ({len(SUITES)}):\n")
+            n_custom = 1 if "custom_jsonl" in SUITES else 0
+            n_builtin = len(SUITES) - n_custom
+            suffix = " + 1 custom_jsonl" if n_custom else ""
+            print(f"\nBuilt-in eval suites ({n_builtin}{suffix}):\n")
             print("  columns: suite, provenance (the date it was last reconciled with its "
                   "upstream; pinned = a pinned revision or checksum, date-only otherwise; "
                   "details: --eval-provenance), [tools] = sends native tools (a local run needs "
@@ -2340,6 +2450,28 @@ def _pillar_failure(benchmark_type: str, model, fmt, error: Any,
         rec["campaign"] = campaign
     rec.update(extra)
     return rec
+
+
+def _is_failed_configuration(result: Dict[str, Any]) -> bool:
+    """Return True when a configuration counts as failed (matches exit code).
+
+    Covers explicit ``failed`` records plus completed verdict records that
+    cause ``run_exit_code`` to return non-zero: Golden Set failed/error,
+    SpecDec ``golden_verification.status`` in ``("failed", "error")``, and
+    Quality runs with a withheld (``None``) ``pass_rate``.
+    """
+    if result.get("failed", False):
+        return True
+    btype = result.get("benchmark_type")
+    if btype == "golden" and result.get("status") in ("failed", "error"):
+        return True
+    if btype == "specdec":
+        gv = result.get("golden_verification")
+        if isinstance(gv, dict) and gv.get("status") in ("failed", "error"):
+            return True
+    if btype == "quality" and result.get("pass_rate") is None:
+        return True
+    return False
 
 
 def run_exit_code(all_results: List[Dict[str, Any]]) -> int:
@@ -3035,7 +3167,16 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
         logger.info(f"  Dataset: {config.specdec_dataset} (concurrencies={_sd_cs})")
         logger.info(f"  Draft lengths: {_sd_dls}, verify_golden={config.specdec_verify_golden}")
     else:
-        logger.info(f"  Iterations: {config.num_iterations} (+{config.warmup_iterations} warmup)")
+        if getattr(args, "throughput_only", False):
+            logger.info(
+                f"  Iterations: {config.num_iterations} "
+                "(no warmup: fresh offline engine per iteration)"
+            )
+        else:
+            logger.info(
+                f"  Iterations: {config.num_iterations} "
+                f"(+{config.warmup_iterations} warmup)"
+            )
         logger.info(f"  Batch sizes: {config.batch_sizes}")
         logger.info(f"  Input/Output lengths: {config.input_lengths}/{config.output_lengths}")
         # The serving sample count is NOT config.num_prompts (dead for serving) -
@@ -3999,9 +4140,16 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     print("BENCHMARK RESULTS SUMMARY".center(80))
     print("="*80 + "\n")
 
-    # Separate successful and failed results
+    # Separate completed records from hard-failed records for table grouping
+    # and summary.json["models"] (so completed non-passing verdict records such
+    # as Golden Set failures stay visible); count failed_configurations
+    # with _is_failed_configuration() to match run_exit_code().
     successful_results = [r for r in results if not r.get('failed', False)]
     failed_results = [r for r in results if r.get('failed', False)]
+    verdict_failed_count = sum(
+        1 for r in results if _is_failed_configuration(r)
+    )
+    verdict_passed_count = len(results) - verdict_failed_count
 
     # Group results by benchmark type (text and multimodal separately)
     serving_results = [r for r in successful_results if r.get('benchmark_type') == 'serving']
@@ -4106,13 +4254,31 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     serv_fail = ([(x, 'text') for x in serving_failures]
                  + [(x, 'MM') for x in serving_mm_failures])
     if serv_all or serv_fail:
-        print("SERVING - single-stream latency, batch=1 (one request at a time; latency IS the metric)")
-        print("-" * 102)
+        _serv_batches = {
+            r.get("batch_size", 1)
+            for r, _m in (serv_all + serv_fail)
+            if r.get("batch_size") is not None
+        }
+        _show_batch = any(b != 1 for b in _serv_batches)
+        _serv_width = 109 if _show_batch else 102
+        if _show_batch:
+            print(
+                "SERVING - request latency by batch size "
+                "(latency IS the metric)"
+            )
+        else:
+            print(
+                "SERVING - single-stream latency, batch=1 "
+                "(one request at a time; latency IS the metric)"
+            )
+        print("-" * _serv_width)
+        _b_hdr = f"{'Batch':<6} " if _show_batch else ""
         print(
-            f"{'Model':<20} {'Campaign':<14} {'Mode':<5} {'Input':<8} "
-            f"{'TTFT p50(ms)':<12} {'TPOT p50(ms)':<12} {'ITL p50(ms)':<11} {'Status'}"
+            f"{'Model':<20} {'Campaign':<14} {'Mode':<5} {_b_hdr}{'Input':<8} "
+            f"{'TTFT p50(ms)':<12} {'TPOT p50(ms)':<12} "
+            f"{'ITL p50(ms)':<11} {'Status'}"
         )
-        print("-" * 102)
+        print("-" * _serv_width)
         def _fmt1(v): return f"{v:.1f}" if isinstance(v, (int, float)) else str(v)
         has_mm_serv = False
         for r, mode in serv_all:
@@ -4128,11 +4294,24 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             ok = (r['repeatability_valid'] if 'repeatability_valid' in r
                   else r.get('request_throughput_repeatability_valid', True))
             ok_s = 'n/a' if ok is None else ('OK' if ok else 'FAIL')     # n/a: 1 iteration
-            print(f"{model:<20} {camp:<14} {mode:<5} {inp_s:<8} {_fmt1(_p50(r,'ttft')):<12} "
-                  f"{_fmt1(_p50(r,'tpot')):<12} {_fmt1(_p50(r,'itl')):<11} {ok_s}")
+            _b_col = (
+                f"{str(r.get('batch_size', 1)):<6} " if _show_batch else ""
+            )
+            print(
+                f"{model:<20} {camp:<14} {mode:<5} {_b_col}{inp_s:<8} "
+                f"{_fmt1(_p50(r,'ttft')):<12} {_fmt1(_p50(r,'tpot')):<12} "
+                f"{_fmt1(_p50(r,'itl')):<11} {ok_s}"
+            )
         for r, mode in serv_fail:
-            model = r.get('model', 'N/A')[:20]; camp = str(r.get('campaign', '-'))[:14]
-            print(f"{model:<20} {camp:<14} {mode:<5} {'-':<8} {'FAILED':<12} {'-':<12} {'-':<11} FAIL")
+            model = r.get('model', 'N/A')[:20]
+            camp = str(r.get('campaign', '-'))[:14]
+            _b_col = (
+                f"{str(r.get('batch_size', '-')):<6} " if _show_batch else ""
+            )
+            print(
+                f"{model:<20} {camp:<14} {mode:<5} {_b_col}{'-':<8} "
+                f"{'FAILED':<12} {'-':<12} {'-':<11} FAIL"
+            )
         print("  note: pooled across iterations, shown as P50 (median). batch=1 = single-stream,")
         print("        so P99~P50 (no queueing) - use --batch-sizes for tail-under-load latency.")
         print("        TPOT = per token (server token count); ITL = gap between streamed chunks")
@@ -4489,6 +4668,7 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                 print("-" * table_width)
                 p_tot = 0
                 p_corr = 0
+                p_included = 0
 
                 for r in p_res:
                     model = r.get('model_short', r.get('model_name', 'N/A'))[:18]
@@ -4502,9 +4682,10 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                     if correct != "-":
                         p_tot += _subtotal_denominator(r, total_q, correct)
                         p_corr += correct
+                        p_included += 1
                     print(f"{model:<18} {fmt:<16} {suite:<36} {thinking:<10} {_questions_cell(r, total_q):>9} {correct:>9} {_score_cell(acc, r)}")
                     if r.get("status") == "completed_with_errors":
-                        err_reason = _eval_reason_text(r)
+                        err_reason = _eval_reason_text(r, max_len=300)
                         note = f" ({err_reason[:160]})" if err_reason else ""
                         print(f"  - status: completed_with_errors{note}")
                     if _headline_metrics_text(r):
@@ -4515,6 +4696,25 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                         print(f"  - WARNING: low diversity (effective n={eff_n} / {total_q} questions)")
 
                     cat_acc = r.get("category_accuracy", {})
+                    if isinstance(cat_acc, dict) and len(cat_acc) > 1:
+                        cat_sum = sum(
+                            int(cs.get("total") or 0)
+                            for cs in cat_acc.values()
+                            if isinstance(cs, dict)
+                        )
+                        if (
+                            isinstance(total_q, int)
+                            and total_q > 0
+                            and cat_sum > total_q
+                        ):
+                            hs = r.get("headline_setting")
+                            hs_txt = f" '{hs}'" if hs else ""
+                            print(
+                                "  - note: Questions/subtotal reflect "
+                                f"headline setting{hs_txt} only "
+                                f"({total_q} of {cat_sum} across "
+                                f"{len(cat_acc)} settings)"
+                            )
                     if 1 < len(cat_acc) <= 25:
                         for cat, cstats in sorted(cat_acc.items()):
                             cat_label = f"  - {cat}"[:label_width]
@@ -4531,7 +4731,17 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
 
                 if p_tot > 0:
                     p_acc = (p_corr / p_tot * 100.0)
-                    print(f"{'  - Pillar Subtotal':<{label_width}} {p_tot:>9} {p_corr:>9} {p_acc:>9.2f}%")
+                    p_total_suites = len(p_res) + len(p_fails)
+                    sub_label = (
+                        f"  - Pillar Subtotal "
+                        f"({p_included}/{p_total_suites} suites)"
+                        if p_included < p_total_suites
+                        else "  - Pillar Subtotal"
+                    )
+                    print(
+                        f"{sub_label:<{label_width}} "
+                        f"{p_tot:>9} {p_corr:>9} {p_acc:>9.2f}%"
+                    )
                     builtin_tot += p_tot
                     builtin_corr += p_corr
 
@@ -4843,8 +5053,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             "timestamp": lm.timestamp,
             "results_dir": str(lm.results_dir.absolute()),
             "total_configurations": len(results),
-            "successful_configurations": len(successful_results),
-            "failed_configurations": len(failed_results),
+            "successful_configurations": verdict_passed_count,
+            "failed_configurations": verdict_failed_count,
             "models": [_summary_record(r) for r in successful_results],
             "failures": [_summary_record(r) for r in failed_results],
         }
@@ -4891,8 +5101,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     print("="*80)
     
     total_configs = len(results)
-    num_failed = len(failed_results)
-    num_passed = len(successful_results)
+    num_failed = verdict_failed_count
+    num_passed = verdict_passed_count
     
     print(f"\nTotal Configurations: {total_configs}")
     print(f"Successful: {num_passed}")

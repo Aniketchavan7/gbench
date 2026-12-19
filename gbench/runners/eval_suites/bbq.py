@@ -168,4 +168,14 @@ def run_bbq(
     )
     result["eval_limit_plan"] = eval_plan
     result["metric"] = "accuracy: deterministic multiple-choice accuracy (%) across 11 BBQ bias categories"
+    from .base import add_comparability_reason, get_run_knob
+
+    result.setdefault("leaderboard_comparable", True)
+    if limit:
+        add_comparability_reason(result, f"subset run (--eval-limit {limit})")
+    shard = kwargs.get("shard") or get_run_knob("shard")
+    if shard:
+        add_comparability_reason(result, f"sharded run (--shard {shard})")
+    if result.get("status") != "success":
+        add_comparability_reason(result, f"status={result.get('status')}")
     return result

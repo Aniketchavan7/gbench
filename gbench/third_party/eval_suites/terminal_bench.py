@@ -2482,6 +2482,7 @@ def run_terminal_bench(
             "attempts": attempts_report(sample_traces, attempts_requested, n_trials,
                                         trials_source),
             "accuracy": round(accuracy, 2),
+            "metric": "resolved_rate",
             "category_accuracy": category_accuracy(sample_traces),
             "sample_traces": sample_traces,
             "turn_budget": budget_report,

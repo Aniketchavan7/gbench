@@ -473,6 +473,7 @@ def run_putnam(
         max_output_tokens=kwargs.get("max_output_tokens", 8192),
     )
     result["eval_limit_plan"] = limit_plan
+    result["metric"] = "accuracy"
     traces = result.get("sample_traces") or []
     # gbench runs the INFORMAL PutnamBench track (answer match + answer grader + Gemini proof
     # judge). That is a gbench protocol, not PutnamBench's canonical metric (formal Lean 4 proof

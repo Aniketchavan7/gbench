@@ -286,6 +286,7 @@ def run_multilingual_mmlu(
         official_sampling=SIMPLE_EVALS_SAMPLING,   # per mode, cap included (token-limit policy)
     )
     result["eval_limit_plan"] = eval_plan
+    result["metric"] = "accuracy"
     # 14 languages x the 14,042-question MMLU test set.
     return _flag_comparability(result, kwargs.get("limit"), len(samples),
                                len(MMMLU_CONFIGS) * 14042, thinking=enable_thinking)

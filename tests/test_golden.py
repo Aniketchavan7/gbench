@@ -1783,7 +1783,7 @@ def test_footer_contradicts_nothing(mock_config, capsys, status, expect_note):
     out = capsys.readouterr().out
     if expect_note:
         assert "All 1 configurations passed" not in out
-        assert "non-passing verdicts or errors" in out
+        assert "0 passed, 1 failed" in out
         assert "Golden Set did not pass" in out
     else:
         assert "All 1 configurations passed" in out

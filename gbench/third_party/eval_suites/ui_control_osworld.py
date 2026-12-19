@@ -642,6 +642,16 @@ def run_ui_control_osworld(
         **({"accuracy_withheld_reason": status_reason} if rate is None else {}),
         "success_rate": round(rate, 4) if rate is not None else None,
         "success_rate_missing_as_zero": scored["success_rate_missing_as_zero"],
+        "total_questions": n_selected,
+        "correct_answers": (
+            (
+                int(round(rate * n_scored))
+                if abs(rate * n_scored - round(rate * n_scored)) < 1e-9
+                else round(rate * n_scored, 4)
+            )
+            if rate is not None and n_scored > 0
+            else 0
+        ),
         "effective_n": n_scored,
         "scoring_excluded": n_missing + n_endpoint_failed,
         "per_domain": scored.get("per_domain"),
@@ -822,6 +832,16 @@ def merge_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:
         "per_domain": dict(sorted(per_domain.items())),
         "n_selected": len(traces), "n_scored": len(scored), "n_missing": n_missing,
         "n_endpoint_failed": n_endpoint_failed,
+        "total_questions": len(traces),
+        "correct_answers": (
+            (
+                int(round(rate * len(scored)))
+                if abs(rate * len(scored) - round(rate * len(scored))) < 1e-9
+                else round(rate * len(scored), 4)
+            )
+            if rate is not None and scored
+            else 0
+        ),
         "effective_n": len(scored), "scoring_excluded": n_missing + n_endpoint_failed,
         "run_dirs": [r.get("run_dir") for r in results if r.get("run_dir")],
         # each shard's own selection (its manifest count, limit and draw)

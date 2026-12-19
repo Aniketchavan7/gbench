@@ -923,7 +923,26 @@ def run_pool(plan: Plan, base_argv: Any, root: Path, opts: PoolOptions, *,
                     _scan(c, now, opts)
             if running:
                 sleep(opts.poll_s)
-    leftovers = sorted(container_names() - baseline) if opts.reap_containers else []
+    leftovers: List[str] = []
+    if opts.reap_containers:
+        created = container_names() - baseline
+        if created:
+            # Scope the leftover warning to containers attributable to this
+            # pool's started children (same ownership rules as _reap) so
+            # unrelated concurrent runs on the host do not trigger noise.
+            owned: Set[str] = set()
+            for c in done:
+                if c.extra.get("not_started"):
+                    continue
+                new_for_child = created - c.containers_before
+                owned |= c.docker_names & created
+                owned |= attribute_names(new_for_child, c.suite, plan.order)
+                if c.scratch_dirs:
+                    mounted, _ = containers_mounting(
+                        new_for_child - owned, c.scratch_dirs
+                    )
+                    owned |= mounted
+            leftovers = sorted(owned)
     if leftovers:
         # not removed: a container another run started meanwhile looks the same from here
         logger.warning("[pool] %d container(s) created while the pool ran are still present: "

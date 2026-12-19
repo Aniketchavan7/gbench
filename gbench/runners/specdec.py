@@ -1514,6 +1514,16 @@ class SpecDecBenchmarkRunner:
                         golden_res = GoldenBenchmarkRunner(self.config).run(model_config)
                         golden_verification = {
                             "status": golden_res.get("status"),
+                            # Aligned with golden.py summary keys; legacy
+                            # aliases are kept for backwards compatibility.
+                            "passed_cases": golden_res.get("passed_cases"),
+                            "applicable_tasks": golden_res.get(
+                                "applicable_tasks"
+                            ),
+                            "failed_cases": golden_res.get("failed_cases"),
+                            "accuracy_percent": golden_res.get(
+                                "accuracy_percent"
+                            ),
                             "passed": golden_res.get("passed_cases"),
                             "total": golden_res.get("applicable_tasks"),
                             "total_tasks": golden_res.get("total_tasks"),
@@ -1530,8 +1540,19 @@ class SpecDecBenchmarkRunner:
 
         primary = sweep_runs[0]
         prov = self._provenance(model_config, algorithm, serving_format=serving_format)
+        gv_status = (
+            golden_verification.get("status")
+            if isinstance(golden_verification, dict)
+            else None
+        )
+        run_status = (
+            "error"
+            if gv_status == "error"
+            else ("failed" if gv_status == "failed" else "success")
+        )
         result: Dict[str, Any] = {
             "benchmark_type": "specdec",
+            "status": run_status,
             "model": model_config.name,
             "served_model_id": last_served_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
