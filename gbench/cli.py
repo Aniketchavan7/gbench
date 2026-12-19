@@ -2679,8 +2679,9 @@ def main(argv: Optional[list[str]] = None):
 
     # Resolve predefined mode-specific max output tokens when omitted on eval runs:
     # 32768 for --thinking, 16384 for --no-thinking (explicit --max-output-tokens always wins).
+    _mot_explicit = getattr(args, "max_output_tokens", None) is not None
     if (evals_selected or getattr(args, "evals_only", False)) \
-            and getattr(args, "max_output_tokens", None) is None:
+            and not _mot_explicit:
         from .runners.eval_suites.base import default_max_output_tokens
         args.max_output_tokens = default_max_output_tokens(
             bool(getattr(args, "eval_thinking", False))
@@ -2693,8 +2694,30 @@ def main(argv: Optional[list[str]] = None):
     if _mml is not None and _mml <= 0 and _mml != -1:
         parser.error("--max-model-len must be a positive number of tokens, or -1 to let vLLM "
                      "fit the context window to GPU memory.")
+    _logprob_only_default = False
+    if (
+        (evals_selected or getattr(args, "evals_only", False))
+        and not _mot_explicit
+        and _mml
+        and _mml > 0
+        and not remote
+    ):
+        from .smoke import LOGPROB_SUITES
+
+        _logprob_all = LOGPROB_SUITES | {
+            "arc_challenge", "arc_easy", "boolq", "hellaswag", "piqa",
+            "winogrande", "wikitext", "paloma", "long_context_ppl",
+        }
+        _cand = _expand_selected_suites(
+            evals_selected or ["all"],
+            getattr(args, "eval_plugins_dir", None),
+        )
+        _logprob_only_default = bool(_cand) and all(
+            s in _logprob_all for s in _cand
+        )
     if ((evals_selected or getattr(args, "evals_only", False)) and _mml and _mml > 0
             and not remote
+            and not _logprob_only_default
             and (getattr(args, "max_output_tokens", None) or 0) > _mml - 256):
         parser.error(
             f"--max-output-tokens {args.max_output_tokens} does not fit --max-model-len {_mml}: "

@@ -37,6 +37,7 @@ from gbench.cli import (
     _expand_selected_suites,
     _flag_range_errors,
     _golden_tasks_send_tools,
+    _split_golden_tasks,
     create_parser,
 )
 from gbench.core import config as gbench_config
@@ -75,8 +76,9 @@ from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
 _N_SHOT_SUITES = frozenset({
-    "mmlu", "mmlu_pro", "gsm8k", "gsm8k_base", "hellaswag", "arc_challenge", "arc_easy",
-    "winogrande", "piqa", "boolq", "triviaqa", "nq_open", "bbh", "all", "pt",
+    "mmlu", "mmlu_pro", "gsm8k", "gsm8k_base", "hellaswag", "arc_challenge",
+    "arc_easy", "winogrande", "piqa", "boolq", "triviaqa", "nq_open", "bbh",
+    "all", "pt",
 })
 
 
@@ -235,11 +237,13 @@ def _safe_hostname() -> str:
     return "unknown"
 
 
-def hardware_snapshot() -> Dict[str, Any]:
+def hardware_snapshot(
+    models: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """Inspect local hardware and GPU inventory via gbench.utils.calibrate."""
     hw = gbench_calibrate.detect_hardware()
     inv = gbench_config.gpu_inventory()
-    rec = gbench_calibrate.recommend(hw)
+    rec = gbench_calibrate.recommend(hw, models=models)
     gpu_names = _detect_gpu_names() if inv is not None else []
     gpu_model = gpu_names[0] if gpu_names else None
     gpus_list: List[Dict[str, Any]] = []
@@ -453,16 +457,25 @@ def build_argv(
             argv.append(f"--specdec-algorithm={spec.specdec_algorithm}")
         if spec.draft_model:
             argv.append(f"--draft-model={spec.draft_model}")
-        if spec.draft_length is not None:
-            dls = spec.draft_length if isinstance(spec.draft_length, list) else [spec.draft_length]
-            argv.extend(["--draft-length", *[str(x) for x in dls]])
+        is_spec = bool(spec.specdec_algorithm or spec.draft_model)
+        if is_spec and spec.draft_length is not None:
+            dls = (
+                spec.draft_length
+                if isinstance(spec.draft_length, list)
+                else [spec.draft_length]
+            )
+            if dls:
+                argv.extend(["--draft-length", *[str(x) for x in dls]])
         if spec.specdec_dataset:
             argv.append(f"--specdec-dataset={spec.specdec_dataset}")
         if spec.specdec_dataset_path:
             argv.append(f"--specdec-dataset-path={spec.specdec_dataset_path}")
-        if spec.specdec_speed_split:
+        if spec.specdec_dataset == "speed" and spec.specdec_speed_split:
             argv.append(f"--specdec-speed-split={spec.specdec_speed_split}")
-        if spec.specdec_random_isl is not None:
+        if (
+            spec.specdec_dataset == "random"
+            and spec.specdec_random_isl is not None
+        ):
             argv.append(f"--specdec-random-isl={spec.specdec_random_isl}")
         if spec.specdec_concurrency is not None:
             cs = (
@@ -487,6 +500,10 @@ def build_argv(
             argv.append(f"--tp-size={spec.tp_size}")
         if spec.ep_size is not None:
             argv.append(f"--ep-size={spec.ep_size}")
+        if spec.eval_thinking:
+            argv.append("--eval-thinking")
+        if spec.temperature is not None:
+            argv.append(f"--temperature={spec.temperature}")
 
     return argv
 
@@ -577,9 +594,10 @@ def _validate_eval_options(args: Any, errors: List[str]) -> List[str]:
             e not in _N_SHOT_SUITES for e in evals_selected
         ):
             errors.append(
-                "--eval-n-shot is only supported by 'mmlu', 'mmlu_pro', 'gsm8k', "
-                "'gsm8k_base', 'hellaswag', 'arc_challenge', 'arc_easy', 'winogrande', "
-                "'piqa', 'boolq', 'triviaqa', 'nq_open', 'bbh', 'all', or 'pt'."
+                "--eval-n-shot is only supported by 'mmlu', 'mmlu_pro', "
+                "'gsm8k', 'gsm8k_base', 'hellaswag', 'arc_challenge', "
+                "'arc_easy', 'winogrande', 'piqa', 'boolq', 'triviaqa', "
+                "'nq_open', 'bbh', 'all', or 'pt'."
             )
 
     default_evals = ["all"] if getattr(args, "evals_only", False) else []
@@ -608,7 +626,9 @@ def _validate_eval_options(args: Any, errors: List[str]) -> List[str]:
     return planned_suites
 
 
-def validate_job_spec(spec: JobSpec) -> List[str]:
+def validate_job_spec(
+    spec: JobSpec, *, preflight: bool = False
+) -> List[str]:
     """Validate `spec` against gbench.cli parser and post-parse rules."""
     errors: List[str] = []
     argv = build_argv(spec)
@@ -652,7 +672,12 @@ def validate_job_spec(spec: JobSpec) -> List[str]:
         except ValueError as exc:
             errors.append(str(exc))
 
-    if not remote and not getattr(args, "tool_call_parser", None):
+    is_preflight = preflight or bool(getattr(args, "preflight", False))
+    if (
+        not remote
+        and not is_preflight
+        and not getattr(args, "tool_call_parser", None)
+    ):
         needs = [s for s in planned_suites if suite_requires_tool_calling(s)]
         if getattr(args, "quality", False) or getattr(
             args, "quality_only", False
@@ -661,8 +686,9 @@ def validate_job_spec(spec: JobSpec) -> List[str]:
         if (
             getattr(args, "golden", False)
             or getattr(args, "golden_only", False)
+            or getattr(args, "specdec_verify_golden", False)
         ) and _golden_tasks_send_tools(
-            getattr(args, "golden_tasks", None),
+            _split_golden_tasks(getattr(args, "golden_tasks", None)),
             track=getattr(args, "golden_track", "all"),
         ):
             needs.append("Golden Set tool cases")
@@ -674,6 +700,7 @@ def validate_job_spec(spec: JobSpec) -> List[str]:
 
     if (
         not remote
+        and not is_preflight
         and getattr(args, "eval_thinking", False)
         and not getattr(args, "reasoning_parser", None)
         and (
@@ -824,13 +851,29 @@ async def run_dry_run(
     return await _run_cli_probe(argv, "--dry-run", timeout_s)
 
 
+def _default_preflight_timeout_s() -> int:
+    """Resolve preflight timeout from GBENCH_PREFLIGHT_TIMEOUT_S (300 s)."""
+    raw = (os.environ.get("GBENCH_PREFLIGHT_TIMEOUT_S") or "").strip()
+    if raw:
+        try:
+            val = int(float(raw))
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return 300
+
+
 async def run_preflight(
     spec: JobSpec,
-    timeout_s: int = 90,
+    timeout_s: Optional[int] = None,
     results_dir_override: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run `gbench --preflight` for `spec` and return redacted output."""
-    errors = validate_job_spec(spec)
+    effective_timeout = (
+        _default_preflight_timeout_s() if timeout_s is None else timeout_s
+    )
+    errors = validate_job_spec(spec, preflight=True)
     argv = build_argv(spec, results_dir_override=results_dir_override)
     if errors:
         return {
@@ -840,4 +883,4 @@ async def run_preflight(
             "argv": argv,
             "output": "\n".join(errors),
         }
-    return await _run_cli_probe(argv, "--preflight", timeout_s)
+    return await _run_cli_probe(argv, "--preflight", effective_timeout)

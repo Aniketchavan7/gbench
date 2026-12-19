@@ -137,22 +137,27 @@ def test_rejects_personal_conflicts_shard_conflicts_and_duplicate_gpus():
 
 
 def test_defaults_max_output_tokens_by_thinking_mode_on_evals():
+    # Omitted max_output_tokens stays None on JobSpec (so build_argv matches
+    # cliPreview.ts and lets gbench.cli resolve the mode default), while
+    # validation still enforces the 16384/32768 defaults on generative suites.
     spec_no_think = JobSpec(
         mode="evals",
         models=["google/gemma-4-E4B-it"],
         num_gpus=1,
-        evals=["mmlu"],
+        evals=["gsm8k"],
+        max_model_len=20000,
     )
-    assert spec_no_think.max_output_tokens == 16384
+    assert spec_no_think.max_output_tokens is None
 
-    spec_think = JobSpec(
-        mode="evals",
-        models=["google/gemma-4-E4B-it"],
-        num_gpus=1,
-        evals=["mmlu"],
-        eval_thinking=True,
-    )
-    assert spec_think.max_output_tokens == 32768
+    with pytest.raises(ValidationError, match="max_output_tokens"):
+        JobSpec(
+            mode="evals",
+            models=["google/gemma-4-E4B-it"],
+            num_gpus=1,
+            evals=["gsm8k"],
+            eval_thinking=True,
+            max_model_len=20000,
+        )
 
     catalog = discover_catalog()
     assert catalog["default_max_output_tokens"] == {"no_thinking": 16384, "thinking": 32768}

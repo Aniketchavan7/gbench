@@ -201,7 +201,7 @@ export function CliPreviewRail({
           </h2>
           <FieldHelp
             title="CLI Contract Preview"
-            text="Exact argument vector sent to gbench. Only flags applicable to the active mode and target are included; quoted values remain shell-safe."
+            text="Preview of the gbench CLI flags for the active mode and target. Backend-managed flags (--format, --results-dir, --dry-run, and disallowed --tokenizer-trust-remote-code) are omitted; quoted values remain shell-safe."
           />
         </div>
         <button

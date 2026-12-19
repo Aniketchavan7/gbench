@@ -594,8 +594,11 @@ export function SubmitView({
                           </button>
                         )}
                         {hw.recommended.reasons.num_gpus && (
-                          <span className="text-[var(--accent)]">
-                            Rec: {hw.recommended.num_gpus ?? '—'} GPU(s)
+                          <span
+                            className="text-[var(--ink-secondary)]"
+                            title={hw.recommended.reasons.num_gpus}
+                          >
+                            Idle cap: {hw.recommended.num_gpus ?? '-'} GPU(s)
                           </span>
                         )}
                       </div>
@@ -650,7 +653,7 @@ export function SubmitView({
                       </label>
                       <FieldHelp
                         title="--num-gpus"
-                        text="Required for local runs. Number of GPUs allocated to the vLLM server gbench launches (performance, evals, Golden Set, or quality)."
+                        text="Required for local runs (not used with --remote-endpoint or --preflight). Number of GPUs allocated to the vLLM server gbench launches (performance, evals, Golden Set, quality, or SpecDec)."
                       />
                     </div>
                     <input
@@ -775,7 +778,7 @@ export function SubmitView({
                       </label>
                       <FieldHelp
                         title="--tool-call-parser"
-                        text="vLLM tool-call parser name (passes --enable-auto-tool-choice --tool-call-parser NAME). Required for local runs of tool-calling evals, quality (GemmaClaw), or Golden Set tool tasks."
+                        text="vLLM tool-call parser name (passes --enable-auto-tool-choice --tool-call-parser NAME). Required for local runs of tool-calling evals, quality (GemmaClaw), Golden Set tool tasks, or --specdec-verify-golden (exempt for --preflight)."
                       />
                     </div>
                     <input
@@ -798,7 +801,7 @@ export function SubmitView({
                       </label>
                       <FieldHelp
                         title="--reasoning-parser"
-                        text="vLLM reasoning parser name so --eval-thinking separates reasoning from final answer. Required for local --eval-thinking eval/quality runs (pass 'none' if the model has no reasoning parser)."
+                        text="vLLM reasoning parser name so --eval-thinking separates reasoning from final answer. Required for local --eval-thinking eval/quality runs (pass 'none' if the model has no reasoning parser; exempt for --preflight), and forwarded to managed SpecDec servers when set."
                       />
                     </div>
                     <input
@@ -1118,7 +1121,7 @@ export function SubmitView({
                     </label>
                     <FieldHelp
                       title="--eval-thinking"
-                      text="Include reasoning/thinking tokens in serving benchmarks by omitting the no-think system prompt."
+                      text="Enable reasoning/thinking tokens in serving benchmarks by omitting the no-think system prompt and sending chat_template_kwargs.enable_thinking=true (also forwarded in SpecDec mode)."
                     />
                   </div>
                   <div className="flex items-center gap-1.5 py-1.5">
@@ -1146,7 +1149,7 @@ export function SubmitView({
                     </label>
                     <FieldHelp
                       title="--personal"
-                      text="Personal-device mode: single-stream, text-only, serving-only with few samples and full decode; reports peak decode tok/s and TTFT. Incompatible with --campaign, --stress-test, and --throughput-only."
+                      text="Personal-device mode: single-stream, serving-only with few samples and full decode (text, plus probe-gated multimodal at 1 image/request on vision-capable models); reports peak decode tok/s and TTFT. Incompatible with --campaign, --stress-test, and --throughput-only."
                     />
                   </div>
                 </div>
@@ -2164,7 +2167,7 @@ export function SubmitView({
                     </label>
                     <FieldHelp
                       title="--specdec-verify-golden"
-                      text="Run the Golden Set against the active speculative decoding server to verify zero output quality regression."
+                      text="Run the Golden Set against the first --draft-length speculative decoding server to verify output quality (requires --tool-call-parser on local runs; a failed verdict exits 1)."
                     />
                   </div>
                   <div className="flex items-center gap-1.5">

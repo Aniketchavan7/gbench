@@ -685,7 +685,10 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
       {records.map((stress, idx) => {
         const badge = stressCertBadge(stress);
         const isMm = isMultimodalRecord(stress);
-        const sweep = (stress.sweep_points ?? []).map((pt) => {
+        const mapPoint = (
+          pt: NonNullable<SummaryRecord['sweep_points']>[number],
+          isCert: boolean,
+        ) => {
           const sloAtt = finiteOrNull(pt.slo_attainment);
           const flags = Array.isArray(pt.flags)
             ? pt.flags.filter(
@@ -703,13 +706,25 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
               finiteOrNull(pt.p99_itl_per_token_ms) ??
               finiteOrNull(pt.p99_itl_ms) ??
               finiteOrNull(pt.p99_tpot_ms),
+            itlBucket:
+              typeof pt.p99_itl_server_bucket === 'string' &&
+              pt.p99_itl_server_bucket.trim()
+                ? pt.p99_itl_server_bucket.trim()
+                : null,
             itlSource: pt.itl_slo_source ?? null,
             sloPct: sloAtt !== null ? sloAtt * 100 : null,
             verdict: pt.verdict ?? (pt.passed ? 'pass' : 'fail'),
             clientBound: Boolean(pt.client_bound),
+            isCert,
             flags,
           };
-        });
+        };
+        const sweep = (stress.sweep_points ?? []).map((pt) => mapPoint(pt, false));
+        const certPoints = (stress.certification_points ?? []).map((pt) =>
+          mapPoint(pt, true),
+        );
+        const tablePoints = [...sweep, ...certPoints];
+        const resPct = finiteOrNull(stress.certification?.resolution_pct);
         const ttftSlo = stress.ttft_threshold_ms ?? 5000;
         const itlSlo = stress.itl_threshold_ms ?? 200;
         const pairs = (stress.brackets?.brackets ?? [])
@@ -723,7 +738,7 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
               <div className="flex items-center gap-2">
                 <Activity className="w-4 h-4 text-[var(--accent)]" />
                 <h3 className="text-xs font-semibold uppercase tracking-wider">
-                  Stress QPS Sweep · {stress.campaign || 'custom'}{' '}
+                  Stress QPS Sweep · {stress.campaign || 'default'}{' '}
                   {isMm ? '(Multimodal)' : '(Text)'}
                 </h3>
               </div>
@@ -733,7 +748,9 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                   Max Sustainable:{' '}
                   <strong className="text-[var(--ink-primary)]">
                     {typeof stress.max_sustainable_qps === 'number'
-                      ? `${stress.max_sustainable_qps.toFixed(2)} req/s`
+                      ? `${stress.max_sustainable_qps.toFixed(2)} req/s${
+                          resPct !== null ? ` (±${resPct.toFixed(1)}%)` : ''
+                        }`
                       : '—'}
                   </strong>
                 </span>
@@ -896,9 +913,9 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {sweep.map((pt, pIdx) => (
+                    {tablePoints.map((pt, pIdx) => (
                       <tr
-                        key={`${pt.arrivalQps}-${pIdx}`}
+                        key={`${pt.isCert ? 'cert' : 'sw'}-${pt.arrivalQps}-${pIdx}`}
                         className="border-b border-[var(--border-hairline)]/60"
                       >
                         <td className="py-1.5 px-2 text-right">
@@ -911,7 +928,11 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                           {pt.p99TtftMs !== null ? `${pt.p99TtftMs.toFixed(0)} ms` : '—'}
                         </td>
                         <td className="py-1.5 px-2 text-right">
-                          {pt.p99ItlMs !== null ? `${pt.p99ItlMs.toFixed(1)} ms` : '—'}
+                          {pt.itlSource === 'server' && pt.itlBucket
+                            ? pt.itlBucket
+                            : pt.p99ItlMs !== null
+                              ? `${pt.p99ItlMs.toFixed(1)} ms`
+                              : '-'}
                         </td>
                         <td className="py-1.5 px-2 text-left text-[10px] text-[var(--ink-secondary)]">
                           {pt.itlSource ?? '—'}
@@ -921,6 +942,11 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                         </td>
                         <td className="py-1.5 px-2 text-right">
                           <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {pt.isCert && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--accent)]/15 text-[var(--accent)]">
+                                CERT
+                              </span>
+                            )}
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] ${
                                 pt.verdict === 'pass'

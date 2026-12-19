@@ -187,11 +187,18 @@ export interface GoldenTaskItem {
 
 export interface GoldenGroupBreakdown {
   total?: number;
+  total_tasks?: number;
   applicable?: number;
+  applicable_tasks?: number;
   passed?: number;
+  passed_cases?: number;
   failed?: number;
+  failed_cases?: number;
   error?: number;
+  error_cases?: number;
   not_applicable?: number;
+  not_applicable_cases?: number;
+  accuracy_percent?: number | null;
   status?: string;
 }
 
@@ -358,6 +365,9 @@ export interface RunIndexEntry {
 
 export interface RunSummary {
   timestamp?: string;
+  total_configurations?: number;
+  successful_configurations?: number;
+  failed_configurations?: number;
   models?: SummaryRecord[];
   failures?: SummaryRecord[];
   [key: string]: unknown;
@@ -372,6 +382,8 @@ export interface SummaryRecord {
   format?: string;
   thinking?: boolean;
   status?: string;
+  status_reason?: string | null;
+  judge_failures?: number | null;
   failed?: boolean;
   failure_kind?: string;
   error?: string;
@@ -501,6 +513,7 @@ export interface SummaryRecord {
     interval?: [number, number | null];
   } | null;
   sweep_points?: StressSweepPoint[];
+  certification_points?: StressSweepPoint[];
 
   // Quality (GemmaClaw) metrics
   gemmaclaw_commit?: string;
