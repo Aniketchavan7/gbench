@@ -1068,3 +1068,44 @@ def test_multiple_failures_partial_formats_and_coarse_eval_crash(tmp_path):
         "04-12-040000": "completed",
         "04-12-050000": "failed",
     }
+
+
+def test_comparison_does_not_reuse_an_already_paired_result(tmp_path):
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    first, second, third = "04-12-010000", "04-12-020000", "04-12-030000"
+    common = _eval_rec("mmlu")
+    other = {**common, "model_name": "second-model"}
+    crash = _fail_rec("mmlu", model_name=other["model_name"])
+    _write_run(res_dir, first, models=[common])
+    _write_run(res_dir, second, models=[common], failures=[crash])
+    _write_run(res_dir, third, models=[common, other])
+
+    # The common result is already paired. It cannot also stand in for
+    # second-model in the first run, even if the crash has no run shape.
+    orders = ([first, second], [first, second, third], [third, second, first])
+    for ids in orders:
+        result = mgr.compare_runs(ids)
+        (failure,) = result["failure_diffs"]
+        assert failure["model"] == "second-model"
+        assert failure["statuses"][first] == "missing"
+        assert failure["statuses"][second] == "failed"
+        if third in ids:
+            assert failure["statuses"][third] == "completed"
+
+
+def test_coarse_crash_matches_same_subject_in_either_order(tmp_path):
+    res_dir = tmp_path / "results"
+    mgr = GcsSyncManager(results_dir=res_dir)
+    first, second, third = "04-12-010000", "04-12-020000", "04-12-030000"
+    _write_run(res_dir, first, models=[_eval_rec("mmlu")])
+    _write_run(res_dir, second, models=[], failures=[_fail_rec("mmlu")])
+    _write_run(res_dir, third, models=[_eval_rec("mmlu", thinking=True)])
+
+    for ids in ([first, second, third], [second, first, third]):
+        (failure,) = mgr.compare_runs(ids)["failure_diffs"]
+        assert failure["statuses"] == {
+            first: "completed",
+            second: "failed",
+            third: "completed",
+        }

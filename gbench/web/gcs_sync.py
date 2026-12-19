@@ -455,7 +455,18 @@ def _failure_detail(rec: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _suite_key(rec: Dict[str, Any]) -> Tuple[str, str, str, bool]:
+    btype = str(rec.get("benchmark_type") or "")
+    return (
+        btype,
+        str(rec.get("eval_name") or ""),
+        str(rec.get("campaign") or ""),
+        _is_mm(rec, btype),
+    )
+
+
 def _completed_in_run(
+    failed_run: Dict[str, Any],
     detail: Dict[str, Any],
     sample: Dict[str, Any],
     failed_ids: set[int],
@@ -477,12 +488,7 @@ def _completed_in_run(
     ):
         return False
 
-    target = (
-        btype,
-        str(sample.get("eval_name") or ""),
-        str(sample.get("campaign") or ""),
-        _is_mm(sample, btype),
-    )
+    target = _suite_key(sample)
     subj = _subject_identity(sample)
     models = (detail.get("summary") or {}).get("models") or []
     hits = [
@@ -490,19 +496,25 @@ def _completed_in_run(
         for r in models
         if isinstance(r, dict)
         and not _is_failed_record(r, failed_ids)
-        and (
-            str(r.get("benchmark_type") or ""),
-            str(r.get("eval_name") or ""),
-            str(r.get("campaign") or ""),
-            _is_mm(r, str(r.get("benchmark_type") or "")),
-        )
-        == target
+        and _suite_key(r) == target
     ]
     if not hits:
         return False
     if subj != ("", "") and any(_subject_identity(r) == subj for r in hits):
         return True
-    return len({_subject_identity(r) for r in hits}) == 1
+    # A different model or format is a valid counterpart only in a
+    # single-subject comparison. Count failures as well as completions.
+    for run in (failed_run, detail):
+        summary = run.get("summary") or {}
+        subjects = {
+            _subject_identity(r)
+            for field in ("models", "failures")
+            for r in summary.get(field) or []
+            if isinstance(r, dict) and _suite_key(r) == target
+        }
+        if len(subjects) > 1:
+            return False
+    return True
 
 
 def _failure_diff_entry(
@@ -517,8 +529,13 @@ def _failure_diff_entry(
     failures: Dict[str, Dict[str, Any]] = {}
     for idx, (rid, rec) in enumerate(zip(loaded_ids, recs_by_run)):
         if rec is None:
-            done = idx < len(details) and _completed_in_run(
-                details[idx], sample, failed_ids
+            # The first record may be a completion with a full run shape.
+            # Only crashes can justify matching a less specific record.
+            done = idx < len(details) and any(
+                _completed_in_run(origin, details[idx], failure, failed_ids)
+                for origin, failure in zip(details, recs_by_run)
+                if failure is not None
+                and _is_failed_record(failure, failed_ids)
             )
             statuses[rid] = "completed" if done else "missing"
         elif _is_failed_record(rec, failed_ids):
