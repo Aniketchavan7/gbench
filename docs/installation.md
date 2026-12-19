@@ -57,6 +57,8 @@ pip install -e ".[web]"
 # OR install what the unit tests need, in a test environment (then run `pytest`; see
 # "Developer guide" in ../README.md and tests/README.md)
 pip install -e ".[dev,evals,omnidocbench]" transformers
+# Include the web extra when running tests/web/ (gbench-web)
+pip install -e ".[web]"
 python -m nltk.downloader punkt punkt_tab
 ```
 
@@ -124,10 +126,16 @@ python -m nltk.downloader punkt punkt_tab
 > bridge or user-defined network, or on the host network, can reach the VM's metadata server at
 > `169.254.169.254`, which hands out the VM's service-account token. The suites that start a
 > container running model-controlled code with network access call gBench's guard
-> (`require_metadata_blocked`) first: `mcp_atlas`, `mcp_bench`, `wildclawbench`, `bfcl`,
-> `bfcl_v4_agentic`, `tau2`, `tau3`, `livebench`, `aider_polyglot`, `bigcodebench`, the SWE family,
-> `terminal_bench`, `skillsbench`, `swe_lancer` and `ui_control_osworld` (the list, with the
-> network each one uses, is in toolchains.md). The guard probes that network with a short-lived
+> (`require_metadata_blocked` or `require_task_network_blocked`) first: `api_bank`, `bfcl`,
+> `bfcl_v4_agentic`, `bigcodebench`, `gaia2`, `mcp_atlas`, `mcp_bench`, `mobilegym`,
+> `mobilegym_pp`, `tau2`, `tau3`, `toolbench`, `wildclawbench`, `livebench`, `aider_polyglot`,
+> and the quality pillar (`require_metadata_blocked`), plus the SWE family (`copilot_bench_swe`,
+> `multi_swe_bench`, `swe_bench_live`, `swe_bench_multilingual`, `swe_bench_pro`),
+> `agents_last_exam`, `chartography`, `complex_constraints`, `cybergym`, `deepswe`,
+> `programbench`, `skillsbench`, `swe_atlas_qna`, `swe_lancer`, `terminal_bench`,
+> `terminal_bench_4`, `terminal_bench_science`, and `ui_control_osworld`
+> (`require_task_network_blocked`; the list,
+> with the network each one uses, is in toolchains.md). The guard probes that network with a short-lived
 > container of the suite's own local image (a TCP connection to `169.254.169.254:80`, and to its
 > IPv6 address `[fd20:ce::254]:80`, opened and closed, no request sent) and hard-errors
 > `infra_required` if a connection opens; a suite can also have the same container resolve the

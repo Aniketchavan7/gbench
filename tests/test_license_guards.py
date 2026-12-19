@@ -53,6 +53,16 @@ def test_known_license_classifications():
     assert suite_license_info("paloma").license_tier == "undeclared"
     assert suite_license_info("mmlu_pro").license_tier == "permissive"
     assert suite_license_info("wikitext").license_tier == "share-alike"
+    assert suite_license_info("agents_last_exam").gated is True
+    assert suite_license_info("agents_last_exam").license_id == "cc-by-4.0"
+    assert suite_license_info("biomysterybench").license_id == "cc-by-4.0"
+    assert suite_license_info("biomysterybench").license_tier == "permissive"
+    assert suite_license_info("biomysterybench").gated is True
+    assert suite_license_info("officeqa_pro").license_id == "cc-by-sa-4.0"
+    assert suite_license_info("officeqa_pro").license_tier == "share-alike"
+    assert suite_license_info("officeqa_pro").gated is True
+    assert suite_license_info("complex_constraints").gated is True
+    assert suite_license_info("chartography").gated is True
 
 
 def test_filter_suites_by_license_flags():

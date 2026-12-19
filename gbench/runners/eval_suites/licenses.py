@@ -63,9 +63,9 @@ SUITE_LICENSES: Dict[str, SuiteLicenseInfo] = {
     # 1. GENERAL KNOWLEDGE & SCIENTIFIC REASONING
     "arc_agi": _lic("apache-2.0", "permissive"),
     "arc_agi_2": _lic("apache-2.0", "permissive"),
-    "biomysterybench": _lic("undeclared", "undeclared", gated=True),
+    "biomysterybench": _lic("cc-by-4.0", "permissive", gated=True),
     "causalbench": _lic("undeclared", "undeclared"),
-    "complex_constraints": _lic("cc-by-4.0", "permissive"),
+    "complex_constraints": _lic("cc-by-4.0", "permissive", gated=True),
     "frames": _lic("apache-2.0", "permissive"),
     "gpqa": _lic("cc-by-4.0", "permissive", gated=True),
     "gpqa_diamond": _lic("cc-by-4.0", "permissive", gated=True),
@@ -120,7 +120,7 @@ SUITE_LICENSES: Dict[str, SuiteLicenseInfo] = {
     "ruler": _lic("apache-2.0", "permissive"),
     # 5. TOOL USE & AGENTIC WORKFLOWS
     "acebench": _lic("mit", "permissive"),
-    "agents_last_exam": _lic("upstream-harness", "undeclared"),
+    "agents_last_exam": _lic("cc-by-4.0", "permissive", gated=True),
     "api_bank": _lic("mit", "permissive"),
     "bfcl": _lic("apache-2.0", "permissive"),
     "bfcl_live": _lic("apache-2.0", "permissive"),
@@ -139,7 +139,7 @@ SUITE_LICENSES: Dict[str, SuiteLicenseInfo] = {
     "mobilegym_pp": _lic("cc-by-nc-4.0", "non-commercial"),
     "nestful": _lic("apache-2.0", "permissive"),
     "nexusraven_api_eval": _lic("cc-by-nc-4.0", "non-commercial"),
-    "officeqa_pro": _lic("undeclared", "undeclared", gated=True),
+    "officeqa_pro": _lic("cc-by-sa-4.0", "share-alike", gated=True),
     "seal_tools": _lic("mit", "permissive"),
     "skillsbench": _lic("upstream-harness", "undeclared"),
     "spider2": _lic("upstream-harness", "undeclared"),
@@ -155,7 +155,7 @@ SUITE_LICENSES: Dict[str, SuiteLicenseInfo] = {
     # 6. MULTIMODAL VISION & GROUNDING
     "babyvision": _lic("mit", "permissive"),
     "bundled_detection": _lic("undeclared", "undeclared"),
-    "chartography": _lic("restricted", "undeclared", gated=True),
+    "chartography": _lic("cc-by-4.0", "permissive", gated=True),
     "chartqa": _lic("gpl-3.0", "copyleft"),
     "charxiv": _lic("cc-by-sa-4.0", "share-alike"),
     "coco_caption": _lic("undeclared", "undeclared"),

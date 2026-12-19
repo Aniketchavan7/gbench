@@ -22,7 +22,7 @@ gBench includes a native `--specdec` benchmark pillar for measuring speculative 
 ## Workloads (`--specdec-dataset`)
 
 - `mtbench` (default): `HuggingFaceH4/mt_bench_prompts` (Apache-2.0, ungated; 80 two-turn conversations across 8 categories).
-- `speed`: `nvidia/SPEED-Bench` splits (`qualitative`, `throughput_1k`, `throughput_2k`, `throughput_8k`, `throughput_16k`, `throughput_32k`) selected with `--specdec-speed-split`. Pass `--specdec-dataset-path <dir>` to read locally prepared `.parquet` or `.jsonl` split files directly.
+- `speed`: `nvidia/SPEED-Bench` splits (`qualitative`, `throughput_1k`, `throughput_2k`, `throughput_8k`, `throughput_16k`, `throughput_32k`; upstream also publishes `throughput_100k`, which gBench does not expose as a preset split) selected with `--specdec-speed-split`. Pass `--specdec-dataset-path <dir>` to read locally prepared `.parquet` or `.jsonl` split files directly.
 - `random`: Deterministic synthetic prompts sized by `--specdec-random-isl` (default `1024`) to isolate prefill and decode behavior without external downloads.
 
 ## Metrics Collected
@@ -40,7 +40,7 @@ From those deltas and client-side SSE streaming timestamps, gBench reports:
 - **Draft acceptance rate (%)**: `100 * accepted_tokens / draft_tokens`.
 - **Per-position acceptance decay (%)**: `100 * accepted_at_pos[p] / num_drafts` for each draft position `0 .. draft_length - 1`.
 - **Throughput and latency**: overall and per-category `output_tok_s`, `ttft_p50_ms`, `ttft_p95_ms`, `tpot_p50_ms`, `tpot_p95_ms`, `e2e_p50_ms`, and `e2e_p95_ms`.
-- **Quality gate (optional)**: pass `--specdec-verify-golden` to run the Golden Set against the same active endpoint.
+- **Quality gate (optional)**: pass `--specdec-verify-golden` to run the Golden Set against the first `--draft-length` server in the sweep (requires `--tool-call-parser` on local runs; a failed Golden Set verdict exits 1).
 
 ## Examples
 
@@ -56,7 +56,7 @@ gbench --models org/model --num-gpus 1 --specdec-only \
 Run EAGLE3 against a locally prepared SPEED-Bench directory:
 
 ```bash
-gbench --models org/model --specdec \
+gbench --models org/model --num-gpus 1 --specdec-only \
   --specdec-algorithm eagle3 --draft-model org/eagle3-drafter --draft-length 4 \
   --specdec-dataset speed --specdec-speed-split qualitative \
   --specdec-dataset-path ./data/speed
@@ -66,6 +66,6 @@ Benchmark an existing remote vLLM server with Golden Set verification:
 
 ```bash
 gbench --models org/model --remote-endpoint http://127.0.0.1:8000/v1 \
-  --tokenizer org/model --specdec --specdec-dataset mtbench \
+  --tokenizer org/model --specdec-only --specdec-dataset mtbench \
   --specdec-verify-golden
 ```

@@ -11,7 +11,7 @@ gBench operates without static model lookup tables. Passing any valid HuggingFac
 ### Model properties read from config.json
 - Total parameter count (`total_params_b`)
 - Mixture of Experts (MoE) topology (`num_local_experts`, `num_experts_per_tok`)
-- Multimodal support (`vision_config` or multimodal architecture strings)
+- Multimodal support (`vision_config`, `audio_config`, or multimodal architecture strings)
 - Maximum context window length (`max_position_embeddings`)
 
 ### Recommended GPU tiers
@@ -41,7 +41,7 @@ The recommended tiers assume 80GB datacenter GPUs (e.g. NVIDIA A100 80GB, H100 8
 #### Workstations and smaller GPUs (8GB to 24GB)
 When executing on workstations with smaller VRAM GPUs (e.g., NVIDIA L4 24GB, RTX 4090 24GB, RTX 3090 24GB, RTX 4070 8GB):
 - Unquantized BF16 models of 12B or more need several GPUs. Pass `--num-gpus <N>` explicitly (e.g., `--num-gpus 2` for a 12B model on 24GB GPUs); `--tensor-parallel` defaults to it.
-- Model-specific serve settings: gBench names no model. A model whose serving recipe needs a setting passes it: `--tool-call-parser` and `--reasoning-parser` for the eval, quality and Golden Set server, `--vllm-serve-args '...'` for anything else (every server gBench launches).
+- Model-specific serve settings: gBench names no model. A model whose serving recipe needs a setting passes it: `--tool-call-parser` and `--reasoning-parser` for the eval, quality and Golden Set server, `--vllm-serve-args='...'` for anything else (every server gBench launches).
 
 ### GPU selection
 
@@ -128,12 +128,12 @@ gBench supports 4 dataset backends (`--dataset`):
 | :--- | :--- | :--- |
 | `random` | `--dataset random` | Default. Generates synthetic token prompts matching exact `--input-lengths` and `--output-lengths`. |
 | `sharegpt` | `--campaign chat-like` | Loads the ShareGPT V3 unfiltered chat dataset (`ShareGPT_V3_unfiltered_cleaned_split.json`; each request is a conversation's first turn, the second turn's length the expected output) with chat-like SLOs/context, through vLLM's dataset loader (vllm must be installed, also against `--remote-endpoint`). Not selectable via `--dataset`. |
-| `custom` | `--dataset custom --dataset-path <path>` | Loads local custom JSON prompt dataset via `vllm.benchmarks.datasets.CustomDataset`. |
-| `hf` | `--dataset hf --dataset-path <name>` | Loads public dataset from HuggingFace Hub via `vllm.benchmarks.datasets.get_samples`. |
+| `custom` | `--dataset custom --dataset-path <path>` | Loads a local custom JSONL prompt dataset (`.jsonl`, one JSON object per line) via `vllm.benchmarks.datasets.CustomDataset`. |
+| `hf` | `--dataset hf --dataset-path <name>` | Loads a public dataset from HuggingFace Hub via `vllm.benchmarks.datasets.get_samples` (limited to vLLM's built-in `HuggingFaceDataset` allowlist, such as `lmarena-ai/VisionArena-Chat`, `openai/gsm8k`, and `openai/openai_humaneval`). |
 
 ```bash
-# Run serving performance test using custom prompt dataset
-gbench --models google/gemma-4-12B-it --num-gpus 1 --dataset custom --dataset-path ./data/my_prompts.json --input-lengths 512 --output-lengths 512
+# Run serving performance test using custom JSONL prompt dataset
+gbench --models google/gemma-4-12B-it --num-gpus 1 --dataset custom --dataset-path ./data/my_prompts.jsonl --input-lengths 512 --output-lengths 512
 ```
 
 ## Statistical methodology and repeatability

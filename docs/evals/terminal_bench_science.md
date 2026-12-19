@@ -21,7 +21,10 @@ docker build -t gbench-terminal-bench:harbor-0.28.0 -f gbench/docker/terminal_be
 ## Protocol & Knobs
 - **Trials per task (`-k`):** `5` by default.
 - **Sampling:** Terminus-2 with `temperature=1.0` under `--thinking` (`0.0` without), `parser_name="json"`,
-  no `max_tokens`, `--agent-timeout-multiplier 1.0`, and `--max-retries 3`.
+  `max_tokens` set to the run's `--max-output-tokens` by gBench's relay (`AGENT_MAX_TOKENS_SUITES`; set
+  `GBENCH_AGENT_MAX_TOKENS_FROM_RUN=0` to omit it as upstream does), `--agent-timeout-multiplier 1.0`,
+  and `--max-retries 3`. Upstream tasks carry no `max_episodes` cap and have agent timeouts up to
+  8 hours (`28,800` s) per trial.
 - **Verifier:** Deterministic per-task scientific computing tests (no LLM judge).
 - **Shared Harbor knobs:** `GBENCH_TB_PARSER`, `GBENCH_TB_TURN_MAX_TOKENS`, `GBENCH_TB_TIMEOUT_MULTIPLIER`,
   `GBENCH_TB_CONTAINER_THREADS`, `GBENCH_TB_SALVAGE_PATCH`, `GBENCH_TB_KEEP_JOBS_DIR` (see [env-knobs.md](env-knobs.md)).
