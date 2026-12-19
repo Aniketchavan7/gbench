@@ -9,7 +9,7 @@
 ## Prerequisites
 
 1. Docker daemon reachable and `/var/run/docker.sock` present.
-2. Build the local orchestrator image (uses `uv sync --all-packages --locked --no-dev`, upstream `env/host-deps.json` system packages, and build-time `env/verify_host_env.sh`; carries label `org.gbench.ale_harness=2`):
+2. Build the local orchestrator image (uses `uv sync --all-packages --locked --no-dev`, upstream `env/host-deps.json` system packages, and build-time `env/verify_host_env.sh`; carries label `org.gbench.ale_harness=3`):
 
    ```bash
    docker build -t gbench-agents-last-exam:2e91edd3 \
@@ -46,7 +46,7 @@ export GBENCH_ALE_TASK_SET=docker
 gbench --evals-only --evals agents_last_exam --remote-endpoint http://127.0.0.1:8000/v1 --tokenizer <model> --max-output-tokens 65536 --sandboxes 4
 ```
 
-The orchestrator container runs on `--network host` (non-root `--user`, `--cap-drop ALL`, `--security-opt no-new-privileges`) so it can reach each sibling task container's loopback CUA server (`127.0.0.1:<port>`), while task containers run on Docker's `bridge` network (gated by `require_task_network_blocked`) and reach the model only through gbench's host-side `EndpointRelay` (`OPENAI_API_KEY=EMPTY`).
+The orchestrator container runs on `--network host` (non-root `--user`, `--cap-drop ALL`, `--security-opt no-new-privileges`) so it can reach each sibling task container's loopback CUA server (`127.0.0.1:<port>`), while task containers run on Docker's `bridge` network (gated by `require_task_network_blocked`) and reach the model only through gbench's host-side `EndpointRelay` (`OPENAI_API_KEY=EMPTY`). Cua SDK PostHog and OpenTelemetry reporting are disabled in the image, runner command, and in-container driver (`CUA_TELEMETRY=false`, `CUA_TELEMETRY_ENABLED=false`, `CUA_TELEMETRY_DISABLED=1`, `OTEL_SDK_DISABLED=true`, `DO_NOT_TRACK=1`, `POSTHOG_DISABLED=true`, `ANONYMIZED_TELEMETRY=false`, plus `/ale-home/.cua/config.toml`).
 
 ### Environment Variables
 
@@ -54,6 +54,6 @@ The orchestrator container runs on `--network host` (non-root `--user`, `--cap-d
 |---|---|---|
 | `GBENCH_ALE_DATA_DIR` | *(required)* | Local directory containing provisioned ALE `<domain>/<task>/<variant>/input` data (with or without a `tasks/` prefix). |
 | `GBENCH_ALE_TASK_SET` | `v1.1` | Task subset: `v1.1` (`selected_tasks/full.txt`, 122), `cpu` (`cpu.txt`, 119), or `docker` (`docker_support.txt`, 78 Docker-compatible Linux tasks; subsets mark `leaderboard_comparable=False`). |
-| `GBENCH_ALE_IMAGE` | `gbench-agents-last-exam:2e91edd3` | Local orchestrator image name (must carry `org.gbench.ale_harness=2`). |
+| `GBENCH_ALE_IMAGE` | `gbench-agents-last-exam:2e91edd3` | Local orchestrator image name (must carry `org.gbench.ale_harness=3`). |
 | `GBENCH_ALE_SANDBOX_IMAGE` | `agentslastexam/ale-ubuntu22-docker:v1.1@sha256:0b223c50...` | Pinned task sandbox Docker image checked upfront by preflight. |
 | `GBENCH_AGENTS_LAST_EXAM_TEMPERATURE` | *(run rule)* | Override sampling temperature for `agents_last_exam` only (upstream `terminus_2` default is `0.7`). |

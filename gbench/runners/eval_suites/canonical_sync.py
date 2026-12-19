@@ -2886,7 +2886,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                     "2.4.x row); GBENCH_COPILOT_BENCH_SWE_MODE=oneshot opt-in is never comparable")),
     },
     "swe_bench_live": {
-        "synced": "2026-12-12",
+        "synced": "2026-12-19",
         "upstream": ("the SWE-bench-Live leaderboard "
                      "SWE-bench-Live/swe-bench-live.github.io@90e8720259d7 (ten tabs, "
                      "leaderboard.js validSets; resolved / report.total) + "
@@ -4539,7 +4539,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                      "agentslastexam/ale-ubuntu22-docker:v1.1)"),
         "method": ("registered in NAMED_ONLY_SUITES (runs via --evals agents_last_exam, omitted "
                    "from --evals all); local DooD orchestrator gbench-agents-last-exam:2e91edd3 "
-                   "(org.gbench.ale_harness=2, uv sync --all-packages --locked, env/host-deps.json) "
+                   "(org.gbench.ale_harness=3, uv sync --all-packages --locked, env/host-deps.json) "
                    "running python -m ale_run run <experiment.yaml> --disable-resume on --network "
                    "host with bundled terminus_2 agent wired to host-side EndpointRelay "
                    "(OPENAI_API_KEY=EMPTY) and sibling Docker sandboxes on bridge; collects "
@@ -5332,8 +5332,8 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": "bwrap bind-mount bugfix only: in _home_binds, skip re-binding a symlink destination already strictly inside a rebound parent directory (e.g. HF Hub snapshot symlinks inside ~/.cache/huggingface/hub) so bwrap does not fail with 'Can't mount on symlink destination'; no isolation, prompt, or score changes"},
     'deepswe': {"code_fp": '7391f0e5044e2119',
         "reason": 'Harbor 0.28.0 setup-phase compatibility only: stage a temporary copy of task.toml translating legacy [environment] allow_internet = false into setup-only network_mode = public with both [agent] and [verifier] pinned to network_mode = no-network so Terminus-2 can install tmux without granting agent or verifier internet access; no prompt, task, or scoring changes'},
-    'agents_last_exam': {"code_fp": '53bd7eb0cd73996f',
-        "reason": 'harness-error detection and diagnostics only: flag tasks whose ale_run.log reports missing evaluator reference paths (gated archive absent) as missing_reference_data harness errors instead of a false 0.0, and append redacted ale_run.log tail on failure; runs with reference/ present are unchanged'},
+    'agents_last_exam': {"code_fp": '6f741161365a8ebd',
+        "reason": 'telemetry opt-out only (label 2 -> 3): disable Cua SDK PostHog and OpenTelemetry plus common analytics env vars in build_docker_command, agents_last_exam_run.py, and agents_last_exam.Dockerfile; no prompt, task, agent, or scoring changes'},
     'agent_dojo': {"code_fp": '44b3850b98040f66',
         "reason": 'SDK compatibility fix only: build the OpenAI client timeout via openai.Timeout instead of httpx.Timeout so openai 3.x (httpx2) and 2.x both work; identical timeout values, prompts, and scoring'},
     'acebench': {"code_fp": '8877be3eaf780809',
@@ -5976,7 +5976,7 @@ CODE_FP: Dict[str, str] = {
     "aa_lcr": "f72d8ff8795b4974",
     "acebench": "8877be3eaf780809",
     "agent_dojo": "44b3850b98040f66",
-    "agents_last_exam": "53bd7eb0cd73996f",
+    "agents_last_exam": "6f741161365a8ebd",
     "aider_polyglot": "17b051b13e2a7ba6",
     "aime": "833ff412563ea0af",
     "air_bench_2024": "17383eb96c056cac",
@@ -6108,7 +6108,7 @@ CODE_FP: Dict[str, str] = {
     "strongreject": "a8e99d1fb77b49da",
     "swe_agentic": "989fe4e8ae76f02c",
     "swe_atlas_qna": "509e8b6b98dab2ec",
-    "swe_bench_live": "65cf1cffb449a1fe",
+    "swe_bench_live": "809df32861b0b593",
     "swe_bench_multilingual": "589139e0b8c2e76b",
     "swe_bench_pro": "b335712f98b39221",
     "swe_lancer": "e5dea228fbe5f7b3",
@@ -6275,7 +6275,7 @@ FP_ANCHORS: Dict[str, str] = {
     "strongreject": "4e12133799787648",
     "swe_agentic": "11b9b68b3b48598e",
     "swe_atlas_qna": "148ef05d21e061c8",
-    "swe_bench_live": "f8db1ceb87c59837",
+    "swe_bench_live": "6a986ae0f21155c6",
     "swe_bench_multilingual": "e374781a3a8cfcc7",
     "swe_bench_pro": "026f31701dad350d",
     "swe_lancer": "9144d83a0751f1bf",

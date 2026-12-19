@@ -83,7 +83,21 @@ _PYTHON = "/opt/ale/agents-last-exam/.venv/bin/python"
 _RUNNER_SCRIPT = "/opt/gbench/agents_last_exam_run.py"
 _ALE_WORKDIR = "/opt/ale/agents-last-exam"
 HARNESS_LABEL = "org.gbench.ale_harness"
-HARNESS_VERSION = "2"
+HARNESS_VERSION = "3"
+
+#: Opt-out variables disabling Cua SDK PostHog, Cua OpenTelemetry, and
+#: third-party analytics inside the orchestrator container. The pinned
+#: cua-core release checks CUA_TELEMETRY_ENABLED (PostHog) and
+#: CUA_TELEMETRY_DISABLED (OTLP to otel.cua.ai) independently.
+TELEMETRY_DISABLE_ENV: Tuple[Tuple[str, str], ...] = (
+    ("CUA_TELEMETRY", "false"),
+    ("CUA_TELEMETRY_ENABLED", "false"),
+    ("CUA_TELEMETRY_DISABLED", "1"),
+    ("OTEL_SDK_DISABLED", "true"),
+    ("DO_NOT_TRACK", "1"),
+    ("POSTHOG_DISABLED", "true"),
+    ("ANONYMIZED_TELEMETRY", "false"),
+)
 
 IMAGE_ENV = "GBENCH_ALE_IMAGE"
 DATA_DIR_ENV = "GBENCH_ALE_DATA_DIR"
@@ -435,6 +449,10 @@ def build_docker_command(
             cmd.extend(["--group-add", str(os.stat(_DOCKER_SOCKET).st_gid)])
         except OSError:
             pass
+    # Upstream ale_run's Docker provider publishes each sibling sandbox's Cua
+    # server on 127.0.0.1:0 and connects to http://127.0.0.1:<port>, so the
+    # orchestrator must remain on --network host; telemetry is disabled via
+    # TELEMETRY_DISABLE_ENV below and in the image itself.
     cmd.extend([
         "-v", f"{_DOCKER_SOCKET}:{_DOCKER_SOCKET}",
         "-v", f"{workdir}:{workdir}:rw",
@@ -442,6 +460,10 @@ def build_docker_command(
         "-w", _ALE_WORKDIR,
         "-e", "HOME=/ale-home",
         "-e", "MPLBACKEND=Agg",
+    ])
+    for key, val in TELEMETRY_DISABLE_ENV:
+        cmd.extend(["-e", f"{key}={val}"])
+    cmd.extend([
         img or image(),
         _PYTHON, _RUNNER_SCRIPT, "--spec", spec_path,
     ])

@@ -211,6 +211,17 @@ def main(argv: List[str] | None = None) -> int:
     env = dict(os.environ)
     env.setdefault("MPLBACKEND", "Agg")
     env["PYTHONUNBUFFERED"] = "1"
+    # Force Cua SDK PostHog, OpenTelemetry, and common analytics off even if
+    # the caller launches the container without gbench's -e flags.
+    env.update({
+        "CUA_TELEMETRY": "false",
+        "CUA_TELEMETRY_ENABLED": "false",
+        "CUA_TELEMETRY_DISABLED": "1",
+        "OTEL_SDK_DISABLED": "true",
+        "DO_NOT_TRACK": "1",
+        "POSTHOG_DISABLED": "true",
+        "ANONYMIZED_TELEMETRY": "false",
+    })
 
     cmd = build_ale_cmd(exp_yaml)
     log_path = out_dir / "ale_run.log"

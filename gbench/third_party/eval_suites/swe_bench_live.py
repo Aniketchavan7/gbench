@@ -755,19 +755,297 @@ def _harness_rows(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{k: v for k, v in r.items() if k != "_split"} for r in rows]
 
 
-def launch_harness_command(workdir: str, rows_path: str, preds_path: str, out_dir: str,
-                           workers: int, threads: int, platform: str) -> Tuple[List[str],
-                                                                                Dict[str, str]]:
+_DIFF_GIT_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
+_DIFF_GIT_HEADER_RE = re.compile(
+    r'^diff --git (?:"a/((?:[^"\\]|\\.)+)"|a/(\S+)) '
+    r'(?:"b/((?:[^"\\]|\\.)+)"|b/(\S+))\s*$'
+)
+_DIFF_GIT_SPACED_RE = re.compile(r"^diff --git a/(.+) b/(.+)\s*$")
+_PATCH_FAIL_MARKER = "PATCH FAILED TO APPLY CLEANLY"
+_PATCH_FAIL_BLOCK_RE = re.compile(
+    r"PATCH FAILED TO APPLY CLEANLY(.*?)(?:>>>>>>|\Z)", re.DOTALL
+)
+_PATCH_APPLY_FILENAME = "patch_apply.json"
+
+_PATCH_APPLY_GUARD_SOURCE = (
+    '"""Record per-instance solution_patch apply_patch outcomes."""\n'
+    '''import json
+import os
+import runpy
+import sys
+import threading
+
+
+def _output_dir_from_argv(argv):
+    for idx, arg in enumerate(argv):
+        if arg == "--output_dir" and idx + 1 < len(argv):
+            return argv[idx + 1]
+        if arg.startswith("--output_dir="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def _write_record(out_dir, instance_id, applied):
+    if not out_dir or not instance_id:
+        return
+    root = os.path.abspath(out_dir)
+    inst_dir = os.path.abspath(os.path.join(root, str(instance_id)))
+    if os.path.commonpath([root, inst_dir]) != root or inst_dir == root:
+        return
+    os.makedirs(inst_dir, exist_ok=True)
+    target = os.path.join(inst_dir, "patch_apply.json")
+    tmp = f"{target}.tmp.{os.getpid()}.{threading.get_ident()}"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(
+            {"instance_id": str(instance_id), "applied": bool(applied)}, fh
+        )
+    os.replace(tmp, target)
+
+
+def _install(out_dir):
+    from launch.core.runtime import SetupRuntime
+
+    orig_from_image = SetupRuntime.from_launch_image
+
+    def _wrapped_from_image(image_name, instance_id, *args, **kwargs):
+        rt = orig_from_image(image_name, instance_id, *args, **kwargs)
+        orig_apply = getattr(rt, "apply_patch", None)
+        if callable(orig_apply):
+            def _wrapped_apply(patch, verbose=False, *a, **kw):
+                ok = orig_apply(patch, verbose, *a, **kw)
+                # Upstream evaluation.py passes verbose=False for test_patch
+                # and verbose=True for solution_patch, ignoring the return.
+                if verbose:
+                    try:
+                        _write_record(out_dir, instance_id, ok)
+                    except OSError as exc:
+                        sys.stderr.write(
+                            f"gbench: failed to write patch_apply.json for "
+                            f"{instance_id}: {exc!r}\\n"
+                        )
+                return ok
+
+            rt.apply_patch = _wrapped_apply
+        return rt
+
+    SetupRuntime.from_launch_image = staticmethod(_wrapped_from_image)
+
+
+if __name__ == "__main__":
+    _out = _output_dir_from_argv(sys.argv[1:])
+    try:
+        _install(_out)
+    except Exception as _exc:
+        sys.stderr.write(
+            f"gbench: patch_apply guard not installed: {_exc!r}\\n"
+        )
+    runpy.run_module(
+        "evaluation.evaluation", run_name="__main__", alter_sys=True
+    )
+'''
+)
+
+
+def _is_artifact_diff_path(path: str) -> bool:
+    """Return True if a repo-relative diff path is a build/IDE cache artifact.
+
+    Matches any file under a ``.cache/`` directory segment (for example
+    ``.cache/clangd/*.json``) and CTRF test-runner reports matching
+    ``reports/**/*.ctrf.json`` (including ``reports/*.ctrf.json``).
+    """
+    norm = path.replace("\\", "/").lstrip("/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    parts = [p for p in norm.split("/") if p and p != "."]
+    if not parts:
+        return False
+    if ".cache" in parts[:-1]:
+        return True
+    if parts[-1].endswith(".ctrf.json") and "reports" in parts[:-1]:
+        return True
+    return False
+
+
+def _diff_section_paths(section: str) -> List[str]:
+    """Extract repo-relative a/ and b/ paths from a diff --git block."""
+    first_line = section.splitlines()[0] if section else ""
+    match = _DIFF_GIT_HEADER_RE.match(first_line)
+    if match:
+        a_path = match.group(1) or match.group(2)
+        b_path = match.group(3) or match.group(4)
+        return [p for p in (a_path, b_path) if p]
+    spaced = _DIFF_GIT_SPACED_RE.match(first_line)
+    if spaced:
+        return [spaced.group(1), spaced.group(2)]
+    return []
+
+
+def strip_artifact_diff_sections(patch: str) -> Tuple[str, List[str]]:
+    """Drop ``.cache/`` and ``reports/*.ctrf.json`` sections from a git diff.
+
+    Non-``diff --git`` inputs are returned unchanged. A section is dropped only
+    when both its ``a/`` and ``b/`` paths are artifact paths, so renames
+    involving a real source file are preserved.
+
+    Args:
+        patch: Unified diff string produced by an agent rollout.
+
+    Returns:
+        Tuple of ``(cleaned_patch, stripped_paths)`` where ``stripped_paths``
+        lists the dropped ``b/`` paths in order of appearance.
+    """
+    if not patch or "diff --git " not in patch:
+        return patch, []
+    chunks = _DIFF_GIT_SPLIT_RE.split(patch)
+    preamble = ""
+    if chunks and not chunks[0].startswith("diff --git "):
+        preamble = chunks[0]
+        chunks = chunks[1:]
+    if not chunks:
+        return patch, []
+    kept: List[str] = []
+    stripped: List[str] = []
+    for section in chunks:
+        paths = _diff_section_paths(section)
+        if paths and all(_is_artifact_diff_path(p) for p in paths):
+            stripped.append(paths[-1])
+        else:
+            kept.append(section)
+    if not stripped:
+        return patch, []
+    if not kept:
+        return "", stripped
+    return preamble + "".join(kept), stripped
+
+
+def _patch_touched_paths(patch: str) -> List[str]:
+    """Return unique repo-relative paths touched by a ``diff --git`` patch."""
+    seen: List[str] = []
+    for section in _DIFF_GIT_SPLIT_RE.split(patch or ""):
+        if not section.startswith("diff --git "):
+            continue
+        for path in _diff_section_paths(section):
+            if path not in seen:
+                seen.append(path)
+    return seen
+
+
+def _write_patch_apply_guard(workdir: str) -> str:
+    """Write the per-instance apply_patch recorder script into workdir."""
+    guard_path = os.path.join(workdir, "_gbench_patch_apply_guard.py")
+    with open(guard_path, "w", encoding="utf-8") as fh:
+        fh.write(_PATCH_APPLY_GUARD_SOURCE)
+    return guard_path
+
+
+def _detect_patch_apply_failures(
+    out_dir: str,
+    preds: Dict[str, Dict[str, Any]],
+    harness_output: str,
+) -> Tuple[List[str], bool]:
+    """Identify submitted instances whose ``solution_patch`` failed to apply.
+
+    Reads ``<out_dir>/<instance_id>/patch_apply.json`` written by the guard
+    wrapper first (exact even when ``workers > 1``). If any non-empty
+    prediction lacks that file and ``harness_output`` contains RepoLaunch's
+    ``PATCH FAILED TO APPLY CLEANLY`` banner (which omits ``instance_id``),
+    falls back to matching touched file paths against each failure block, or
+    fails closed on all unrecorded non-empty predictions when ambiguous.
+
+    Args:
+        out_dir: Harness ``--output_dir`` directory.
+        preds: Mapping of ``instance_id`` to ``{"model_patch": str}``.
+        harness_output: Combined stdout/stderr captured from the harness.
+
+    Returns:
+        Tuple of ``(sorted_failed_ids, ambiguous_fallback)``.
+    """
+    nonempty = [
+        iid
+        for iid, entry in preds.items()
+        if str((entry or {}).get("model_patch") or "").strip()
+    ]
+    recorded_failed: set[str] = set()
+    unrecorded: List[str] = []
+    for iid in nonempty:
+        rec_path = os.path.join(out_dir, iid, _PATCH_APPLY_FILENAME)
+        if not os.path.isfile(rec_path):
+            unrecorded.append(iid)
+            continue
+        try:
+            with open(rec_path, encoding="utf-8") as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError):
+            unrecorded.append(iid)
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("applied"), bool):
+            if not rec["applied"]:
+                recorded_failed.add(iid)
+        else:
+            unrecorded.append(iid)
+
+    failed = set(recorded_failed)
+    ambiguous = False
+    if unrecorded and _PATCH_FAIL_MARKER in (harness_output or ""):
+        blocks = _PATCH_FAIL_BLOCK_RE.findall(harness_output)
+        if len(blocks) > len(recorded_failed):
+            paths_by_id = {
+                iid: _patch_touched_paths(
+                    str((preds[iid] or {}).get("model_patch") or "")
+                )
+                for iid in nonempty
+            }
+            for block in blocks:
+                matched_unrec = [
+                    iid
+                    for iid in unrecorded
+                    if any(p in block for p in paths_by_id[iid])
+                ]
+                matched_rec = [
+                    iid
+                    for iid in recorded_failed
+                    if any(p in block for p in paths_by_id[iid])
+                ]
+                if matched_unrec:
+                    failed.update(matched_unrec)
+                    if len(matched_unrec) > 1:
+                        ambiguous = True
+                elif matched_rec:
+                    continue
+                elif len(unrecorded) == 1:
+                    failed.add(unrecorded[0])
+                else:
+                    failed.update(unrecorded)
+                    ambiguous = True
+    return sorted(failed), ambiguous
+
+
+def launch_harness_command(
+    workdir: str,
+    rows_path: str,
+    preds_path: str,
+    out_dir: str,
+    workers: int,
+    threads: int,
+    platform: str,
+    guard_script: Optional[str] = None,
+) -> Tuple[List[str], Dict[str, str]]:
     """(argv, extra environment) of one scoring pass of upstream's multi-language harness:
     `python -m evaluation.evaluation --dataset <rows> --patch_dir <preds> --platform <p>
     --workers N --output_dir <dir> --overwrite 1`, run with the working directory at
     `workdir` (RepoLaunch bind-mounts `<cwd>/tmp` into each task container).
 
+    When `guard_script` is supplied, `python <guard_script>` runs instead of
+    `python -m evaluation.evaluation` so `SetupRuntime.from_launch_image` can
+    record per-instance `apply_patch` outcomes before delegating to
+    `evaluation.evaluation`.
+
     Linux: inside the local image, docker-out-of-docker, `workdir` identity-mounted so the
     bind-mount source exists on the host daemon, as the caller's uid, with the thread-cap shim
     (swe_thread_cap) as for the fork harness. Windows: on this host, from the pinned checkout
     (GBENCH_SWE_BENCH_LIVE_HARNESS_DIR), with PYTHONUTF8 as upstream's README asks."""
-    harness = ["python", "-m", "evaluation.evaluation", "--dataset", rows_path,
+    entry = [guard_script] if guard_script else ["-m", "evaluation.evaluation"]
+    harness = ["python", *entry, "--dataset", rows_path,
                "--patch_dir", preds_path, "--platform", platform,
                "--workers", str(max(1, workers)), "--output_dir", out_dir, "--overwrite", "1"]
     if platform == "windows":
@@ -812,10 +1090,19 @@ def make_launch_scorer(setting: str, rows: Sequence[Dict[str, Any]], platform: s
             for r in _harness_rows(rows):
                 f.write(json.dumps(r, default=str) + "\n")
         preds = {}
+        stripped_by_id: Dict[str, List[str]] = {}
         for tr in sample_traces:
             iid = (tr.get("extra_payload") or {}).get("instance_id")
             if iid:
-                preds[iid] = {"model_patch": trace_patch(tr)}
+                cleaned, stripped = strip_artifact_diff_sections(
+                    trace_patch(tr)
+                )
+                if stripped:
+                    stripped_by_id[iid] = stripped
+                    tr["stripped_artifact_paths"] = stripped
+                preds[iid] = {"model_patch": cleaned}
+        if stripped_by_id:
+            metrics["stripped_artifact_paths"] = stripped_by_id
         preds_path = os.path.join(workdir, "preds.json")
         with open(preds_path, "w", encoding="utf-8") as f:
             json.dump(preds, f)
@@ -831,8 +1118,11 @@ def make_launch_scorer(setting: str, rows: Sequence[Dict[str, Any]], platform: s
                 host_pull_images, [images.get(i) for i in preds if images.get(i)], workers)
             metrics["harness_image_pulls"] = image_pull_summary(pulls)
         threads = swe_thread_cap.resolve_threads(workers) if platform == "linux" else 0
-        cmd, extra_env = launch_harness_command(workdir, rows_path, preds_path, out_dir,
-                                                workers, threads, platform)
+        guard_script = _write_patch_apply_guard(workdir)
+        cmd, extra_env = launch_harness_command(
+            workdir, rows_path, preds_path, out_dir, workers, threads,
+            platform, guard_script=guard_script,
+        )
         metrics["harness"] = {
             "tree": f"microsoft/SWE-bench-Live@{MAIN_COMMIT} evaluation/evaluation.py",
             "repolaunch": f"microsoft/RepoLaunch@{REPOLAUNCH_COMMIT}",
@@ -852,34 +1142,79 @@ def make_launch_scorer(setting: str, rows: Sequence[Dict[str, Any]], platform: s
             return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env)
         proc = await asyncio.to_thread(_run)
         log_path = os.path.join(workdir, "harness_output.txt")
+        combined_output = (
+            (proc.stdout or "")
+            + "\n----- STDERR -----\n"
+            + (proc.stderr or "")
+        )
         try:
             with open(log_path, "w", encoding="utf-8") as f:
-                f.write((proc.stdout or "") + "\n----- STDERR -----\n" + (proc.stderr or ""))
+                f.write(combined_output)
         except OSError:
             pass
         report_path = os.path.join(out_dir, "results.json")
         resolved: set = set()
         verdictless: set = set()
+        patch_apply_failed: List[str] = []
         report_ok = os.path.isfile(report_path)
         if report_ok:
             with open(report_path, encoding="utf-8") as f:
                 rep = json.load(f)
             resolved = set(rep.get("success_ids") or [])
             verdictless = set(rep.get("error_ids") or []) | set(rep.get("incomplete_ids") or [])
-            metrics["harness_report"] = {k: rep.get(k) for k in (
+            hrep = {k: rep.get(k) for k in (
                 "submitted", "success", "failure", "empty_patch", "error", "incomplete",
                 "success_ids", "failure_ids", "empty_patch_ids", "error_ids",
                 "incomplete_ids")}
+            patch_apply_failed, ambiguous_apply = _detect_patch_apply_failures(
+                out_dir, preds, combined_output
+            )
+            if patch_apply_failed:
+                failed_set = set(patch_apply_failed)
+                demoted = sorted(resolved & failed_set)
+                resolved -= failed_set
+                empty_set = set(hrep.get("empty_patch_ids") or [])
+                success_ids = [
+                    i for i in (hrep.get("success_ids") or [])
+                    if i not in failed_set
+                ]
+                failure_ids = list(hrep.get("failure_ids") or [])
+                for iid in patch_apply_failed:
+                    if (
+                        iid not in failure_ids
+                        and iid not in verdictless
+                        and iid not in empty_set
+                    ):
+                        failure_ids.append(iid)
+                hrep["success_ids"] = success_ids
+                hrep["failure_ids"] = failure_ids
+                hrep["success"] = len(success_ids)
+                hrep["failure"] = len(failure_ids)
+                hrep["patch_apply_failed_ids"] = patch_apply_failed
+                if ambiguous_apply:
+                    hrep["patch_apply_failed_ambiguous"] = True
+                logger.warning(
+                    "swe_bench_live %s: %d instance(s) failed apply_patch "
+                    "(%s); demoted %d from resolved (%s).",
+                    setting, len(patch_apply_failed), patch_apply_failed,
+                    len(demoted), demoted,
+                )
+            else:
+                hrep["patch_apply_failed_ids"] = []
+            metrics["harness_report"] = hrep
         else:
             logger.error("swe_bench_live %s: the harness wrote no results.json (rc=%s); its "
                          "output is in %s", setting, proc.returncode, log_path)
             # `report_error`, not `error`: results.json's own `error` is a count.
             metrics["harness_report"] = {"report_error": "harness report not produced",
                                          "harness_output_file": log_path}
+        failed_apply_set = set(patch_apply_failed)
         for tr in sample_traces:
             iid = (tr.get("extra_payload") or {}).get("instance_id")
             tr["is_correct"] = iid in resolved
             tr["status"] = "OK"
+            if iid in failed_apply_set:
+                tr["patch_apply_failed"] = True
             if not report_ok and (preds.get(iid) or {}).get("model_patch", "").strip():
                 # No report, so no verdict for any submitted patch (an empty patch is the
                 # model's outcome, unresolved, with or without the harness).

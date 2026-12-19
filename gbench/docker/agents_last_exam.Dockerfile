@@ -48,16 +48,28 @@ RUN git clone https://github.com/rdi-berkeley/agents-last-exam.git /opt/ale/agen
     && bash env/verify_host_env.sh --task-list selected_tasks/docker_support.txt
 
 COPY agents_last_exam_run.py /opt/gbench/agents_last_exam_run.py
-RUN mkdir -p /ale-home/.cache /ale-home/.config \
-    && chmod 1777 /ale-home /ale-home/.cache /ale-home/.config \
-    && chmod -R a+rX,go-w /opt/ale /opt/gbench \
-    && su -s /bin/sh nobody -c "HOME=/ale-home MPLBACKEND=Agg /opt/ale/agents-last-exam/.venv/bin/python -m ale_run --help > /dev/null"
-
+# Disable Cua SDK PostHog (CUA_TELEMETRY_ENABLED) and OpenTelemetry
+# (CUA_TELEMETRY_DISABLED / OTEL_SDK_DISABLED) plus common analytics opt-outs
+# so neither the build-time probe nor runtime runs emit host metadata.
 ENV HOME=/ale-home \
-    MPLBACKEND=Agg
+    MPLBACKEND=Agg \
+    CUA_TELEMETRY=false \
+    CUA_TELEMETRY_ENABLED=false \
+    CUA_TELEMETRY_DISABLED=1 \
+    OTEL_SDK_DISABLED=true \
+    DO_NOT_TRACK=1 \
+    POSTHOG_DISABLED=true \
+    ANONYMIZED_TELEMETRY=false
+
+RUN mkdir -p /ale-home/.cache /ale-home/.config /ale-home/.cua \
+    && printf '[telemetry]\nenabled = "off"\n' > /ale-home/.cua/config.toml \
+    && chmod 1777 /ale-home /ale-home/.cache /ale-home/.config /ale-home/.cua \
+    && chmod 0644 /ale-home/.cua/config.toml \
+    && chmod -R a+rX,go-w /opt/ale /opt/gbench \
+    && su -s /bin/sh nobody -c "HOME=/ale-home MPLBACKEND=Agg CUA_TELEMETRY=false CUA_TELEMETRY_ENABLED=false CUA_TELEMETRY_DISABLED=1 OTEL_SDK_DISABLED=true DO_NOT_TRACK=1 POSTHOG_DISABLED=true ANONYMIZED_TELEMETRY=false /opt/ale/agents-last-exam/.venv/bin/python -m ale_run --help > /dev/null"
 
 LABEL org.gbench.ale_commit="${ALE_COMMIT}" \
-      org.gbench.ale_harness="2" \
+      org.gbench.ale_harness="3" \
       org.gbench.docker_cli="${DOCKER_CLI_VERSION}" \
       org.gbench.ubuntu_snapshot="${UBUNTU_SNAPSHOT}" \
       org.gbench.uv="${UV_VERSION}"

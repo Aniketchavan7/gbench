@@ -450,9 +450,9 @@ class LogManager:
         self,
         model_name: str,
         format: str,
-        input_length: int,
+        input_length: int | str,
         output_length: int,
-        batch_size: int,
+        batch_size: int | str,
     ) -> Path:
         """Generate path for throughput benchmark log file."""
         filename = (

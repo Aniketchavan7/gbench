@@ -319,6 +319,7 @@ def test_paired_managed_baseline_and_specdec_run(tmp_path, monkeypatch):
                 "e2e_p50_ms": 2000.0 if is_base else 1100.0,
                 "ttft_p50_ms": 40.0,
                 "mean_acceptance_length": None if is_base else 2.2,
+                "num_drafts": None if is_base else 40,
             },
             "per_category": {},
             "num_conversations": len(items),
@@ -385,6 +386,7 @@ def test_multi_gamma_and_multi_concurrency_sweep(tmp_path, monkeypatch):
                 "e2e_p50_ms": 1000.0 / (1.0 if gamma == 0 else 1.8),
                 "ttft_p50_ms": 30.0,
                 "mean_acceptance_length": None if gamma == 0 else (2.5 if gamma == 4 else 2.7),
+                "num_drafts": None if gamma == 0 else 40,
             },
             "per_category": {},
             "num_conversations": len(items),
@@ -493,6 +495,7 @@ def test_specdec_runner_autodetects_algorithm_without_flag(monkeypatch, tmp_path
                 "e2e_p50_ms": 1000.0 if gamma == 0 else 540.0,
                 "ttft_p50_ms": 30.0,
                 "mean_acceptance_length": None if gamma == 0 else 2.6,
+                "num_drafts": None if gamma == 0 else 40,
             },
             "per_category": {},
             "num_conversations": len(items),
@@ -975,10 +978,15 @@ def test_specdec_runner_autodetect_tp_size_trust_remote_code_and_provenance(monk
     async def fake_exec(**kw):
         captured_thinking.append(kw.get("thinking"))
         return {
-            "overall": {"output_tok_s": 50.0, "ttft_p50_ms": 10.0, "tpot_p50_ms": 20.0},
+            "overall": {
+                "output_tok_s": 50.0,
+                "ttft_p50_ms": 10.0,
+                "tpot_p50_ms": 20.0,
+                "num_drafts": 12,
+            },
             "per_category": {},
             "num_conversations": 1,
-            "metrics_available": False,
+            "metrics_available": True,
         }
 
     monkeypatch.setattr(runner, "_execute_workload", fake_exec)
