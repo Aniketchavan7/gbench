@@ -25,7 +25,7 @@ export function isWerOrCerRecord(rec: SummaryRecord): boolean {
 /**
  * Format an eval score for display:
  * - BPB (`higher_is_better === false` + bpb metric): `1.2345 bpb`
- * - WER/CER (`higher_is_better === false` + wer/cer metric): `4.25%`
+ * - WER/CER (`higher_is_better === false` + wer/cer metric): `4.25% WER` / `4.25% CER` / `4.25% er`
  * - Other lower-is-better scalar: `1.2345`
  * - Standard accuracy: `85.20%`
  */
@@ -38,7 +38,11 @@ export function formatEvalScore(rec: SummaryRecord): string {
       return `${rec.accuracy.toFixed(4)} bpb`;
     }
     if (isWerOrCerRecord(rec)) {
-      return `${rec.accuracy.toFixed(2)}%`;
+      const metric = String(rec.metric ?? '').toLowerCase();
+      const hasWer = metric.includes('wer');
+      const hasCer = metric.includes('cer');
+      const suffix = hasWer && !hasCer ? 'WER' : hasCer && !hasWer ? 'CER' : 'er';
+      return `${rec.accuracy.toFixed(2)}% ${suffix}`;
     }
     return rec.accuracy.toFixed(4);
   }

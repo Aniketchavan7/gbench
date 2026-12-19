@@ -33,7 +33,9 @@ from gbench.web.security import validate_remote_endpoint
 
 BenchmarkMode = Literal["performance", "evals", "golden", "quality", "specdec"]
 GoldenTrack = Literal["all", "capability", "api_contract"]
-SpecDecAlgorithm = Literal["mtp", "eagle", "eagle3", "dflash", "dspark", "ngram", "draft_model"]
+SpecDecAlgorithm = Literal[
+    "mtp", "eagle", "eagle3", "dflash", "dspark", "ngram", "draft_model"
+]
 SpecDecDataset = Literal["mtbench", "speed", "random"]
 SpecDecSpeedSplit = Literal[
     "qualitative",
@@ -421,16 +423,49 @@ class JobSpec(BaseModel):
                 "shard cannot be combined with smoke or parallel_suites > 1"
             )
         if self.evals or self.evals_only or self.mode == "evals":
-            if self.max_output_tokens is None:
-                from gbench.runners.eval_suites.base import default_max_output_tokens
-                self.max_output_tokens = default_max_output_tokens(
+            # Validate against the effective default without mutating
+            # self.max_output_tokens, so omitted values stay omitted in argv
+            # (matching cliPreview.ts).
+            mot_explicit = self.max_output_tokens is not None
+            if mot_explicit:
+                effective_max_out = int(self.max_output_tokens or 0)
+            else:
+                from gbench.runners.eval_suites.base import (
+                    default_max_output_tokens,
+                )
+
+                effective_max_out = default_max_output_tokens(
                     bool(self.eval_thinking)
+                )
+            logprob_only_default = False
+            if (
+                not mot_explicit
+                and not is_remote
+                and self.max_model_len is not None
+                and self.max_model_len > 0
+                and self.evals
+            ):
+                from gbench.smoke import LOGPROB_SUITES
+
+                logprob_all = LOGPROB_SUITES | {
+                    "arc_challenge", "arc_easy", "boolq", "hellaswag", "piqa",
+                    "winogrande", "wikitext", "paloma", "long_context_ppl",
+                }
+                tokens = [
+                    sub.strip().lower()
+                    for item in self.evals
+                    for sub in str(item).split(",")
+                    if sub.strip()
+                ]
+                logprob_only_default = bool(tokens) and all(
+                    t in logprob_all for t in tokens
                 )
             if (
                 not is_remote
+                and not logprob_only_default
                 and self.max_model_len is not None
                 and self.max_model_len > 0
-                and self.max_output_tokens > self.max_model_len - 256
+                and effective_max_out > self.max_model_len - 256
             ):
                 raise ValueError(
                     "max_output_tokens must leave at least 256 tokens "

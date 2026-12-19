@@ -151,7 +151,9 @@ export function Layout({
                   : `${hw.gpus_idle}/${hw.gpus} GPUs idle`}
               </span>
               {!isRemoteOnlyDisplay && hw.gpu_total_vram_gb > 0 && (
-                <span>· {hw.gpu_free_vram_gb}G free</span>
+                <span>
+                  · {hw.gpu_idle_free_vram_gb ?? hw.gpu_free_vram_gb}G free
+                </span>
               )}
             </div>
           )}

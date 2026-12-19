@@ -231,7 +231,7 @@ export function parseTelemetryLines(
   };
 
   const enterCapabilityPillar = (
-    pillar: 'evals' | 'golden' | 'quality',
+    pillar: 'evals' | 'golden' | 'quality' | 'specdec',
     forceReset = false,
   ) => {
     const changed = stage.pillar !== pillar;
@@ -636,6 +636,40 @@ export function parseTelemetryLines(
       const lvl: TelemetryLevel = body.includes('withheld') ? 'warn' : 'success';
       if (lvl === 'warn') warnCount += 1;
       addMilestone(i, timestamp, lvl, body);
+      continue;
+    }
+
+    // Speculative Decoding / MTP live-log milestones
+    if (body.includes('Running Speculative Decoding / MTP benchmark')) {
+      enterCapabilityPillar('specdec', true);
+      stage.detail = 'Running';
+      addMilestone(i, timestamp, 'info', body);
+      continue;
+    }
+    if (body.includes('Running paired autoregressive baseline')) {
+      enterCapabilityPillar('specdec');
+      stage.detail = 'Paired baseline';
+      addMilestone(i, timestamp, 'info', body);
+      continue;
+    }
+    if (body.includes('Launching managed vLLM server for specdec')) {
+      enterCapabilityPillar('specdec');
+      stage.detail = 'Starting vLLM server';
+      addMilestone(i, timestamp, 'info', 'Launching managed vLLM server for specdec');
+      continue;
+    }
+    const sdAuto = /Auto-detected speculative decoding algorithm '([^']+)'/.exec(body);
+    if (sdAuto) {
+      enterCapabilityPillar('specdec');
+      stage.detail = `Detected ${sdAuto[1]}`;
+      addMilestone(i, timestamp, 'info', body);
+      continue;
+    }
+    if (body.includes('Saved specdec results to')) {
+      enterCapabilityPillar('specdec');
+      stage.detail = 'Complete';
+      metrics.completedBlocks += 1;
+      addMilestone(i, timestamp, 'success', body);
       continue;
     }
 

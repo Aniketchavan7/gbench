@@ -23,8 +23,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from gbench.runners.eval_suites import resolve_suite_name
+from gbench.runners.eval_suites.licenses import filter_suites_by_license
 from gbench.runners.evals import (
     builtin_all_suites,
+    builtin_audio_suites,
     builtin_pt_suites,
     builtin_safety_suites,
 )
@@ -36,6 +38,7 @@ _UNIT_BY_MODE: Dict[str, str] = {
     "evals": "suites",
     "golden": "tasks",
     "quality": "scenarios",
+    "specdec": "models",
 }
 
 _CAMPAIGN_LENGTHS: Dict[str, Tuple[List[int], List[int]]] = {
@@ -102,6 +105,22 @@ _QUALITY_PHASE_MATCHERS: Tuple[Tuple[str, str], ...] = (
 )
 
 
+# SpecDec / MTP log patterns
+_SPECDEC_START_RE = re.compile(
+    r"Running Speculative Decoding / MTP benchmark"
+)
+_SPECDEC_BASELINE_RE = re.compile(
+    r"Running paired autoregressive baseline"
+)
+_SPECDEC_LAUNCH_RE = re.compile(
+    r"Launching managed vLLM server for specdec"
+)
+_SPECDEC_AUTODETECT_RE = re.compile(
+    r"Auto-detected speculative decoding algorithm '([^']+)'"
+)
+_SPECDEC_SAVED_RE = re.compile(r"Saved specdec results to\s+")
+
+
 def _resolve_eval_suites(spec: JobSpec) -> List[str]:
     """Expand and deduplicate selected eval suite names."""
     raw = [
@@ -120,6 +139,8 @@ def _resolve_eval_suites(spec: JobSpec) -> List[str]:
             expanded = builtin_pt_suites()
         elif token == "safety":
             expanded = builtin_safety_suites()
+        elif token == "audio":
+            expanded = builtin_audio_suites()
         else:
             try:
                 expanded = [resolve_suite_name(token)]
@@ -128,6 +149,13 @@ def _resolve_eval_suites(spec: JobSpec) -> List[str]:
         for suite in expanded:
             if suite not in out:
                 out.append(suite)
+    if spec.exclude_nc or spec.exclude_gated or spec.exclude_undeclared:
+        out, _ = filter_suites_by_license(
+            out,
+            exclude_nc=bool(spec.exclude_nc),
+            exclude_gated=bool(spec.exclude_gated),
+            exclude_undeclared=bool(spec.exclude_undeclared),
+        )
     return out
 
 
@@ -232,6 +260,9 @@ class ProgressTracker:
         )
         self._quality_completed = 0
 
+        # SpecDec state
+        self._specdec_completed = 0
+
         if self._mode == "performance":
             self._sync_metadata_mm()
 
@@ -268,6 +299,8 @@ class ProgressTracker:
             self._feed_golden(line)
         elif self._mode == "quality":
             self._feed_quality(line)
+        elif self._mode == "specdec":
+            self._feed_specdec(line)
 
     def snapshot(self) -> JobProgress:
         """Return a current JobProgress snapshot."""
@@ -536,6 +569,21 @@ class ProgressTracker:
                 self._quality_completed += int(m.group(2))
             self._phase = f"complete · {m.group(1)}/{m.group(2)} passed"
 
+    def _feed_specdec(self, line: str) -> None:
+        if _SPECDEC_SAVED_RE.search(line):
+            self._specdec_completed += 1
+            self._phase = "saved results"
+        elif _SPECDEC_BASELINE_RE.search(line):
+            self._phase = "paired baseline"
+        elif _SPECDEC_LAUNCH_RE.search(line):
+            self._phase = "starting vLLM server"
+        elif m := _SPECDEC_AUTODETECT_RE.search(line):
+            self._phase = f"detected {m.group(1)}"
+        elif _GOLDEN_START_RE.search(line):
+            self._phase = "verifying Golden Set"
+        elif _SPECDEC_START_RE.search(line):
+            self._phase = "running specdec"
+
     def _compute_total(self) -> Optional[int]:
         if self._mode == "performance":
             return self._perf_total()
@@ -545,6 +593,8 @@ class ProgressTracker:
             return self._k * self._golden_per_model
         if self._mode == "quality":
             return self._quality_total
+        if self._mode == "specdec":
+            return self._k
         return None
 
     def _perf_total(self) -> Optional[int]:
@@ -643,4 +693,13 @@ class ProgressTracker:
             return self._golden_completed
         if self._mode == "quality":
             return self._quality_completed
+        if self._mode == "specdec":
+            disk_done = 0
+            if self._run_dir is not None and self._run_dir.is_dir():
+                disk_done = sum(
+                    1
+                    for p in self._run_dir.glob("specdec_*.json")
+                    if p.is_file()
+                )
+            return max(self._specdec_completed, disk_done)
         return 0
