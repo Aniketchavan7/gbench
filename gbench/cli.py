@@ -1212,11 +1212,13 @@ raised, an unreachable endpoint): not a verdict on the model.
     )
     eval_group.add_argument(
         "--list-plugins",
-        nargs="?",
-        const=".",
         default=None,
         metavar="PATH",
-        help="List all evaluation plugins discovered at PATH (defaults to current directory) and exit",
+        help=(
+            "List evaluation plugins discovered at PATH and exit. "
+            "PATH is required and must be trusted: discovery imports "
+            ".py files found under PATH."
+        ),
     )
     eval_group.add_argument(
         "--eval-provenance",
@@ -2505,7 +2507,9 @@ def main(argv: Optional[list[str]] = None):
         return 0
 
     if getattr(args, "list_plugins", None) is not None:
-        target_path = args.list_plugins
+        target_path = str(args.list_plugins).strip()
+        if not target_path:
+            parser.error("--list-plugins requires a non-empty PATH.")
         from .runners.eval_suites.loader import discover_and_register_plugins, CUSTOM_PILLARS
         discovered = discover_and_register_plugins([target_path])
         if not discovered:

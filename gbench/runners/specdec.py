@@ -63,7 +63,7 @@ from ..core.config import (
 from ..core.models import ModelConfig
 from ..utils import endpoint as _endpoint
 from ..utils import process_groups as _process_groups
-from ..utils.dependency_checks import vllm_cli
+from ..utils.dependency_checks import VLLM_BIN_ENV, vllm_cli
 from ..utils.log_manager import write_redacted_json
 
 logger = logging.getLogger(__name__)
@@ -795,6 +795,32 @@ def _normalize_gpu_list(raw: Any) -> Optional[List[str]]:
     return [val] if val else None
 
 
+def _has_specdec_counters(
+    before: Optional[Dict[str, Any]],
+    after: Optional[Dict[str, Any]],
+) -> bool:
+    """Return True when both /metrics scrapes expose speculative draft counts.
+
+    ``parse_metrics`` omits absent series rather than reporting zero, so an
+    HTTP 200 scrape from a plain (non-speculative) server yields a dict without
+    ``"spec_drafts"``. Requiring the key in both scrapes prevents reporting
+    ``metrics_available=True`` when no ``vllm:spec_decode_*`` delta exists.
+
+    Args:
+        before: Parsed ``/metrics`` snapshot taken before the workload.
+        after: Parsed ``/metrics`` snapshot taken after the workload.
+
+    Returns:
+        True iff both snapshots are dicts containing ``"spec_drafts"``.
+    """
+    return (
+        isinstance(before, dict)
+        and isinstance(after, dict)
+        and "spec_drafts" in before
+        and "spec_drafts" in after
+    )
+
+
 class SpecDecBenchmarkRunner:
     """Runner for speculative decoding and MTP latency/acceptance benchmarks."""
 
@@ -1035,11 +1061,41 @@ class SpecDecBenchmarkRunner:
                     )
                     raise RuntimeError(f"{header}{summary}")
                 try:
-                    r = requests.get(f"http://127.0.0.1:{port}/health", timeout=2)
-                    if r.status_code == 200:
-                        return proc, base_url, port
-                except Exception:  # noqa: BLE001
-                    pass
+                    r = requests.get(
+                        f"http://127.0.0.1:{port}/health", timeout=2
+                    )
+                    healthy = r.status_code == 200
+                except (requests.exceptions.RequestException, OSError):
+                    healthy = False
+                if healthy:
+                    from .serving import listener_owned_by_session
+
+                    # A GBENCH_VLLM_BIN wrapper may detach or launch inside a
+                    # container outside this session, so skip the /proc check
+                    # in that case (matching ServingBenchmarkRunner).
+                    proc_pid = getattr(proc, "pid", None)
+                    owned = (
+                        listener_owned_by_session(port, proc_pid)
+                        if proc_pid is not None
+                        and not os.environ.get(VLLM_BIN_ENV, "").strip()
+                        else None
+                    )
+                    if owned is False:
+                        self._stop_managed_server(proc, wait_for_vram=False)
+                        raise RuntimeError(
+                            f"Another process answers on port {port}; the "
+                            "listener is not the managed vLLM server gbench "
+                            "started. Set a unique GBENCH_SERVER_PORT and "
+                            "retry."
+                        )
+                    if owned is None:
+                        logger.info(
+                            "Could not confirm from /proc that port %d is "
+                            "owned by the managed vLLM server (pid=%s).",
+                            port,
+                            proc_pid,
+                        )
+                    return proc, base_url, port
                 time.sleep(1.0)
 
             self._stop_managed_server(proc, wait_for_vram=False, close_log=False)
@@ -1205,7 +1261,9 @@ class SpecDecBenchmarkRunner:
             "overall": overall,
             "per_category": per_category,
             "num_conversations": len(items),
-            "metrics_available": metrics_before is not None and metrics_after is not None,
+            "metrics_available": _has_specdec_counters(
+                metrics_before, metrics_after
+            ),
         }
 
     def run(
@@ -1390,6 +1448,26 @@ class SpecDecBenchmarkRunner:
                             thinking=thinking,
                         )
                     )
+                    if not remote_ep and scfg is not None and items:
+                        num_drafts = (metrics.get("overall") or {}).get(
+                            "num_drafts"
+                        )
+                        if (
+                            not isinstance(num_drafts, (int, float))
+                            or isinstance(num_drafts, bool)
+                            or num_drafts <= 0
+                        ):
+                            raise RuntimeError(
+                                "Managed speculative decoding run "
+                                f"(algorithm={algorithm!r}, "
+                                f"draft_length={gamma_val}, "
+                                f"concurrency={conc}) recorded "
+                                f"num_drafts={num_drafts!r} on {base_url}; "
+                                "expected positive "
+                                "vllm:spec_decode_num_drafts counters. "
+                                "Refusing to report a non-speculative or "
+                                "uninstrumented result."
+                            )
                     base_entry = baseline_by_conc.get(conc)
                     sp = (
                         compute_specdec_speedup(base_entry["overall"], metrics["overall"])

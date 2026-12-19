@@ -103,6 +103,97 @@ def split_engine_args(tokens: Sequence[str], engine_options: Optional[frozenset]
     return kept, dropped
 
 
+_MM_RANDOM_FALLBACK_MARKER = "default to random dataset"
+_DEFAULT_MIN_MM_IMAGE_TOKENS = 16
+
+
+def _min_expected_mm_image_tokens(
+    per_img: Optional[int], per_img_source: str
+) -> int:
+    """Compute a conservative lower bound on expanded tokens per 256x256 image.
+
+    When ``per_img`` was measured directly by the model's HF processor on a
+    256x256 image, require at least half of that count (allowing small vLLM vs
+    HF wrapper-token differences while catching dropped images). For static
+    config counts (which may reflect a larger default resolution on dynamic-res
+    VLMs) or unknown counts, fall back to a smaller positive floor.
+
+    Args:
+        per_img: Estimated tokens per image, or None if unknown.
+        per_img_source: Provenance string returned by ``_mm_image_tokens``.
+
+    Returns:
+        Minimum expected prompt tokens contributed by each image.
+    """
+    if (
+        isinstance(per_img, int)
+        and not isinstance(per_img, bool)
+        and per_img > 0
+    ):
+        if per_img_source.startswith("processor"):
+            return max(_DEFAULT_MIN_MM_IMAGE_TOKENS, per_img // 2)
+        return max(_DEFAULT_MIN_MM_IMAGE_TOKENS, min(64, per_img // 4))
+    return _DEFAULT_MIN_MM_IMAGE_TOKENS
+
+
+def _validate_mm_throughput_output(
+    *,
+    stdout: str,
+    stderr: str,
+    metrics: Dict[str, Any],
+    num_prompts: int,
+    text_len: int,
+    out_toks: int,
+    n_img: int,
+    per_img: Optional[int],
+    per_img_source: str,
+) -> None:
+    """Verify that an offline MM throughput run actually encoded its images.
+
+    Args:
+        stdout: Captured subprocess standard output.
+        stderr: Captured subprocess standard error.
+        metrics: Parsed ``vllm bench throughput`` metrics dict.
+        num_prompts: Number of prompts requested.
+        text_len: Clamped text-only prompt token length per request.
+        out_toks: Total expected generated output tokens across all prompts.
+        n_img: Expected number of images per request.
+        per_img: Estimated tokens per image, or None if unknown.
+        per_img_source: Provenance string for ``per_img``.
+
+    Raises:
+        RuntimeError: If vLLM fell back to the text-only ``random`` dataset or
+            if reported prompt tokens are too small to contain the images.
+    """
+    combined = f"{stdout or ''}\n{stderr or ''}".lower()
+    if _MM_RANDOM_FALLBACK_MARKER in combined:
+        raise RuntimeError(
+            "MM throughput validation FAILED: vLLM reported falling back to "
+            "the text-only random dataset ('default to random dataset'), so "
+            "images were dropped."
+        )
+    if num_prompts <= 0 or n_img <= 0:
+        return
+    total_tokens = metrics.get("total_num_tokens")
+    if isinstance(total_tokens, bool) or not isinstance(
+        total_tokens, (int, float)
+    ):
+        return
+    prompt_tokens = float(total_tokens) - float(out_toks)
+    min_per_img = _min_expected_mm_image_tokens(per_img, per_img_source)
+    min_prompt_tokens = num_prompts * (text_len + n_img * min_per_img)
+    if prompt_tokens < min_prompt_tokens:
+        raise RuntimeError(
+            "MM throughput validation FAILED: observed "
+            f"{prompt_tokens:.0f} total prompt tokens "
+            f"({prompt_tokens / num_prompts:.1f}/req, "
+            f"total_num_tokens={total_tokens}, output_tokens={out_toks}), "
+            f"below minimum {min_prompt_tokens} "
+            f"({text_len} text + {n_img} x >={min_per_img} image tokens/req, "
+            f"source={per_img_source!r}). Images appear to have been dropped."
+        )
+
+
 class ThroughputBenchmarkRunner:
     """Runner for vLLM throughput benchmarks."""
 
@@ -723,6 +814,7 @@ class ThroughputBenchmarkRunner:
                     )
                     # Actual iterations
                     mm_iter_results = []
+                    last_mm_error: Optional[Exception] = None
                     for mi in range(self.config.num_iterations):
                         logger.info(f"MM iteration {mi+1}/{self.config.num_iterations}")
                         try:
@@ -731,13 +823,20 @@ class ThroughputBenchmarkRunner:
                                 num_prompts=cfg["num_prompts"],
                                 output_length=cfg["output_length"],
                                 input_length=cfg["input_length"],
+                                iteration=mi + 1,
                             )
                             mm_iter_results.append(mm_r)
                         except Exception as ie:
+                            last_mm_error = ie
                             logger.error(f"MM iteration {mi+1} failed: {ie}")
                             continue
                     if not mm_iter_results:
-                        raise RuntimeError("All MM iterations failed")
+                        detail = (
+                            f" (last error: {last_mm_error})"
+                            if last_mm_error is not None
+                            else ""
+                        )
+                        raise RuntimeError(f"All MM iterations failed{detail}")
                     # Aggregate with same metrics as text throughput
                     mm_metrics = [
                         "request_throughput",
@@ -819,6 +918,38 @@ class ThroughputBenchmarkRunner:
 
         return results
 
+    def _save_mm_throughput_log(
+        self,
+        *,
+        model: ModelConfig,
+        format: ModelFormat,
+        text_len: int,
+        output_length: int,
+        iteration: Optional[int],
+        stdout: str,
+        stderr: str,
+    ) -> Optional[Path]:
+        """Persist full stdout/stderr for one MM throughput subprocess run."""
+        if not getattr(self.config, "enable_logging", True):
+            return None
+        lm = getattr(self.config, "log_manager", None)
+        if lm is None:
+            return None
+        batch_tag = f"na_iter{iteration}" if iteration is not None else "na"
+        try:
+            log_file = lm.get_throughput_log_path(
+                model.short_name,
+                format.value,
+                f"mm{text_len}",
+                output_length,
+                batch_tag,
+            )
+            lm.save_log(log_file, stdout or "", stderr or "")
+            return log_file
+        except OSError as exc:
+            logger.warning("Could not save MM throughput log: %s", exc)
+            return None
+
     def _run_multimodal_throughput(
         self,
         model: ModelConfig,
@@ -826,6 +957,7 @@ class ThroughputBenchmarkRunner:
         num_prompts: int,
         output_length: int,
         input_length: int = 0,
+        iteration: Optional[int] = None,
     ) -> dict:
         """Run multimodal throughput benchmark using the random-mm dataset.
 
@@ -902,25 +1034,22 @@ class ThroughputBenchmarkRunner:
         text_len = max(16, text_len)
 
         try:
-            # random-mm uses the default vllm backend and builds the multimodal
-            # requests itself; no dataset file or local media dir is needed.
+            # random-mm builds synthetic multimodal requests in memory via the
+            # vllm-chat backend; no dataset file or local media dir is read,
+            # though vLLM's validate_args() still requires a non-empty
+            # --dataset-path or it silently resets random-mm to random.
             cmd = [
                 *vllm_cli(), "bench", "throughput",
                 "--model", model.get_model_path(format),
-                # REQUIRED for multimodal: only the vllm-chat backend attaches the
-                # images. With the default backend, get_samples is called with
-                # multimodal_backends=() and the images are silently dropped.
-                # vllm-chat sets enable_multimodal_chat=True, so random-mm emits a
-                # chat-format prompt (list: [{text},{image_url}xN]) that
-                # run_vllm_chat feeds to llm.chat, and the vision tower encodes them.
-                # VERIFIED by controlled A/B (24 prompts, 64 text tok, 256x256 imgs):
-                # 0 img = 57.1 req/s, 2 img -> 4 img falls monotonically to ~39.5
-                # req/s (~31% slower: real vision work per request).
-                # NOTE: "Total num prompt tokens" counts TEXT ONLY, so it is
-                # identical with/without images and is NOT a valid image-presence
-                # check; use throughput (req/s) instead.
+                # REQUIRED for multimodal: only the vllm-chat backend attaches
+                # the images (enable_multimodal_chat=True), emitting chat
+                # prompts ([{text}, {image_url} x N]) that run_vllm_chat feeds
+                # to llm.chat so the vision tower encodes them. vLLM's
+                # total_num_tokens includes expanded image prompt tokens, which
+                # _validate_mm_throughput_output verifies after the run.
                 "--backend", "vllm-chat",
                 "--dataset-name", "random-mm",
+                "--dataset-path", "unused",
                 "--num-prompts", str(num_prompts),
                 # random-mm reads --random-input-len/--random-output-len (NOT the
                 # generic --input-len/--output-len, which it silently ignores).
@@ -988,11 +1117,17 @@ class ThroughputBenchmarkRunner:
             # level expansion of those image_url parts is separately proven
             # (run_vllm_chat -> prompt_token_ids grow ~256/img); the runner always
             # uses --backend vllm-chat, asserted here.
-            if "vllm-chat" not in cmd or "--limit-mm-per-prompt" not in cmd:
+            if (
+                "vllm-chat" not in cmd
+                or "--limit-mm-per-prompt" not in cmd
+                or "--dataset-path" not in cmd
+            ):
                 raise RuntimeError(
                     "MM throughput preflight FAILED: command is missing the "
-                    "multimodal flags (--backend vllm-chat / --limit-mm-per-prompt) "
-                    "- images would be dropped. Aborting.")
+                    "multimodal flags (--backend vllm-chat / "
+                    "--limit-mm-per-prompt / --dataset-path) - images would "
+                    "be dropped. Aborting."
+                )
             try:
                 from vllm.benchmarks.datasets.datasets import RandomMultiModalDataset
                 from gbench.utils import safe_get_tokenizer
@@ -1026,16 +1161,28 @@ class ThroughputBenchmarkRunner:
             )
             result = subprocess.CompletedProcess(cmd, rc, stdout=out, stderr=err)
 
+            mm_log_path = self._save_mm_throughput_log(
+                model=model,
+                format=format,
+                text_len=text_len,
+                output_length=int(output_length or 128),
+                iteration=iteration,
+                stdout=result.stdout,
+                stderr=result.stderr,
+            )
+
             if result.returncode != 0:
                 logger.error(f"Multimodal throughput STDOUT: {result.stdout}")
                 logger.error(f"Multimodal throughput STDERR: {result.stderr}")
                 raise RuntimeError(
                     f"Multimodal throughput failed: {result.stderr}"
                 )
-            
-            # Log stdout for debugging
+
+            # Log stdout tail for debugging; the full output is in mm_log_path.
             logger.debug(f"Throughput STDOUT: {result.stdout[-1000:]}")
-            
+            if mm_log_path is not None:
+                logger.info(f"Saved MM throughput log to {mm_log_path}")
+
             # Parse output JSON if it exists
             if os.path.exists(json_path):
                 logger.info(f"Reading results from {json_path}")
@@ -1044,24 +1191,36 @@ class ThroughputBenchmarkRunner:
                 logger.info(f"Throughput metrics: {metrics}")
             else:
                 # Parse from stdout as fallback
-                logger.warning(f"No JSON output file, parsing stdout")
+                logger.warning("No JSON output file, parsing stdout")
                 logger.info(f"STDOUT (last 500 chars): {result.stdout[-500:]}")
                 metrics = self._parse_throughput_output(result.stdout)
-            
+
+            out_toks = int(num_prompts) * int(output_length or 128)
+            _validate_mm_throughput_output(
+                stdout=result.stdout,
+                stderr=result.stderr,
+                metrics=metrics,
+                num_prompts=int(num_prompts),
+                text_len=int(text_len),
+                out_toks=out_toks,
+                n_img=int(n_img),
+                per_img=per_img,
+                per_img_source=per_img_source,
+            )
+
             # Map field names for CLI compatibility
             metrics["model_short"] = model.short_name
             metrics["model"] = model.short_name
             metrics["format"] = format.value
-            # vLLM's 'tokens_per_second' is TOTAL (prompt-text + output, image
-            # tokens excluded) - NOT output. Mapping it to output_tokens_per_second
-            # made prefill-heavy MM report ~44k "output" tok/s (mostly the 7k-token
-            # prompt). Report total and output SEPARATELY: output = generated
-            # tokens / elapsed (num_prompts * output_len, since ignore_eos forces
-            # the full length), which is the real decode throughput.
+            # vLLM's 'tokens_per_second' is TOTAL (prompt including expanded
+            # image tokens + output), NOT output-only. Mapping it to
+            # output_tokens_per_second would inflate prefill-heavy MM decode
+            # throughput. Report total and output separately: output =
+            # generated tokens / elapsed (num_prompts * output_len, since
+            # ignore_eos forces the full length).
             if "tokens_per_second" in metrics:
                 metrics["total_tokens_per_second"] = metrics["tokens_per_second"]
             elapsed = metrics.get("elapsed_time") or metrics.get("duration") or 0
-            out_toks = int(num_prompts) * int(output_length or 128)
             metrics["total_output_tokens"] = out_toks
             if elapsed and elapsed > 0:
                 metrics["output_tokens_per_second"] = out_toks / float(elapsed)
