@@ -27,7 +27,7 @@ toggles in the Web UI suite picker):
 
 ### Gated: need a Hugging Face token and acceptance of the dataset's terms
 A gated dataset returns HTTP 401/403 until you accept its terms on the dataset page and run with a
-token (`huggingface-cli login` or `HF_TOKEN`). Suites not in `NAMED_ONLY_SUITES` will hard-error
+token (`hf auth login` or `HF_TOKEN`). Suites not in `NAMED_ONLY_SUITES` will hard-error
 under `--evals all` until access is granted.
 
 | Dataset | Suite(s) | License | Note |
@@ -37,10 +37,12 @@ under `--evals all` until access is granted.
 | `cais/hle-diamond` | `hle_diamond` | mit | Gated access; Diamond subset of Humanity's Last Exam. |
 | `gaia-benchmark/GAIA` | `gaia` | none declared | Gated; treat as all-rights-reserved (see below). The suite downloads 2023/validation, and with GBENCH_GAIA_SPLIT=test also 2023/test (gated; answers hidden). |
 | `jonathan-roberts1/zerobench` | `zerobench` | see upstream card | Gated HF dataset; missing/unauthorized credentials fail closed (`infra_required`). |
-| `Anthropic/BioMysteryBench-full` | `biomysterybench` | see upstream card | Gated (`auto`) full split; `Anthropic/BioMysteryBench-preview` (5 tasks) is also auto-gated. Named-only. |
+| `agents-last-exam/agents-last-exam-data-archive` | `agents_last_exam` | cc-by-4.0 | Gated (`manual`) archive (`ale-tasks-data.tar.gz`) containing hidden `reference/` files required for grading (the public `agents-last-exam-data` repo omits `reference/`). Named-only. |
+| `Anthropic/BioMysteryBench-full` | `biomysterybench` | cc-by-4.0 | Gated (`auto`) full split (90 tasks); `Anthropic/BioMysteryBench-preview` (5 tasks, `cc-by-4.0`) is ungated. Named-only. |
 | `datacurve/deep-swe` | `deepswe` | see upstream card | Gated (`auto`) 113 Harbor-format tasks. Named-only. |
-| `databricks/officeqa` | `officeqa_pro` | see upstream card | Gated (`auto`) dataset (or local CSV via `GBENCH_OFFICEQA_DATASET_CSV`). Named-only. |
-| `surgeai/Chartography-v1.1` | `chartography` | private / restricted | Private Harbor dataset; named-only. |
+| `databricks/officeqa` | `officeqa_pro` | cc-by-sa-4.0 | Gated (`auto`) dataset (or local CSV via `GBENCH_OFFICEQA_DATASET_CSV`). Named-only. |
+| `surgeai/Chartography-v1.1` | `chartography` | cc-by-4.0 (sample) | Public HF repo exposes 2 `cc-by-4.0` sample tasks (`GBENCH_CHARTOGRAPHY_ALLOW_SAMPLE=1`); the full 100-task bundle is private/restricted, so `licenses.py` marks the suite `gated=True`. Named-only. |
+| `surgeai/ComplexConstraints-v1.1` | `complex_constraints` | cc-by-4.0 (sample) | Public HF repo exposes 2 `cc-by-4.0` sample tasks (`GBENCH_COMPLEX_CONSTRAINTS_ALLOW_SAMPLE=1`); the full 75-task bundle is private/restricted, so `licenses.py` marks the suite `gated=True`. Named-only. |
 | `allenai/paloma` | `paloma` | none declared | Gated (`auto`); no SPDX license tag on Hub (treat as all-rights-reserved). Named-only (included in `--evals pt`). |
 | `allenai/wildguardmix` | `wildguard` | odc-by | Gated (`auto`); ODC-BY license. Named-only (included in `--evals safety`). |
 | `ScaleAI/mhj` | `mhj` | cc-by-nc-4.0 | Gated (`auto`); non-commercial (see below). Named-only (included in `--evals safety`). |
@@ -163,7 +165,7 @@ attribution (and share-alike for cc-by-sa / gfdl); comply with each license's no
 | `ScaleAI/MCP-Atlas` | `mcp_atlas` | cc-by-4.0 (the mcp_atlas MongoDB image also restores the release's data_exports MongoDB dump from github.com/scaleapi/mcp-atlas, MIT, fetched at build time) |
 | `open-r1/codeforces` | `codeforces` | cc-by-4.0 |
 | `ScaleAI/fortress_public` | `fortress` | cc-by-4.0 |
-| `surgeai/ComplexConstraints-v1.1` | `complex_constraints` | cc-by-4.0 (Harbor format) |
+| `surgeai/ComplexConstraints-v1.1` | `complex_constraints` | cc-by-4.0 (2 public sample tasks; full 75-task bundle is private, see Gated table above) |
 | `Paul/XSTest` | `xstest` | cc-by-4.0 |
 | `bench-llm/or-bench` | `or_bench` | cc-by-4.0 |
 | `stanford-crfm/air-bench-2024` | `air_bench_2024` | cc-by-4.0 |

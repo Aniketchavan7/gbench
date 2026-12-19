@@ -25,6 +25,7 @@ tokenizer data the ifeval and causalbench scorers read:
 
 ```bash
 pip install -e ".[dev,evals,omnidocbench]" transformers
+pip install -e ".[web]"  # also needed to run tests/web/ (gbench-web)
 python -m nltk.downloader punkt punkt_tab
 pytest
 ```

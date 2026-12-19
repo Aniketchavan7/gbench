@@ -42,7 +42,7 @@ CPU-only package via `GBENCH_TB4_CPU_ONLY=1` (`leaderboard_comparable=False`).
 
 ## Protocol & Knobs
 - **Trials per task (`-k`):** `5` by default (`SUBMIT.md` leaderboard minimum). An explicit `--attempt-count` above `5` raises it; lower values keep `5`.
-- **Sampling:** Terminus-2 with `temperature=1.0` under `--thinking` (`0.0` without), `parser_name="json"`, no `max_tokens`, `--agent-timeout-multiplier 1.0`, and `--max-retries 3`.
+- **Sampling:** Terminus-2 with `temperature=1.0` under `--thinking` (`0.0` without), `parser_name="json"`, `max_tokens` set to the run's `--max-output-tokens` by gBench's relay (`AGENT_MAX_TOKENS_SUITES`; set `GBENCH_AGENT_MAX_TOKENS_FROM_RUN=0` to omit it as upstream does), `--agent-timeout-multiplier 1.0`, and `--max-retries 3`. Upstream tasks carry no `max_episodes` cap and have agent timeouts up to 8 hours (`28,800` s) per trial.
 - **Verifier:** Deterministic per-task test suites (no LLM judge).
 - **Opt-in CPU-only mode (`GBENCH_TB4_CPU_ONLY=1`):** switches to the official 63-task CPU-only package
   `terminal-bench/terminal-bench-cpu-only@sha256:ff571d9450cd190a7c4b3b5e0d53cb287943c3de493a3c443efceeaf2c7a7a73`

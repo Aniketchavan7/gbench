@@ -65,12 +65,14 @@ Per suite:
 - The suite's own prerequisite check, called exactly as its runner calls it first:
   `check_<suite>_prerequisites` (agents_last_exam, bigcodebench, biomysterybench, chartography,
   complex_constraints, cybergym, deepswe, multipl_e, officeqa_pro, ojbench, programbench, spider2,
-  coco_caption, complexfuncbench, gaia, gaia2, mcp_atlas, mcp_bench, mobilegym, mobilegym_pp,
+  coco_caption, complexfuncbench, gaia, gaia2, mobilegym, mobilegym_pp,
   skillsbench, swe_atlas_qna, terminal_bench, terminal_bench_4, terminal_bench_science, toolbench,
-  wildclawbench, putnam, putnam_formal, swe_lancer, ui_control_osworld), the MathArena image check
+  wildclawbench, putnam, putnam_formal, swe_lancer, ui_control_osworld), the MCP image and
+  server-credential checks (mcp_atlas, mcp_bench), the MathArena image check
   (aime, hmmt), the checkout and image checks of aider_polyglot, livebench, omnidocbench,
-  gorilla_apibench, api_bank, cyberseceval, nestful and ruler, the bubblewrap sandbox (acebench,
-  codeforces, cruxeval, humaneval_base, mbpp_base, scicode; lcb also its grader self-check), the
+  gorilla_apibench, api_bank, cyberseceval, nestful and ruler, the isolated `check_binop_evaluator`
+  bubblewrap check (acebench), the bubblewrap sandbox (codeforces,
+  cruxeval, humaneval_base, mbpp_base, scicode; lcb also its grader self-check), the
   SWE harness and agent image checks in the protocol the run will use (copilot_bench_swe,
   swe_bench_multilingual, multi_swe_bench, swe_bench_live per tab, swe_bench_pro V2 or the v1
   engine), the BFCL harness image checks (bfcl, bfcl_live, bfcl_v4_agentic; plus endpoint and
@@ -166,10 +168,13 @@ Notes on the rules:
   answers they are not shape-checked. A suite whose every request is one token (mmlu and wmdp read
   letters from log-probabilities; mmlu_redux without thinking sends HELM's `max_tokens=1`) has
   those requests' temperature checked, and their replies count.
-- The agent suites whose scaffold sends no `max_tokens` (`swe_agentic.AGENT_MAX_TOKENS_SUITES`:
-  swe_bench_live, swe_bench_pro, swe_bench_multilingual, multi_swe_bench, copilot_bench_swe,
-  terminal_bench, skillsbench, wildclawbench, gaia2, tau2, tau3, toolbench, agent_dojo,
-  swe_lancer, ui_control_osworld, bfcl_v4_agentic, aider_polyglot) send the run's
+- The agent suites whose scaffold sends no `max_tokens` (`swe_agentic.AGENT_MAX_TOKENS_SUITES`,
+  30 suites: agent_dojo, agents_last_exam, aider_polyglot, bfcl_v4_agentic, biomysterybench,
+  chartography, complex_constraints, copilot_bench_swe, cybergym, deepswe, gaia2, mobilegym,
+  mobilegym_pp, multi_swe_bench, officeqa_pro, programbench, skillsbench, swe_atlas_qna,
+  swe_bench_live, swe_bench_multilingual, swe_bench_pro, swe_lancer, tau2, tau3, terminal_bench,
+  terminal_bench_4, terminal_bench_science, toolbench, ui_control_osworld, wildclawbench) send
+  the run's
   `--max-output-tokens` on every agent request that carries no budget (the user's decision of
   2026-10-11; `GBENCH_AGENT_MAX_TOKENS_FROM_RUN=0` turns it off): gbench's relay fills it in,
   agent_dojo sets it in its client. An answer request of these suites that reaches the endpoint

@@ -75,7 +75,7 @@ The composer guides you through selecting a benchmark mode (Performance and Stre
 
 ### Managed Queue and Live Telemetry (`/queue`)
 
-The queue view tracks active GPU UUID leases (`CUDA_VISIBLE_DEVICES`), `GBENCH_SERVER_PORT` allocations, and Docker network pool budgets for `PER_TASK_NETWORK_SUITES` (`terminal_bench`, `swe_bench_pro`, `swe_lancer`).
+The queue view tracks active GPU UUID leases (`CUDA_VISIBLE_DEVICES`), `GBENCH_SERVER_PORT` allocations, and Docker network pool budgets for `PER_TASK_NETWORK_SUITES` (`chartography`, `complex_constraints`, `deepswe`, `swe_atlas_qna`, `swe_bench_pro`, `swe_lancer`, `terminal_bench`, `terminal_bench_4`, `terminal_bench_science`).
 
 Operators can pause or resume queue intake, reorder queued jobs, clone a job back into the composer, inspect GCS sync status, stream live redacted Server-Sent Events (SSE) logs, and cancel active jobs (`SIGTERM` with `SIGKILL` fallback across the process group). Exit codes distinguish passed runs (`0`), model or Golden Set failures (`1`), and harness or infrastructure errors (`2`).
 
@@ -85,11 +85,11 @@ The explorer merges local runs and private GCS runs into one table tagged `Local
 
 - **Provenance and withheld scores**: Preserves `subject_id`, `scaffold_id`, and `leaderboard_comparable` with reasons. Suites with `accuracy: null` or failed/timed-out/unscored entries in `summary.failures` display `- (withheld)` with `accuracy_withheld_reason`, `error`, or `skip_reason` rather than `0%`.
 - **Sample counts and headlines**: Shows `Questions (Nxk)` from `eval_limit_plan` and `attempts`, ratio-reconciled `Correct` counts (`-` when `accuracy` is a non-ratio composite score), `Effective N`, and `headline_metrics`.
-- **Quality, Golden Set, and Performance**: Renders dedicated breakdowns for Agentic Quality (`pass_rate`, `pass_rate_withheld_reason`, and per-scenario status) and Golden Set (`passed_cases`/`applicable_tasks` by track via `by_track`, per category, and `twin_diagnostics` attribution for paired chat-template cases, with `--golden-track` selection in `/submit`). Serving and throughput tables (`serving`, `serving_multimodal`, `throughput`, `throughput_multimodal`) show latency, output `tok/s`, `repeatability_metric` CV% tiering (default `5%` or run `max_cv_percent`), stress certification (`CERTIFIED`, `CERTIFIED LOWER BOUND`, `UNCERTIFIED`, `CENSORED`, `REFUTED`, `CLIENT_BOUND`, `POOL FAILED`) with `itl_gated_ms` and `itl_slo_source`, lazy-loaded `sample_traces`, and artifact downloads.
+- **Quality, Golden Set, SpecDec, and Performance**: Renders dedicated breakdowns for Agentic Quality (`pass_rate`, `pass_rate_withheld_reason`, and per-scenario status), Golden Set (`passed_cases`/`applicable_tasks` by track via `by_track`, per category, and `twin_diagnostics` attribution for paired chat-template cases, with `--golden-track` selection in `/submit`), and Speculative Decoding / MTP (paired speedup, mean `tau`, draft acceptance rate, per-position decay, sweep points, and `golden_verification` status). Serving and throughput tables (`serving`, `serving_multimodal`, `throughput`, `throughput_multimodal`) show latency, output `tok/s`, `repeatability_metric` CV% tiering (default `5%` or run `max_cv_percent`), stress certification (`CERTIFIED`, `CERTIFIED LOWER BOUND`, `UNCERTIFIED`, `CENSORED`, `REFUTED`, `CLIENT_BOUND`, `POOL FAILED`) with `itl_gated_ms` and `itl_slo_source`, lazy-loaded `sample_traces`, and artifact downloads.
 
 ### Compare View (`/compare`)
 
-Side-by-side comparison requires at least two runs sharing a single `scaffold_id` with no `run_shape` or commit divergences. Single or incomplete runs show a *Provenance Incomplete / Single Run* banner instead of confirming comparability. Eval rows key by `(eval_name, model_short, thinking)` so multi-model and thinking/no-thinking runs stay separate, alongside Serving, Throughput, and Stress comparisons when present.
+Side-by-side comparison requires at least two runs sharing a single `scaffold_id` with no `run_shape` or commit divergences. Single or incomplete runs show a *Provenance Incomplete / Single Run* banner instead of confirming comparability. Eval rows key by `(eval_name, model_short, thinking)` so multi-model and thinking/no-thinking runs stay separate, alongside Serving, Throughput, Stress, and SpecDec comparisons when present.
 
 ## Private GCS Bucket Sync and Fail-Closed Redaction
 

@@ -16,10 +16,26 @@ Remote Endpoint Mode decouples the client evaluation harness from backend servin
 - Cloud Run endpoints: a Cloud Run service that allows unauthenticated calls is measured like any other endpoint. IAM-protected services (Cloud Run's default) are not supported yet: the endpoint check that starts every remote run sends no identity token, so the run stops there, before a `GBENCH_GCP_AUTH=1` identity token (used by the golden and quality pillars) can apply.
 
 ```bash
+# Example: launch a vLLM server suited for full eval sweeps (logprob suites,
+# bridge-container reachability, tool calling, reasoning, and per-request
+# --eval-max-soft-tokens):
+vllm serve google/gemma-4-E2B-it \
+  --host 0.0.0.0 --port 8000 \
+  --max-logprobs 100 \
+  --enable-auto-tool-choice --tool-call-parser gemma4 \
+  --reasoning-parser gemma4 \
+  --trust-request-mm-kwargs
+
 # Run serving benchmarks against a local Ollama endpoint (or any remote /v1 endpoint; on Cloud
 # Run, only a service that allows unauthenticated calls, see Cloud Run endpoints above)
 gbench --models gemma4-qat:4b --remote-endpoint http://localhost:11434/v1 --tokenizer google/gemma-4-E4B-it --preset quick
 ```
+
+Notes on the `vllm serve` flags above:
+
+- `--host 0.0.0.0`: required when containerized suites on Docker's bridge network reach the server through `host.docker.internal` (otherwise loopback-only `127.0.0.1` rejects bridge traffic).
+- `--max-logprobs 100`: required by log-probability suites (`mmlu`, `wmdp`, and pretraining log-likelihood suites) when they request more than vLLM's default top-20 logprobs.
+- `--trust-request-mm-kwargs`: required on vLLM when running vision evals with `--eval-max-soft-tokens`, which passes per-request `mm_processor_kwargs`.
 
 ---
 

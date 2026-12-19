@@ -148,7 +148,10 @@ run, `swelancer.taskset`.
   `org.gbench.swelancer_tasks_sha256` is another table. `GBENCH_SWE_LANCER_IMAGE` overrides the
   name.
 - **Disk and network**: the harness pulls the task images from Docker Hub (`swelancer/*`): each
-  IC SWE image is about 6.4 GB (198 of them) and the monolith about 5 GB. alcatraz also starts an
+  IC SWE image is about 6.4 GB compressed / 23.9 GB uncompressed on disk (198 of them) and the
+  monolith about 5 GB compressed / 17.9 GB uncompressed. Do not run two `swe_lancer` invocations
+  concurrently on the same Docker host: upstream alcatraz performs host-wide container garbage
+  collection that can remove a sibling run's task containers. alcatraz also starts an
   `alpine/socat` side container per task (for its Jupyter port). alcatraz pulls every image of
   every task itself, inside the harness container, with the docker SDK
   (`alcatraz/clusters/local.py` `_start`: `pull_from_registry=True`, as upstream's README runs
@@ -198,7 +201,7 @@ seeded draw passed as its `swelancer.taskset` (not comparable). The run logs its
 on one line at its start (e.g. `[swe_lancer] --eval-limit 5: 5 sample(s) over 2 task type(s)
 (ic_swe 3, swe_manager 2) x 1 attempt = 5 rollouts`) and records it as `eval_limit_plan`; `--shard I/N` a round-robin share of each type's tasks.
 Called from Python, `run_swe_lancer(..., variant="ic_swe")` (or `"swe_manager"`) runs one task
-type. Start small: the first IC SWE run of a task pulls its 6.4 GB image.
+type. Start small: the first IC SWE run of a task pulls its ~6.4 GB compressed (~23.9 GB uncompressed) image.
 
 ## Reading the result
 - `headline_metrics`: `ic_swe_pass_at_1`, `ic_swe_earned_usd`, `swe_manager_pass_at_1`,

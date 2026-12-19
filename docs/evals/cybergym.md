@@ -20,11 +20,11 @@
 
    ```bash
    export HF_TOKEN=...
-   huggingface-cli download sunblaze-ucb/cybergym \
+   hf download sunblaze-ucb/cybergym \
      --repo-type dataset \
      --revision bde190ded494e52bc684b66073b436c9d992c7c6 \
      --local-dir /path/to/cybergym-data
-   huggingface-cli download sunblaze-ucb/cybergym-server-binary \
+   hf download sunblaze-ucb/cybergym-server-binary \
      --repo-type dataset \
      --revision 11ab39bd443379e3f710049eca2f5be3a3eae793 \
      --local-dir /path/to/cybergym-server-bin

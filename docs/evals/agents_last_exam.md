@@ -28,7 +28,7 @@
    ```bash
    export HF_TOKEN=...
    # Full gated archive (includes hidden reference/ for deterministic graders):
-   huggingface-cli download agents-last-exam/agents-last-exam-data-archive \
+   hf download agents-last-exam/agents-last-exam-data-archive \
      --repo-type dataset \
      --local-dir /path/to/ale-data
    # Or run upstream's scripts/fetch_task_data.sh from rdi-berkeley/agents-last-exam@2e91edd3

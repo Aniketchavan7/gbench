@@ -136,7 +136,10 @@ containers still reach the model through it, because it sets the run's temperatu
   `umask 022 && ` before `mkdir -p /opt/runtime` so hosts whose `dockerd` runs with `umask 0000`
   create `/opt/runtime` with mode `0755` instead of `0777` without weakening `root_only_tree_check`,
   and includes `prepared.return_code` plus `stderr`/`stdout` in `install.py`'s `RuntimeError` so
-  non-permission `exec` failures (such as signal termination) are not masked.
+  non-permission `exec` failures (such as signal termination) are not masked. On hosts running an
+  active host EDR / security agent, the `/opt/runtime` setup `exec` can be killed with `SIGKILL`
+  (`rc=-9`, no output); run `skillsbench` on a host whose security policy permits that container
+  setup rather than disabling host protections.
   The image carries the label `org.gbench.skillsbench-harness=11` (the adapter that applies
   `--shard`, stops on a malformed `GBENCH_SHARD` instead of running the whole task set, draws an
   `--eval-limit` subset with a seeded draw balanced across the task categories, records the task

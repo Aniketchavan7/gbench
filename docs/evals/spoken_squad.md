@@ -7,7 +7,7 @@ Evaluates spoken extractive question answering on `AudioLLMs/spoken_squad_test` 
 - **Pillar**: `9. AUDIO & SPEECH UNDERSTANDING` (named-only; included in `--evals audio`)
 - **Dataset**: `AudioLLMs/spoken_squad_test` (ungated; no SPDX license declared on Hub)
 - **Metric**: SQuAD Token F1 (%, higher is better) as the headline score, plus Exact Match (`exact_match_pct`) in `headline_metrics`.
-- **Prerequisites**: An audio-capable endpoint (checked with a 0.1 s silent WAV probe; fails closed with `infra_required` if unsupported).
+- **Prerequisites**: `pip install -e ".[evals]"` (provides `soundfile` for audio decoding) and an audio-capable endpoint (checked with a 0.1 s silent WAV probe; fails closed with `infra_required` if unsupported).
 
 ## Example
 

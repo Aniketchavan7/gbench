@@ -173,3 +173,48 @@ def test_smoke_md_and_results_md_cover_agent_suites_and_specdec_output():
 
     results_doc = (REPO / "docs" / "results.md").read_text(encoding="utf-8")
     assert "specdec_" in results_doc
+
+
+def test_docs_have_no_removed_huggingface_cli_commands():
+    """huggingface-hub 2.x removed huggingface-cli in favor of hf."""
+    hits = []
+    for md in sorted((REPO / "docs").rglob("*.md")):
+        rel = md.relative_to(REPO).as_posix()
+        for lineno, line in enumerate(
+            md.read_text(encoding="utf-8").splitlines(), 1
+        ):
+            if "huggingface-cli" in line:
+                # codeforces.md explicitly documents the deprecation.
+                if rel == "docs/evals/codeforces.md" and "deprecated" in line:
+                    continue
+                hits.append(f"{rel}:{lineno}: {line.strip()}")
+    assert hits == [], f"Replace huggingface-cli with hf: {hits}"
+
+
+def test_docs_match_agent_max_tokens_and_per_task_network_suites():
+    from gbench.runners.eval_suites.swe_agentic import AGENT_MAX_TOKENS_SUITES
+    from gbench.utils.calibrate import PER_TASK_NETWORK_SUITES
+
+    smoke_doc = (REPO / "docs" / "smoke.md").read_text(encoding="utf-8")
+    m = re.search(
+        r"\(`swe_agentic\.AGENT_MAX_TOKENS_SUITES`,\s*\d+ suites:([^)]*)\)",
+        smoke_doc,
+    )
+    assert m is not None, "AGENT_MAX_TOKENS_SUITES list missing from smoke.md"
+    section = m.group(1)
+    missing_amt = [
+        s for s in sorted(AGENT_MAX_TOKENS_SUITES) if s not in section
+    ]
+    assert missing_amt == [], (
+        f"AGENT_MAX_TOKENS_SUITES missing from docs/smoke.md: {missing_amt}"
+    )
+
+    web_doc = (REPO / "docs" / "web-ui.md").read_text(encoding="utf-8")
+    widx = web_doc.index("PER_TASK_NETWORK_SUITES")
+    wsection = web_doc[widx:widx + 600]
+    missing_net = [
+        s for s in sorted(PER_TASK_NETWORK_SUITES) if s not in wsection
+    ]
+    assert missing_net == [], (
+        f"PER_TASK_NETWORK_SUITES missing from docs/web-ui.md: {missing_net}"
+    )

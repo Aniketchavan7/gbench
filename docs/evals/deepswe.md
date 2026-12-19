@@ -20,7 +20,7 @@
 
    ```bash
    export HF_TOKEN=...
-   huggingface-cli download datacurve/deep-swe \
+   hf download datacurve/deep-swe \
      --repo-type dataset \
      --revision 6d6f134460c137e24c6bb7e1e69954116ea9dbb3 \
      --local-dir /path/to/deep-swe

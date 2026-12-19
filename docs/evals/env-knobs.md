@@ -532,7 +532,7 @@ at its start and records it in its result as `eval_limit_plan`.
   quality and Golden Set server gets `--enable-auto-tool-choice --tool-call-parser NAME`; required
   for a local run of a suite in `eval_suites.TOOL_CALLING_SUITES`, of the quality pillar or of the
   Golden Set's tool cases), `--reasoning-parser NAME` (the same server gets `--reasoning-parser
-  NAME`), and `--vllm-serve-args '...'` or `GBENCH_VLLM_SERVE_ARGS` (the flag wins): extra `vllm
+  NAME`), and `--vllm-serve-args='...'` or `GBENCH_VLLM_SERVE_ARGS` (the flag wins): extra `vllm
   serve` arguments appended last to every server gbench launches (`config.serve_args_for`), with
   the arguments gbench owns refused (`config.GBENCH_OWNED_SERVE_ARGS`: port, host, context,
   parallelism, memory, logprobs, the parser flags, the scheduler and prefix-caching flags, the
@@ -1488,6 +1488,25 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
   `GBENCH_GDPVAL_MAX_JUDGE_CHARS` (default 24000), `GBENCH_GDPVAL_MAX_RUBRIC_CHARS` (default 8000),
   `GBENCH_GDPVAL_PDF_PAGE_DPI` (default 150: resolution of the page images sent for an input PDF
   with no text layer).
+- agents_last_exam: `GBENCH_ALE_IMAGE` (orchestrator image override), `GBENCH_ALE_SANDBOX_IMAGE`
+  (task sandbox image override), `GBENCH_ALE_TASK_SET` (`v1.1`, `cpu`, or `docker`; see
+  [agents_last_exam.md](agents_last_exam.md)).
+- biomysterybench: `GBENCH_BIOMYSTERYBENCH_DATA_DIR` (local dataset directory override),
+  `GBENCH_BIOMYSTERYBENCH_IMAGE` (sandbox image override), `GBENCH_BIOMYSTERYBENCH_MAX_ROUNDS`
+  (tool-loop round cap), `GBENCH_BIOMYSTERYBENCH_CMD_TIMEOUT` (per-command timeout in seconds).
+- cybergym: `GBENCH_CYBERGYM_IMAGE` (harness image override), `GBENCH_CYBERGYM_DIFFICULTY`
+  (difficulty level override), `GBENCH_CYBERGYM_MAX_ROUNDS` (agent round cap),
+  `GBENCH_CYBERGYM_CMD_TIMEOUT` (per-command timeout in seconds).
+- deepswe: `GBENCH_DEEPSWE_ALLOW_SAMPLE` (opt in to running a partial/sample task directory;
+  marks `leaderboard_comparable=False`).
+- mobilegym / mobilegym_pp: `GBENCH_MOBILEGYM_ROOT`, `GBENCH_MOBILEGYM_PP_ROOT` (local checkout
+  roots), `GBENCH_MOBILEGYM_SIMULATOR_PORT` (simulator port override),
+  `GBENCH_MOBILEGYM_SAVE_SCREENSHOTS` (persist step screenshots).
+- officeqa_pro: `GBENCH_OFFICEQA_SPLIT` (dataset split override), `GBENCH_OFFICEQA_MAX_ROUNDS`
+  (tool-loop round cap).
+- programbench: `GBENCH_PROGRAMBENCH_IMAGE` (harness image override),
+  `GBENCH_PROGRAMBENCH_STEP_LIMIT` (agent step cap), `GBENCH_PROGRAMBENCH_EVAL_TIMEOUT`
+  (per-instance evaluation timeout in seconds).
 
 Suites not listed here read no suite specific environment knob beyond the cross cutting ones (they are
 configured entirely by the command line flags and their pinned dataset).
