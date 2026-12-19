@@ -765,6 +765,7 @@ def run_gaia(
     traces = result.get("sample_traces", []) or []
     harness = _exclude_harness_errors(result, traces)
     cut_reason = record_budget_cutoffs(result)
+    result["metric"] = "exact_match"
     result["leaderboard_comparable"] = False
     result["leaderboard_comparable_reason"] = (
         "validation split (public answers) scored locally with the official question_scorer; the "

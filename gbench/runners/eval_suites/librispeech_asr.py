@@ -262,4 +262,14 @@ def run_librispeech_asr(
     res["metric"] = "wer_pct"
     res["headline_metrics"] = headline
     res["category_accuracy"] = cat_acc
+    from .base import add_comparability_reason, get_run_knob
+
+    res.setdefault("leaderboard_comparable", True)
+    if limit:
+        add_comparability_reason(res, f"subset run (--eval-limit {limit})")
+    shard = kwargs.get("shard") or get_run_knob("shard")
+    if shard:
+        add_comparability_reason(res, f"sharded run (--shard {shard})")
+    if res.get("status") != "success":
+        add_comparability_reason(res, f"status={res.get('status')}")
     return res

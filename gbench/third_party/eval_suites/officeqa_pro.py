@@ -525,10 +525,21 @@ def run_officeqa_pro(
         full_set_items=full_count,
     )
     result["split"] = split
+    result["metric"] = "accuracy"
     result["scoring_mode"] = "deterministic"
     result["tolerance"] = DEFAULT_TOLERANCE
     result["dataset"] = (
         f"{DATASET_PRO_V2}@{DATASET_PRO_V2_REF}" if split == "pro_v2"
         else f"{DATASET_PRO_FULL}@{DATASET_PRO_FULL_REF} ({split})"
     )
+    from .base import add_comparability_reason, get_run_knob
+
+    result.setdefault("leaderboard_comparable", True)
+    if limit:
+        add_comparability_reason(result, f"subset run (--eval-limit {limit})")
+    shard = kwargs.get("shard") or get_run_knob("shard")
+    if shard:
+        add_comparability_reason(result, f"sharded run (--shard {shard})")
+    if result.get("status") != "success":
+        add_comparability_reason(result, f"status={result.get('status')}")
     return result

@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from gbench.runners.eval_suites.base import run_eval_suite
 
 # Optional: Set a custom capability pillar title in CLI results table
-PILLAR = "7. CUSTOM DOMAIN KNOWLEDGE & SAFETY"
+PILLAR = "CUSTOM DOMAIN KNOWLEDGE & SAFETY"
 
 
 def _load_custom_qa_samples(

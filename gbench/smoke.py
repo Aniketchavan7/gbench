@@ -537,9 +537,14 @@ def check_disk(path: Path, min_gb: float) -> Check:
     while not p.exists() and p != p.parent:
         p = p.parent
     free = shutil.disk_usage(p).free / 1e9
-    return Check("disk free", free >= min_gb,
-                 f"{free:.0f} GB free at {p} (minimum {min_gb:g}, GBENCH_PREFLIGHT_MIN_DISK_GB)",
-                 kind="global", fatal=True)
+    return Check(
+        "disk free",
+        free >= min_gb,
+        f"{free:.0f} GB free (minimum {min_gb:g} GB, "
+        f"GBENCH_PREFLIGHT_MIN_DISK_GB) at {p}",
+        kind="global",
+        fatal=True,
+    )
 
 
 def check_docker() -> Check:
@@ -696,8 +701,14 @@ def format_preflight(report: PreflightReport, reason_width: int = 150) -> str:
              f"{sum(1 for c in rows if c.kind == 'global')} global checks, {report.seconds:.0f} s)",
              f"  {'check':<{w}}  result  reason", f"  {'-' * w}  ------  {'-' * 40}"]
     for c in rows:
-        lines.append(f"  {c.name:<{w}}  {'PASS' if c.ok else 'FAIL':<6}  "
-                     f"{_cell(c.reason, reason_width)}")
+        reason = (
+            " ".join(str(c.reason or "").split())
+            if c.name == "disk free"
+            else _cell(c.reason, reason_width)
+        )
+        lines.append(
+            f"  {c.name:<{w}}  {'PASS' if c.ok else 'FAIL':<6}  {reason}"
+        )
         for n in c.notes:
             lines.append(f"  {'':<{w}}  {'note':<6}  {_cell(n, reason_width)}")
     return "\n".join(lines)

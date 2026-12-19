@@ -276,4 +276,14 @@ def run_mmau(
     res["higher_is_better"] = True
     res["metric"] = "accuracy"
     res["headline_metrics"] = headline
+    from .base import add_comparability_reason, get_run_knob
+
+    res.setdefault("leaderboard_comparable", True)
+    if limit:
+        add_comparability_reason(res, f"subset run (--eval-limit {limit})")
+    shard = kwargs.get("shard") or get_run_knob("shard")
+    if shard:
+        add_comparability_reason(res, f"sharded run (--shard {shard})")
+    if res.get("status") != "success":
+        add_comparability_reason(res, f"status={res.get('status')}")
     return res

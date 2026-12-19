@@ -203,4 +203,14 @@ def run_spoken_squad(
         "token_f1_pct": mean_f1 if mean_f1 is not None else 0.0,
         "exact_match_pct": mean_em if mean_em is not None else 0.0,
     }
+    from .base import add_comparability_reason, get_run_knob
+
+    res.setdefault("leaderboard_comparable", True)
+    if limit:
+        add_comparability_reason(res, f"subset run (--eval-limit {limit})")
+    shard = kwargs.get("shard") or get_run_knob("shard")
+    if shard:
+        add_comparability_reason(res, f"sharded run (--shard {shard})")
+    if res.get("status") != "success":
+        add_comparability_reason(res, f"status={res.get('status')}")
     return res

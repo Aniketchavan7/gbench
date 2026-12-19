@@ -202,4 +202,9 @@ def run_custom_jsonl(
         max_output_tokens=kwargs.get("max_output_tokens"),
     )
     result["eval_limit_plan"] = limit_plan
+    result["metric"] = "accuracy"
+    result["leaderboard_comparable"] = False
+    result["leaderboard_comparable_reason"] = (
+        "user-supplied custom JSONL dataset (no public leaderboard)"
+    )
     return result

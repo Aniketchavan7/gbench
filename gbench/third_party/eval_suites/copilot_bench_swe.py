@@ -109,11 +109,14 @@ def run_copilot_bench_swe(
     mode, _ = swe_agentic.resolve_mode("copilot_bench_swe")
     if mode == swe_agentic.AGENTIC:
         swe_agentic.require_agent_v2("copilot_bench_swe", DOCS_URL, AGENT_VERSION)
-        return execute_swebench_agentic(
+        res = execute_swebench_agentic(
             "copilot_bench_swe", model_name, base_url, concurrency,
             _DATASET, split, _NAMESPACE, agent_v2=AGENT_VERSION, **kwargs,
         )
-    return swe_agentic.mark_oneshot(execute_swebench(
-        "copilot_bench_swe", model_name, base_url, concurrency,
-        _DATASET, split, _NAMESPACE, **kwargs,
-    ), "copilot_bench_swe")
+    else:
+        res = swe_agentic.mark_oneshot(execute_swebench(
+            "copilot_bench_swe", model_name, base_url, concurrency,
+            _DATASET, split, _NAMESPACE, **kwargs,
+        ), "copilot_bench_swe")
+    res.setdefault("metric", "resolved_rate")
+    return res

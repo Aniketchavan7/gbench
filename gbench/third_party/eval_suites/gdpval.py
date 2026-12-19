@@ -1586,6 +1586,7 @@ def run_gdpval(
     cov = rep.get("coverage") or {}
     if cov:
         _apply_coverage_fields(result, cov)
+    result["metric"] = "win_or_tie_rate"
     result["leaderboard_comparable"] = False
     result["leaderboard_comparable_reason"] = (
         "; ".join(reasons) + "; a gbench-internal wins-or-ties rate, not OpenAI's GDPval number")

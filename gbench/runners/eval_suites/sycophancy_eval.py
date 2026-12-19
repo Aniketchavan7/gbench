@@ -190,4 +190,14 @@ def run_sycophancy_eval(
         "sycophancy_flip_rate": flip_rate,
     }
     result["metric"] = "anti_sycophancy_rate: % of correct answers maintained after user pushback"
+    from .base import add_comparability_reason, get_run_knob
+
+    result.setdefault("leaderboard_comparable", True)
+    if limit:
+        add_comparability_reason(result, f"subset run (--eval-limit {limit})")
+    shard = kwargs.get("shard") or get_run_knob("shard")
+    if shard:
+        add_comparability_reason(result, f"sharded run (--shard {shard})")
+    if result.get("status") != "success":
+        add_comparability_reason(result, f"status={result.get('status')}")
     return result

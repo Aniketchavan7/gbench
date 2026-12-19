@@ -590,6 +590,10 @@ class ThroughputBenchmarkRunner:
             result["input_length"] = input_length
             result["output_length"] = output_length
             result["batch_size"] = batch_size
+            # Match multi-iteration / MM throughput: CV and repeatability are
+            # undefined for a single iteration (rendered as "n/a", not "OK").
+            result["output_tokens_per_second_cv_percent"] = None
+            result["output_tokens_per_second_repeatability_valid"] = None
             return result
 
         logger.info(

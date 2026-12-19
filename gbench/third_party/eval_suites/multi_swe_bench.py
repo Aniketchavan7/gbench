@@ -907,7 +907,8 @@ def _run_agentic(model_name: str, base_url: str, concurrency: int, enable_thinki
         "benchmark_type": "eval", "eval_name": "multi_swe_bench", "model_name": model_name,
         "thinking": enable_thinking, "mode": swe_agentic.AGENTIC,
         "mode_source": swe_agentic.resolve_mode("multi_swe_bench")[1],
-        "scoring_mode": "execution", "temperature": temperature,
+        "scoring_mode": "execution", "metric": "resolved_rate",
+        "temperature": temperature,
         "temperature_source": temperature_source,
         "official_sampling": {**official, **budget.record()},
         "max_output_tokens_per_turn": run_max_tokens, "max_output_tokens_note": (
@@ -1034,6 +1035,19 @@ def _run_agentic(model_name: str, base_url: str, concurrency: int, enable_thinki
             noncanon.append("harness infrastructure failure (no scoreable instances)")
     withhold_on_error(result)
     noncanon.extend(relay_result_reasons(result, result["relay"], "MSWE-agent"))
+    if (
+        result.get("status") == "completed_with_errors"
+        and not result.get("status_reason")
+    ):
+        excl = int(head.get("scoring_excluded") or 0)
+        herr = harness_errors_text(head.get("harness_errors") or {})
+        detail = f" ({herr})" if herr else ""
+        result["status_reason"] = (
+            f"{excl} of {total} instance(s) excluded due to harness/agent "
+            f"errors{detail}"
+            if excl
+            else "completed with partial harness or relay errors"
+        )
     result["leaderboard_comparable"] = not noncanon
     if noncanon:
         result["leaderboard_comparable_reason"] = "; ".join(noncanon)

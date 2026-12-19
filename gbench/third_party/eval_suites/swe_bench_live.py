@@ -1727,7 +1727,8 @@ def _agent_tab_result(setting: str, *, model_name: str, thinking: bool,
         "benchmark_type": "eval", "eval_name": "swe_bench_live", "model_name": model_name,
         "thinking": thinking, "mode": swe_agentic.AGENTIC,
         "mode_source": swe_agentic.resolve_mode("swe_bench_live")[1],
-        "scoring_mode": "execution", "temperature": temperature,
+        "scoring_mode": "execution", "metric": "resolved_rate",
+        "temperature": temperature,
         "temperature_source": temperature_source,
         "official_sampling": {**sampling.record(temperature, temperature_source),
                               **budget.record()},
@@ -2363,6 +2364,7 @@ def combine_settings(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         "effective_n": _scored_total(first) if ok(first) else 0,
         "correct_answers": first.get("correct_answers", 0) if ok(first) else 0,
         "accuracy": first.get("accuracy") if ok(first) else None,
+        "metric": "resolved_rate",
         "headline_metrics": {f"{s}_resolved_rate": (results[s].get("accuracy")
                                                     if ok(results[s]) else None) for s in ran},
         "headline_metrics_note": (
@@ -2399,6 +2401,18 @@ def combine_settings(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         combined["status"] = "completed_with_errors"
         if errored:
             combined["settings_with_errors"] = errored
+        cwe_parts: List[str] = []
+        if missing:
+            cwe_parts.append(f"infra_required: {', '.join(missing)}")
+        if errored:
+            cwe_parts.append(f"error: {', '.join(errored)}")
+        partial = [
+            s for s in ran
+            if results[s].get("status") == "completed_with_errors"
+        ]
+        if partial:
+            cwe_parts.append(f"partial: {', '.join(partial)}")
+        combined["status_reason"] = "; ".join(cwe_parts)
     else:
         combined["status"] = "success"
     if missing:

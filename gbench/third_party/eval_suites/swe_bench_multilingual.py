@@ -111,12 +111,15 @@ def run_swe_bench_multilingual(
     mode, _ = swe_agentic.resolve_mode("swe_bench_multilingual")
     if mode == swe_agentic.AGENTIC:
         swe_agentic.require_agent_v2("swe_bench_multilingual", DOCS_URL, AGENT_VERSION)
-        return execute_swebench_agentic(
+        res = execute_swebench_agentic(
             "swe_bench_multilingual", model_name, base_url, concurrency,
             _DATASET, split, _NAMESPACE, agent_v2=AGENT_VERSION,
             **kwargs,
         )
-    return swe_agentic.mark_oneshot(execute_swebench(
-        "swe_bench_multilingual", model_name, base_url, concurrency,
-        _DATASET, split, _NAMESPACE, **kwargs,
-    ), "swe_bench_multilingual")
+    else:
+        res = swe_agentic.mark_oneshot(execute_swebench(
+            "swe_bench_multilingual", model_name, base_url, concurrency,
+            _DATASET, split, _NAMESPACE, **kwargs,
+        ), "swe_bench_multilingual")
+    res.setdefault("metric", "resolved_rate")
+    return res

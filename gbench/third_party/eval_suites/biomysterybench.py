@@ -644,11 +644,23 @@ def run_biomysterybench(
 
     result["dataset"] = (f"{PREVIEW_DATASET}@{PREVIEW_DATASET_REF}" if is_preview
                          else f"{FULL_DATASET}@{FULL_DATASET_REF}")
+    result["metric"] = "accuracy"
     result["preview_mode"] = is_preview
     result["sandbox_image"] = image()
+    from .base import add_comparability_reason, get_run_knob
+
+    result.setdefault("leaderboard_comparable", True)
     if is_preview:
-        result["leaderboard_comparable"] = False
-        prev_reason = result.get("leaderboard_comparable_reason") or ""
-        note = f"{ALLOW_PREVIEW_ENV}=1 preview run ({len(problems)} of {FULL_TASK_COUNT} problems)"
-        result["leaderboard_comparable_reason"] = f"{prev_reason}; {note}" if prev_reason else note
+        add_comparability_reason(
+            result,
+            f"{ALLOW_PREVIEW_ENV}=1 preview run "
+            f"({len(problems)} of {FULL_TASK_COUNT} problems)",
+        )
+    if limit:
+        add_comparability_reason(result, f"subset run (--eval-limit {limit})")
+    shard = kwargs.get("shard") or get_run_knob("shard")
+    if shard:
+        add_comparability_reason(result, f"sharded run (--shard {shard})")
+    if result.get("status") != "success":
+        add_comparability_reason(result, f"status={result.get('status')}")
     return result

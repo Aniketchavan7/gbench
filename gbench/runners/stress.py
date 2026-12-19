@@ -1813,8 +1813,18 @@ class StressTestRunner:
             logger.info("Speculative decoding active: the server ITL counts one gap per engine "
                         "step, so the per-token SLO is judged on the client per-token gap, or "
                         "(no tokenizer) on the server histogram against SLO x tokens per step.")
+        qps_s = (
+            f"{qps:.1f}"
+            if qps >= 0.1 or qps == 0
+            else f"{qps:.4f}".rstrip("0").rstrip(".")
+        )
+        ach_s = (
+            f"{achieved:.1f}"
+            if achieved >= 0.1 or achieved == 0
+            else f"{achieved:.4f}".rstrip("0").rstrip(".")
+        )
         logger.info(
-            f"{qps:>7.1f} req/s   ach {achieved:>6.1f}   TTFT {p99_ttft:>7.0f}ms   "
+            f"{qps_s:>7} req/s   ach {ach_s:>6}   TTFT {p99_ttft:>7.0f}ms   "
             f"ITL {(r.get('p99_itl_server_bucket') if itl_source == 'server' else f'{itl_metric:.0f}ms')} ({itl_source})   SLO {attain*100:>4.0f}%   {status}"
         )
         return passed, p99_ttft, p99_tpot, achieved
@@ -2436,6 +2446,15 @@ class StressTestRunner:
                     self._vision_tokens_per_image = int(measured_per_img)
                     self._vision_tokens_source = "measured"
 
+            _cert_mode, _cert_budget = certify_settings(self.config)
+            _cert_line = (
+                "             the median repeat's limit is then certified "
+                f"(probes of >= {self._certify_n()} cohort requests)\n"
+                if _cert_mode != "off"
+                and not (_cert_mode == "auto" and _cert_budget <= 0)
+                else "             certification is off "
+                "(limit will be reported UNCERTIFIED)\n"
+            )
             logger.info(
                 f"\n{'='*66}\n"
                 f"  STRESS TEST - open-loop QPS sweep (capacity under SLO)\n"
@@ -2447,7 +2466,7 @@ class StressTestRunner:
                 f"               SLO-implied time, P99 TTFT <= {self.ttft_threshold_ms}ms AND P99 ITL <= {self.tpot_threshold_ms}ms,\n"
                 f"               few failures, client on schedule (on each point's planned-send cohort).\n"
                 f"  Sweep:     {self._reps} repeats of an ascending x2 ramp (stop at first miss, cap {self.max_qps} req/s);\n"
-                f"             the median repeat's limit is then certified (probes of >= {self._certify_n()} cohort requests)\n"
+                f"{_cert_line}"
                 f"  Client:    up to {self._num_client_procs} processes sending one merged Poisson schedule\n"
                 f"{'='*66}"
             )
