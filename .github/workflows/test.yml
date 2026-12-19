@@ -24,7 +24,7 @@
 # eval's real audience would learn to ignore it. See tests/README.md.
 #
 # The install is the package with its declared dependencies and the
-# `dev`, `evals` and `omnidocbench` extras (never --no-deps, never a
+# `dev`, `evals`, `omnidocbench` and `web` extras (never --no-deps, never a
 # hand-written list; `omnidocbench` holds the TEDS and edit-distance
 # libraries of the in-process omnidocbench helpers the tests exercise),
 # so a dependency the code imports but pyproject.toml does not declare
@@ -92,7 +92,7 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-        python -m pip install -e ".[dev,evals,omnidocbench]" transformers
+        python -m pip install -e ".[dev,evals,omnidocbench,web]" transformers
         # ifeval and causalbench tokenize with nltk's punkt data (docs/evals/ifeval.md).
         python -m nltk.downloader -q punkt punkt_tab
 
@@ -119,7 +119,51 @@ jobs:
       # missing declared dependency; -rs lists every skip and its reason.
       env:
         PYTHONPATH: scripts
-      run: python -m pytest -n auto --dist worksteal -p ci_skip_gate --skip-gate-extras dev,evals,omnidocbench -rs -p no:cacheprovider
+      run: python -m pytest -n auto --dist worksteal -p ci_skip_gate --skip-gate-extras dev,evals,omnidocbench,web -rs -p no:cacheprovider
+
+    - name: Verify bubblewrap sandbox tests run unskipped
+      env:
+        GBENCH_SANDBOX: bwrap
+      run: |
+        set -euo pipefail
+        rc=0
+        out="$(python -m pytest -q -rs -p no:cacheprovider tests/test_sandbox_e2big.py 2>&1)" || rc=$?
+        printf '%s\n' "$out"
+        if [ "$rc" -ne 0 ]; then
+          exit "$rc"
+        fi
+        if printf '%s\n' "$out" | grep -qE '[0-9]+ skipped'; then
+          echo "ERROR: bubblewrap sandbox test(s) were skipped under GBENCH_SANDBOX=bwrap"
+          exit 1
+        fi
+
+  web-frontend:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+    - name: Set up Node.js 22
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+
+    - name: Install frontend dependencies
+      run: npm --prefix web ci
+
+    - name: Lint and type-check frontend
+      run: npm --prefix web run lint
+
+    - name: Build frontend and verify committed static bundle is fresh
+      run: |
+        npm --prefix web run build
+        git diff --exit-code -- gbench/web/static
+        if [ -n "$(git status --porcelain -- gbench/web/static)" ]; then
+          echo "Untracked or stale files in gbench/web/static:"
+          git status --porcelain -- gbench/web/static
+          exit 1
+        fi
 
   # Single stable check to require in branch protection. Requiring the
   # matrix legs by name means editing the rule every time the Python
@@ -127,13 +171,13 @@ jobs:
   # stops being enforced.
   unit-tests:
     if: always()
-    needs: pytest
+    needs: [pytest, web-frontend]
     runs-on: ubuntu-latest
     steps:
     - name: Verify unit tests passed
       run: |
-        if [ "${{ needs.pytest.result }}" != "success" ]; then
-          echo "Unit tests did not pass: ${{ needs.pytest.result }}"
+        if [ "${{ needs.pytest.result }}" != "success" ] || [ "${{ needs.web-frontend.result }}" != "success" ]; then
+          echo "Unit tests did not pass: pytest=${{ needs.pytest.result }} web-frontend=${{ needs.web-frontend.result }}"
           exit 1
         fi
-        echo "Unit tests passed on all Python versions."
+        echo "Unit tests and web frontend checks passed."

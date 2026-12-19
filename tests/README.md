@@ -24,7 +24,7 @@ the one library the tests import that gbench deliberately does not declare
 tokenizer data the ifeval and causalbench scorers read:
 
 ```bash
-pip install -e ".[dev,evals,omnidocbench]" transformers
+pip install -e ".[dev,evals,omnidocbench,web]" transformers
 python -m nltk.downloader punkt punkt_tab
 pytest
 ```
@@ -99,7 +99,7 @@ ifeval and causalbench tests fail with a LookupError naming `punkt`.
 CI also fails a run in which any test skipped because a dependency that
 `pyproject.toml` declares is missing (`scripts/ci_skip_gate.py`, loaded
 with `PYTHONPATH=scripts pytest -p ci_skip_gate --skip-gate-extras
-dev,evals,omnidocbench`): such a skip means the install is incomplete and
+dev,evals,omnidocbench,web`): such a skip means the install is incomplete and
 the test protects nothing. The gate reads `pytest.importorskip` skips and
 "No module named" errors, so a test skips a missing package only through
 `pytest.importorskip(<module>)`, never with a message of its own

@@ -19,7 +19,7 @@ We welcome contributions from developers, researchers, hardware partners, and fr
 3. Install the package in editable mode with what the unit tests need (the same install the
    Unit Tests workflow runs):
    ```bash
-   pip install -e ".[dev,evals,omnidocbench]" transformers
+   pip install -e ".[dev,evals,omnidocbench,web]" transformers
    python -m nltk.downloader punkt punkt_tab
    ```
    The `omnidocbench` extra carries the TEDS and formula edit-distance metrics the OmniDocBench

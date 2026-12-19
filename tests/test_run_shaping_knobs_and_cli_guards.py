@@ -205,10 +205,12 @@ def test_the_unit_test_workflow_installs_the_extras_in_one_step():
     import yaml
     wf = yaml.safe_load((REPO / ".github" / "workflows" / "test.yml").read_text())
     runs = [s.get("run", "") for s in wf["jobs"]["pytest"]["steps"]]
-    install = next(r for r in runs if '-e ".[dev,evals,omnidocbench]"' in r)
+    install = next(
+        r for r in runs if '-e ".[dev,evals,omnidocbench,web]"' in r
+    )
     assert "terminal-bench" not in install
     gate = next(r for r in runs if "-p ci_skip_gate" in r)
-    assert "--skip-gate-extras dev,evals,omnidocbench " in gate
+    assert "--skip-gate-extras dev,evals,omnidocbench,web " in gate
 
 
 # --------------------------------------------------------------------------- #
