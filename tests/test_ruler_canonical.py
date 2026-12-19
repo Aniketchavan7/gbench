@@ -78,6 +78,8 @@ def test_require_context_hard_errors_when_insufficient(monkeypatch):
 
 @needs_ruler
 def test_prepare_task_generates_per_tokenizer():
+    pytest.importorskip("wonderwords")
+    pytest.importorskip("html2text")
     rows = R._prepare_task(_RD, "google/gemma-4-26B-A4B-it", "niah_single_1", 4096, 2)
     assert len(rows) == 2
     assert rows[0].get("input") and rows[0].get("outputs")

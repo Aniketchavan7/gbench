@@ -755,6 +755,7 @@ def _stub_model(log):
 
 
 @image
+@pytest.mark.real_docker
 def test_image_a_web_search_stop_leaves_memory_to_the_harness_resume(tmp_path, monkeypatch):
     """The pinned harness' own resume finishes the memory entries a stopped generate left: the
     first generate runs for real, then an entry it wrote is removed and a cut-off line added (as

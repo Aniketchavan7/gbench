@@ -509,6 +509,7 @@ def test_the_docs_describe_the_gemini_search_as_the_code_does():
 
 
 @image
+@pytest.mark.real_docker
 def test_image_the_pinned_harness_runs_the_gemini_search(tmp_path):
     """The pinned release's own executor over its own WebSearchAPI, with the Gemini search
     installed (search_with_fallback stubbed, the container has no network): the method is mapped,

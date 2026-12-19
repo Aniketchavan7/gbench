@@ -358,11 +358,17 @@ def test_a_20000_deep_sum_is_not_printed_and_not_scored(monkeypatch, tmp_path):
 
 
 @kernel
+@pytest.mark.slow
 def test_a_term_of_4_million_summands_is_printed_in_full(monkeypatch, tmp_path):
     """A shared term that unfolds into 2^22 summands: Lean's default printer stops at 200000
     heartbeats and printed placeholder text instead; the printer now prints all of it (about
     46 MB, several minutes)."""
     _use_image(monkeypatch, tmp_path)
+    # Single-core printing of 2^22 summands can exceed the default 900 s
+    # budget on slower server CPUs; raise only for this test.
+    monkeypatch.setattr(
+        pf, "CHECK_TIMEOUT_S", max(pf.CHECK_TIMEOUT_S, 2400)
+    )
     stmt = ("import Mathlib\n\nabbrev putnam_test_b_solution : \u211d := sorry\n-- Real.pi * 3\n"
             "theorem putnam_test_b : putnam_test_b_solution = putnam_test_b_solution :=\nsorry\n")
     reply = ("open Lean Elab Term Meta in\n"

@@ -303,6 +303,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 markers = [
     "slow: tests that download large models or are otherwise slow (deselect with -m 'not slow')",
+    "real_docker: opt-in tests that run real local Docker containers and the metadata probe",
 ]
 
 [tool.ruff]

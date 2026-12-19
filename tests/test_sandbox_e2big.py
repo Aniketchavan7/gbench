@@ -23,22 +23,34 @@ import sys
 
 import pytest
 
-from gbench.runners.eval_suites import codeforces, lcb
-from gbench.runners.eval_suites.sandbox import run_sandboxed, sandbox_available
+from gbench.runners.eval_suites import codeforces, lcb, sandbox
+from gbench.runners.eval_suites.sandbox import run_sandboxed
 
 
-def test_large_program_runs_via_stdin():
-    if not sandbox_available():
-        pytest.skip("bubblewrap unavailable")
+@pytest.fixture
+def _require_bwrap(monkeypatch):
+    # conftest.py defaults GBENCH_SANDBOX=none; opt these tests into bwrap and
+    # skip only when bubblewrap itself cannot execute on this host.
+    monkeypatch.setenv("GBENCH_SANDBOX", "bwrap")
+    sandbox.sandbox_available.cache_clear()
+    sandbox._probe_bwrap.cache_clear()
+    try:
+        if not sandbox._probe_bwrap():
+            pytest.skip("bubblewrap unavailable")
+        yield
+    finally:
+        sandbox.sandbox_available.cache_clear()
+        sandbox._probe_bwrap.cache_clear()
+
+
+def test_large_program_runs_via_stdin(_require_bwrap):
     big = "print('OK')\n# padding: " + ("A" * 200000)   # ~200KB, well over MAX_ARG_STRLEN
     r = run_sandboxed([sys.executable, "-"], input=big, capture_output=True, text=True, timeout=15)
     assert r.returncode == 0 and (r.stdout or "").strip() == "OK"
 
 
-def test_large_program_via_dash_c_would_have_failed():
+def test_large_program_via_dash_c_would_have_failed(_require_bwrap):
     # Document the failure mode the fix avoids: the same script as a `-c` argument is rejected.
-    if not sandbox_available():
-        pytest.skip("bubblewrap unavailable")
     big = "print('OK')\n# padding: " + ("A" * 200000)
     with pytest.raises(OSError):
         run_sandboxed([sys.executable, "-c", big], capture_output=True, text=True, timeout=15)
