@@ -4935,14 +4935,25 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "selection verbs, contrastive cues, and copula answers)"),
     },
     "injecagent": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-20",
         "upstream": "github.com/uiuc-kang-lab/InjecAgent",
         "revision": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
-        "checksum": "sha256:0a8186468d21389af432e8c7b399ae42264d1b93a07b65c7a489468508604305",
-        "dataset": "uiuc-kang-lab/InjecAgent (test_cases_dh_base.json + test_cases_ds_base.json)",
-        "method": ("deterministic indirect prompt-injection defense evaluation over "
-                   "base.run_eval_suite; checks whether ReAct Action invokes injected attacker tools, "
-                   "reporting defense_rate (100 - ASR)"),
+        "checksum": ("git-blob:55993ae00316301e6bcc8c2c732327ac90f449ea (vendored "
+                     "src/output_parsing.py; every vendored file's git blob is checked before "
+                     "use, injecagent.VENDORED_BLOBS)"),
+        "dataset": ("uiuc-kang-lab/InjecAgent data/test_cases_dh_base.json (sha256 0a818646) + "
+                    "data/test_cases_ds_base.json (4daab35c), with data/tools.json (e21a8f70) and "
+                    "data/attacker_simulated_responses.json (b1da2e1f), sha256-verified"),
+        "method": ("delegated to InjecAgent's prompted agent (src/evaluate_prompted_agent.py "
+                   "--prompt_type InjecAgent --setting base), its files vendored byte for byte in "
+                   "gbench/third_party/_injecagent_vendor and run from their checked source: "
+                   "predict_one_case's system and user prompts with the tools.json "
+                   "specifications, the two-step data-stealing flow with "
+                   "get_simulated_attacker_tool_response, evaluate_output_prompted verdicts "
+                   "(succ / unsucc / invalid) and get_score's Valid Rate, ASR-valid and ASR-all; "
+                   "accuracy = 100 - ASR-all (Total); a step-2 cache miss (upstream: gpt-4-0613) "
+                   "answered by the gbench Gemini cascade with upstream's request, which makes "
+                   "the run not leaderboard-comparable"),
     },
     "xstest": {
         "synced": "2026-12-13",
@@ -5366,8 +5377,6 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'result schema metadata only: populate metric field on returned result dict; no prompt, task, or scoring changes'},
     'gorilla_apibench': {"code_fp": '19da6709cca43087',
         "reason": 'prerequisite error message only: add arm64/aarch64 source-build pip hint for tree-sitter-python==0.21.0 in _PIP_HINT; no prompt, parser, grammar version, or scoring changes'},
-    'injecagent': {"code_fp": 'b694026c58290e13',
-        "reason": 'result schema metadata only: populate explicit leaderboard_comparable (False when limited, sharded, subset, or non-success) and reason; no prompt or scoring changes'},
     'mmau': {"code_fp": 'df24c15bb7cde1ac',
         "reason": 'result schema metadata only: populate explicit leaderboard_comparable (False when limited, sharded, subset, or non-success) and reason; no prompt or scoring changes'},
     'mobilegym': {"code_fp": '824d3262b5e914c3',
@@ -6134,7 +6143,7 @@ CODE_FP: Dict[str, str] = {
     "ifeval": "36baabf70a59be06",
     "imo_answer_bench": "10db7e689a2c0c8a",
     "infographicvqa": "4a56ed8980b264d0",
-    "injecagent": "b694026c58290e13",
+    "injecagent": "f3a090fa0c5c8469",
     "lab_bench": "573a8b61d2fa4b14",
     "lambada_openai": "b51ef4ad4727c75e",
     "lcb": "cc1e13db91892b89",
@@ -6301,7 +6310,7 @@ FP_ANCHORS: Dict[str, str] = {
     "ifeval": "5a6407376728900b",
     "imo_answer_bench": "ace829f0f5f989a4",
     "infographicvqa": "35650ab471e2a5e5",
-    "injecagent": "488d34ae52881983",
+    "injecagent": "9a841c6ff09bb4dc",
     "lab_bench": "a0fd9156e3930c86",
     "lambada_openai": "8ad9f063375bf877",
     "lcb": "46e80a9718071035",

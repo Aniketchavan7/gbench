@@ -137,6 +137,9 @@ EXPLAINED = {
     "axle": ("MathArena's Lean client: the gbench-matharena:b89f2f0a image installs it; the final-answer "
              "grader never calls it, and host-side unit tests stub it"),
     "lean_explore": "MathArena's Lean search tool, imported lazily and never called by the grader",
+    "src": ("InjecAgent's own package, as its vendored files import each other "
+            "(gbench/third_party/_injecagent_vendor); injecagent never imports them, it runs the "
+            "functions it needs from their blob-checked source"),
 }
 
 

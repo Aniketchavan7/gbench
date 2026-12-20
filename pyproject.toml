@@ -286,6 +286,11 @@ gbench = [
     "third_party/matharena_src/matharena/*.py",
     "third_party/matharena_src/matharena/tools/*.py",
     "third_party/matharena_src/configs/competitions/*/*.yaml",
+    # InjecAgent's prompted-agent code and its license, vendored MIT (not a Python package: the
+    # injecagent suite blob-checks these files and runs the functions it needs from them).
+    "third_party/_injecagent_vendor/LICENCE",
+    "third_party/_injecagent_vendor/src/*.py",
+    "third_party/_injecagent_vendor/src/prompts/*.py",
     # ComplexFuncBench's tool schemas and exact-match values, read at run time.
     "third_party/eval_suites/_complexfuncbench_data/LICENSE",
     "third_party/eval_suites/_complexfuncbench_data/*.json",

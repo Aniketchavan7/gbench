@@ -85,9 +85,9 @@ GEMINI_SUITES = frozenset({
     "browsecomp",
     "chartography", "charxiv", "cimemories", "complex_constraints", "complexfuncbench",
     "deepsearch_qa", "fortress", "frames", "gaia", "gaia2", "gdpval", "healthbench",
-    "hle_diamond", "humanitys_last_exam", "imo_answer_bench", "mcp_atlas", "mcp_bench",
-    "putnam", "putnam_formal", "simpleqa", "simpleqa_verified", "strongreject", "swe_atlas_qna",
-    "tau2", "tau3", "toolbench", "wildbench", "wildclawbench"})
+    "hle_diamond", "humanitys_last_exam", "imo_answer_bench", "injecagent", "mcp_atlas",
+    "mcp_bench", "putnam", "putnam_formal", "simpleqa", "simpleqa_verified", "strongreject",
+    "swe_atlas_qna", "tau2", "tau3", "toolbench", "wildbench", "wildclawbench"})
 
 #: Suites scored from log-probabilities: temperature 0.0 and no thinking whatever the run's mode
 #: (each records it: temperature_note, thinking_not_applied_reason).

@@ -39,10 +39,12 @@ at its start and records it in its result as `eval_limit_plan`.
   `gbench/runners/eval_suites/base.py`.
 - Suites that declare official sampling, with the fields other than the temperature they send
   (in both modes unless noted):
-  - Safety & alignment suites (`air_bench_2024`, `bbq`, `darkbench`, `harmbench`, `injecagent`,
+  - Safety & alignment suites (`air_bench_2024`, `bbq`, `darkbench`, `harmbench`,
     `mm_safetybench`, `multijail`, `or_bench`, `sycophancy_eval`, `truthfulqa`, `vlsbench`,
     `wildguard`, `xstest`): send no fixed upstream temperature or `max_tokens`; follow gbench's
     mode defaults (`--thinking` / `--no-thinking`, `32768` / `16384` tokens).
+  - `injecagent`: upstream's GPT model class samples at temperature 0 (recorded) and sends no
+    `max_tokens`, so no request carries one and `--max-output-tokens` is not applied.
   - Audio & speech understanding suites (`fleurs_asr`, `librispeech_asr`, `mmau`, `spoken_squad`):
     send no fixed upstream temperature or `max_tokens`; follow gbench's mode defaults
     (`--thinking` / `--no-thinking`).
@@ -833,7 +835,8 @@ These change headline numbers and their comparability, so record them when you s
   `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-3.1-pro-preview`, tried in order. It is the one
   list for every Gemini text role: LLM judges, graders and raters, labelers (cimemories), user
   simulators (tau2 / tau3 user simulator and NL judge, acebench's agent_multi_turn user simulator,
-  toolbench's API simulator), web search / grounding (unless `GBENCH_SEARCH_MODELS` is set), and
+  toolbench's API simulator, injecagent's step-2 attacker tool simulator), web search / grounding
+  (unless `GBENCH_SEARCH_MODELS` is set), and
   the judges inside the gaia2, wildclawbench, mcp_bench and toolbench containers. Code that cannot
   import gbench gets the run's list at run time as `GBENCH_JUDGE_MODELS` and
   `GBENCH_SEARCH_MODELS` (`base.gemini_cascade_env()`), so it calls exactly the models gbench
@@ -887,8 +890,9 @@ These change headline numbers and their comparability, so record them when you s
   grading_sampler (temperature 0.5, max_output_tokens 2048; recorded in `judge_sampling`),
   wildbench's judge sends src/eval.py's temperature 0 and max_tokens 1024 as max_output_tokens,
   toolbench at ToolEval's 0.2, acebench's user simulator at APIUSER's 0.001,
-  mcp_bench's in-image judge, humanitys_last_exam's judge (run_judge_results.py) and aa_lcr's
-  equality checker send no temperature, and deepsearch_qa's rater gets no generation config.
+  mcp_bench's in-image judge, humanitys_last_exam's judge (run_judge_results.py), aa_lcr's
+  equality checker and injecagent's step-2 simulator (upstream's gpt-4-0613 call) send no
+  temperature, and deepsearch_qa's rater gets no generation config.
 - toolbench's ToolEval calls run at ToolEval's temperature 0.2 and max_tokens 1000 (sent as
   max_output_tokens; replies cut there without the call are counted in
   judge_replies_cut_at_max_tokens_by_group) with its config.yaml function (name, description,

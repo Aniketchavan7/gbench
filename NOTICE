@@ -199,6 +199,13 @@ MIT License (permission notice: see "MIT License text" below)
     github.com/centerforaisafety/HarmBench at commit 8e1604d1 (MIT License).
     Copyright (c) 2024 Center for AI Safety (HarmBench authors).
 
+* gbench/third_party/_injecagent_vendor/
+    InjecAgent src/output_parsing.py, src/utils.py, src/evaluate_prompted_agent.py,
+    src/prompts/agent_prompts.py and src/prompts/generation_prompts.py, byte for
+    byte from github.com/uiuc-kang-lab/InjecAgent at commit f19c9f2c, run by the
+    injecagent suite (gbench/runners/eval_suites/injecagent.py).
+    Copyright (c) 2023 Qiusi Zhan (full text in _injecagent_vendor/LICENCE).
+
 ------------------------------------------------------------------------------
 Apache License 2.0 (license text: LICENSE)
 ------------------------------------------------------------------------------
