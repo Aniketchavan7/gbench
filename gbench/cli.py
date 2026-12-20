@@ -427,13 +427,33 @@ def _errored_missing_categories(
     not get duplicate rows.
     """
     traces = result.get("sample_traces")
-    if not isinstance(traces, list) or not traces:
+    trace_list = traces if isinstance(traces, list) else []
+    raw_settings = result.get("settings")
+    settings = raw_settings if isinstance(raw_settings, dict) else {}
+    if not trace_list and not settings:
         return []
+    cat_keys = set(cat_acc)
+    trace_settings = {
+        t.get("setting")
+        for t in trace_list
+        if isinstance(t, dict)
+        and isinstance(t.get("setting"), str)
+        and t.get("setting")
+    }
+    use_setting = (
+        bool(trace_settings & cat_keys)
+        or bool(set(settings) & cat_keys)
+        or (not cat_keys and bool(trace_settings & set(settings)))
+    )
     grouped: Dict[str, List[dict]] = {}
-    for tr in traces:
+    for tr in trace_list:
         if not isinstance(tr, dict):
             continue
-        cat = tr.get("category")
+        cat = (
+            (tr.get("setting") or tr.get("category"))
+            if use_setting
+            else tr.get("category")
+        )
         if not isinstance(cat, str) or not cat or cat in cat_acc:
             continue
         grouped.setdefault(cat, []).append(tr)
@@ -471,6 +491,46 @@ def _errored_missing_categories(
             "infra_required" if is_infra else "error",
             reason,
         ))
+    emitted = {row[0] for row in out}
+    if settings and (use_setting or not cat_keys):
+        for sname in sorted(settings):
+            if (
+                not isinstance(sname, str)
+                or not sname
+                or sname in cat_acc
+                or sname in emitted
+            ):
+                continue
+            sval = settings[sname]
+            if not isinstance(sval, dict):
+                continue
+            sstatus = str(sval.get("status") or "").lower()
+            if sstatus not in ("error", "infra_required"):
+                continue
+            raw_n = (
+                sval.get("total_questions")
+                if sval.get("total_questions") is not None
+                else sval.get("total")
+            )
+            cnt = (
+                int(raw_n)
+                if isinstance(raw_n, int) and not isinstance(raw_n, bool)
+                else 0
+            )
+            raw_reason = (
+                sval.get("error")
+                or sval.get("reason")
+                or sval.get("infra_required")
+                or sval.get("status_reason")
+                or sstatus
+            )
+            out.append((
+                sname,
+                cnt,
+                sstatus,
+                " ".join(str(raw_reason).split()),
+            ))
+        out.sort(key=lambda row: row[0])
     return out
 
 
@@ -4150,6 +4210,12 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
         1 for r in results if _is_failed_configuration(r)
     )
     verdict_passed_count = len(results) - verdict_failed_count
+    cwe_count = sum(
+        1
+        for r in results
+        if not _is_failed_configuration(r)
+        and r.get("status") == "completed_with_errors"
+    )
 
     # Group results by benchmark type (text and multimodal separately)
     serving_results = [r for r in successful_results if r.get('benchmark_type') == 'serving']
@@ -4657,6 +4723,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
 
             builtin_tot = 0
             builtin_corr = 0
+            builtin_included = 0
+            builtin_total_suites = 0
 
             for pillar_title, suite_keys in eval_pillars:
                 p_res = [r for r in builtin_results if r.get('eval_name', '').lower() in suite_keys]
@@ -4729,6 +4797,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                     thinking = "Yes" if r.get('thinking', False) else "No"
                     _print_eval_failure(r, model, fmt, suite, thinking)
 
+                builtin_included += p_included
+                builtin_total_suites += len(p_res) + len(p_fails)
                 if p_tot > 0:
                     p_acc = (p_corr / p_tot * 100.0)
                     p_total_suites = len(p_res) + len(p_fails)
@@ -4747,8 +4817,17 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
 
             if builtin_tot > 0:
                 b_acc = (builtin_corr / builtin_tot * 100.0)
+                b_label = (
+                    "BUILT-IN EVALS SUBTOTAL "
+                    f"({builtin_included}/{builtin_total_suites} suites)"
+                    if builtin_included < builtin_total_suites
+                    else "BUILT-IN EVALS SUBTOTAL"
+                )
                 print("-" * table_width)
-                print(f"{'BUILT-IN EVALS SUBTOTAL':<{label_width}} {builtin_tot:>9} {builtin_corr:>9} {b_acc:>9.2f}%")
+                print(
+                    f"{b_label:<{label_width}} "
+                    f"{builtin_tot:>9} {builtin_corr:>9} {b_acc:>9.2f}%"
+                )
                 print("  WARNING: Subtotal % is a micro-average of raw correct/total across suites with")
                 print("    DIFFERENT metrics (multiple-choice, code pass@k, ANLS, judge-mean)")
                 print("    - it is NOT a comparable score. Use the per-suite Accuracy column. Suites")
@@ -5055,6 +5134,7 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             "total_configurations": len(results),
             "successful_configurations": verdict_passed_count,
             "failed_configurations": verdict_failed_count,
+            "completed_with_errors_configurations": cwe_count,
             "models": [_summary_record(r) for r in successful_results],
             "failures": [_summary_record(r) for r in failed_results],
         }
@@ -5105,7 +5185,10 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     num_passed = verdict_passed_count
     
     print(f"\nTotal Configurations: {total_configs}")
-    print(f"Successful: {num_passed}")
+    print(
+        f"Successful: {num_passed}"
+        + (f" ({cwe_count} completed with errors)" if cwe_count else "")
+    )
     if num_failed > 0:
         print(f"Failed: {num_failed}")
     
@@ -5118,21 +5201,34 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     ]
     quality_withheld = [
         r for r in quality_results
-        if r.get('pass_rate') is None or r.get('status') == 'completed_with_errors'
+        if r.get('pass_rate') is None
+    ]
+    quality_partial_errors = [
+        r for r in quality_results
+        if r.get('pass_rate') is not None
+        and r.get('status') == 'completed_with_errors'
     ]
     eval_partial_errors = [
         r for r in eval_results
         if r.get('status') == 'completed_with_errors'
     ]
-    has_caveats = bool(golden_bad or specdec_golden_bad or quality_withheld or eval_partial_errors)
+    has_non_passing = bool(
+        golden_bad or specdec_golden_bad or quality_withheld
+    )
+    has_partial_errors = bool(quality_partial_errors or eval_partial_errors)
 
     print("\n" + "="*80)
     if num_failed > 0:
         print(f"Benchmark suite complete! {num_passed} passed, {num_failed} failed.")
-    elif has_caveats:
+    elif has_non_passing:
         print(
             f"Benchmark suite complete! {total_configs} configuration(s) completed with "
             "non-passing verdicts or errors (see details below)."
+        )
+    elif has_partial_errors:
+        print(
+            f"Benchmark suite complete! {total_configs} configuration(s) "
+            "completed with partial errors (see details below)."
         )
     else:
         print(f"Benchmark suite complete! All {total_configs} configurations passed.")
@@ -5153,11 +5249,22 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
         print(f"SpecDec Golden verification did not pass: {verdicts}. See the table above.")
     if quality_withheld:
         names = ", ".join(
-            f"{r.get('model_short', r.get('model_name', 'N/A'))}"
-            f" ({'withheld' if r.get('pass_rate') is None else r.get('status')})"
+            f"{r.get('model_short', r.get('model_name', 'N/A'))} (withheld)"
             for r in quality_withheld
         )
-        print(f"Quality benchmark had errors or withheld pass rate: {names}. See the table above.")
+        print(
+            f"Quality benchmark had errors or withheld pass rate: {names}. "
+            "See the table above."
+        )
+    if quality_partial_errors:
+        names = ", ".join(
+            f"{r.get('model_short', r.get('model_name', 'N/A'))}"
+            for r in quality_partial_errors
+        )
+        print(
+            f"Quality benchmark completed with errors: {names}. "
+            "See the table above."
+        )
     if eval_partial_errors:
         suites = ", ".join(sorted({str(r.get('eval_name', '?')) for r in eval_partial_errors}))
         print(f"Eval suite(s) completed with errors: {suites}. See the table above.")

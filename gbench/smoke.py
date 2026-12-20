@@ -742,16 +742,22 @@ def format_preflight(report: PreflightReport, reason_width: int = 150) -> str:
              f"{sum(1 for c in rows if c.kind == 'global')} global checks, {report.seconds:.0f} s)",
              f"  {'check':<{w}}  result  reason", f"  {'-' * w}  ------  {'-' * 40}"]
     for c in rows:
+        untruncated = (not c.ok) or c.name == "disk free"
         reason = (
             " ".join(str(c.reason or "").split())
-            if c.name == "disk free"
+            if untruncated
             else _cell(c.reason, reason_width)
         )
         lines.append(
             f"  {c.name:<{w}}  {'PASS' if c.ok else 'FAIL':<6}  {reason}"
         )
         for n in c.notes:
-            lines.append(f"  {'':<{w}}  {'note':<6}  {_cell(n, reason_width)}")
+            note = (
+                " ".join(str(n or "").split())
+                if not c.ok
+                else _cell(n, reason_width)
+            )
+            lines.append(f"  {'':<{w}}  {'note':<6}  {note}")
     return "\n".join(lines)
 
 
@@ -1455,8 +1461,20 @@ def _base_url(args: Any) -> Optional[str]:
 
 
 def run_preflight_cli(args: Any, suites: Sequence[str]) -> Tuple[int, PreflightReport]:
-    report = run_preflight(suites, _base_url(args), Path(args.results_dir))
+    results_dir = Path(args.results_dir)
+    report = run_preflight(suites, _base_url(args), results_dir)
     print("\n" + format_preflight(report) + "\n")
+    if not getattr(args, "dry_run", False):
+        try:
+            from .utils.log_manager import write_redacted_json
+
+            results_dir.mkdir(parents=True, exist_ok=True)
+            write_redacted_json(
+                results_dir / "preflight.json", report.record()
+            )
+        except OSError as exc:
+            logger.debug("Could not write preflight.json to %s: %s",
+                         results_dir, exc)
     return (0 if report.ok else 2), report
 
 

@@ -128,7 +128,12 @@ def test_specdec_golden_verification_schema_and_exit_codes(
     assert gv["failed"] == real_summary["failed_cases"]
     assert gv["error_cases"] == real_summary["error_cases"]
     assert gv["not_applicable_cases"] == real_summary["not_applicable_cases"]
-    assert res["failed"] is expected_failed_flag
+    assert res["harness_failed"] is expected_failed_flag
+    if expected_status == "failed":
+        assert "failed" not in res
+        assert "status_reason" in res
+    else:
+        assert res["failed"] is expected_failed_flag
     if expected_failed_flag:
         assert res["failure_kind"] == "golden_verification_error"
         assert "Golden Set verification errored" in res["error"]

@@ -880,6 +880,27 @@ class ThroughputBenchmarkRunner:
                     # iteration, not a bare "img" - small campaigns collapse text to
                     # the floor so the images dominate the real prefill.
                     _last_mm = mm_iter_results[-1]
+                    result["model"] = model.short_name
+                    result["format"] = format.value
+                    if (
+                        self.config.num_iterations == 1
+                        and len(mm_iter_results) == 1
+                    ):
+                        # Mirror 1-iteration text throughput flat keys while
+                        # keeping *_mean/iterations for existing consumers.
+                        for _flat_k in (
+                            "output_tokens_per_second",
+                            "request_throughput",
+                            "total_tokens_per_second",
+                            "total_prompt_tokens",
+                            "total_output_tokens",
+                        ):
+                            if _flat_k in _last_mm:
+                                result.setdefault(_flat_k, _last_mm[_flat_k])
+                        result["output_tokens_per_second_cv_percent"] = None
+                        result[
+                            "output_tokens_per_second_repeatability_valid"
+                        ] = None
                     result["batch_size"] = "N/A"  # Not applicable for offline inference
                     result["input_length"] = _last_mm.get("input_length", "img")
                     result["input_length_nominal"] = _last_mm.get(
@@ -1248,6 +1269,14 @@ class ThroughputBenchmarkRunner:
             metrics["total_output_tokens"] = out_toks
             if elapsed and elapsed > 0:
                 metrics["output_tokens_per_second"] = out_toks / float(elapsed)
+            if "request_throughput" not in metrics:
+                rps = metrics.get("requests_per_second")
+                if isinstance(rps, (int, float)) and not isinstance(rps, bool):
+                    metrics["request_throughput"] = float(rps)
+                elif elapsed and elapsed > 0:
+                    metrics["request_throughput"] = (
+                        int(num_prompts) / float(elapsed)
+                    )
             # Actual MM prefill = clamped text + image placeholder tokens (what the
             # engine prefills), plus the nominal campaign input, so the row is not
             # labeled with a bare "img" or the collapsed text length alone.
