@@ -112,8 +112,9 @@ gBench includes 6 predefined performance campaigns (`--campaign`) that configure
 
 A campaign sets no prompt count. The serving pillar sizes its sample count per configuration
 (30 to 500 requests, aiming at about 5 minutes per configuration: more with a larger batch size,
-fewer with longer outputs), and the throughput pillar uses the preset's fixed count (1000 with
-`--preset default`, 10 with `--preset quick`).
+fewer with longer outputs), and the throughput pillar defaults to the preset's count (1000 with
+`--preset default`, 10 with `--preset quick`), overridable with `--num-prompts` (refused with
+`--serving-only`).
 
 ```bash
 # Run agentic campaign with custom single batch size override

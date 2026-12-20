@@ -17,14 +17,12 @@ Remote Endpoint Mode decouples the client evaluation harness from backend servin
 
 ```bash
 # Example: launch a vLLM server suited for full eval sweeps (logprob suites,
-# bridge-container reachability, tool calling, reasoning, and per-request
-# --eval-max-soft-tokens):
+# bridge-container reachability, tool calling, and reasoning):
 vllm serve google/gemma-4-E2B-it \
   --host 0.0.0.0 --port 8000 \
   --max-logprobs 100 \
   --enable-auto-tool-choice --tool-call-parser gemma4 \
-  --reasoning-parser gemma4 \
-  --trust-request-mm-kwargs
+  --reasoning-parser gemma4
 
 # Run serving benchmarks against a local Ollama endpoint (or any remote /v1 endpoint; on Cloud
 # Run, only a service that allows unauthenticated calls, see Cloud Run endpoints above)
@@ -35,7 +33,7 @@ Notes on the `vllm serve` flags above:
 
 - `--host 0.0.0.0`: required when containerized suites on Docker's bridge network reach the server through `host.docker.internal` (otherwise loopback-only `127.0.0.1` rejects bridge traffic).
 - `--max-logprobs 100`: required by log-probability suites (`mmlu`, `wmdp`, and pretraining log-likelihood suites) when they request more than vLLM's default top-20 logprobs.
-- `--trust-request-mm-kwargs`: required on vLLM when running vision evals with `--eval-max-soft-tokens`, which passes per-request `mm_processor_kwargs`.
+- Vision soft-token budgets: `--eval-max-soft-tokens` is rejected with `--remote-endpoint` (soft tokens are configured server-side). Set it on the remote server with `--mm-processor-kwargs '{"max_soft_tokens": N}'` instead. (`--trust-request-mm-kwargs` is added automatically only on local gBench-managed servers when `--eval-max-soft-tokens` is passed.)
 
 ---
 
