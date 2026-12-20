@@ -368,6 +368,7 @@ export interface RunSummary {
   total_configurations?: number;
   successful_configurations?: number;
   failed_configurations?: number;
+  completed_with_errors_configurations?: number;
   models?: SummaryRecord[];
   failures?: SummaryRecord[];
   [key: string]: unknown;

@@ -1001,10 +1001,12 @@ class QueueManager:
             # Mirror gbench's endpoint_lock: performance and specdec jobs need
             # exclusive access to a remote endpoint so concurrent jobs do not
             # collide with EndpointBusy (rc=2) or skew latency measurements.
-            from gbench.core.config import normalize_endpoint
+            from gbench.utils.endpoint_lock import endpoint_key
 
             exclusive_modes = ("performance", "perf", "specdec")
-            target_ep = normalize_endpoint(spec.remote_endpoint).rstrip("/")
+            target_ep = await asyncio.to_thread(
+                endpoint_key, spec.remote_endpoint
+            )
             target_excl = spec.mode in exclusive_modes
             for lease in leases:
                 if lease.get("job_id") == job["id"]:
@@ -1015,11 +1017,22 @@ class QueueManager:
                 other_ep = other["spec"].get("remote_endpoint")
                 if not other_ep:
                     continue
-                if normalize_endpoint(str(other_ep)).rstrip("/") != target_ep:
+                other_key = await asyncio.to_thread(
+                    endpoint_key, str(other_ep)
+                )
+                if other_key != target_ep:
                     continue
                 other_mode = str(other["spec"].get("mode") or "")
                 if target_excl or other_mode in exclusive_modes:
                     return None
+            return self.db.acquire_lease(
+                job["id"],
+                gpu_uuids=[],
+                server_port=None,
+                docker_subnets=req_subnets,
+            )
+
+        if spec.preflight and spec.num_gpus is None:
             return self.db.acquire_lease(
                 job["id"],
                 gpu_uuids=[],

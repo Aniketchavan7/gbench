@@ -7,6 +7,7 @@ import {
   Line,
   ReferenceLine,
   ResponsiveContainer,
+  Scatter,
   Tooltip,
   XAxis,
   YAxis,
@@ -181,12 +182,32 @@ function pickTotalTokensPerSec(rec: SummaryRecord): number | null {
 }
 
 function pickRequestThroughput(rec: SummaryRecord): number | null {
-  return pickFirstNumber(rec, [
+  const direct = pickFirstNumber(rec, [
     'request_throughput_mean',
     'request_throughput',
     'requests_per_second_mean',
     'requests_per_second',
   ]);
+  if (direct !== null) return direct;
+  // Fallback for legacy MM throughput artifacts that stored requests_per_second
+  // only inside per-iteration entries.
+  const iters = (rec as { iterations?: unknown }).iterations;
+  if (Array.isArray(iters)) {
+    const vals = iters
+      .map((it) => {
+        if (!it || typeof it !== 'object') return null;
+        const obj = it as Record<string, unknown>;
+        return (
+          finiteOrNull(obj.request_throughput) ??
+          finiteOrNull(obj.requests_per_second)
+        );
+      })
+      .filter((v): v is number => v !== null);
+    if (vals.length > 0) {
+      return vals.reduce((a, b) => a + b, 0) / vals.length;
+    }
+  }
+  return null;
 }
 
 function isMultimodalRecord(rec: SummaryRecord): boolean {
@@ -724,6 +745,64 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
           mapPoint(pt, true),
         );
         const tablePoints = [...sweep, ...certPoints];
+        // Merge certification probes into separate series keys so a re-probe at
+        // an existing sweep QPS (e.g. 4.44) never distorts the sweep line.
+        type StressChartRow = {
+          arrivalQps: number | null;
+          achievedQps: number | null;
+          p99TtftMs: number | null;
+          p99ItlMs: number | null;
+          sloPct: number | null;
+          certAchievedQps: number | null;
+          certP99TtftMs: number | null;
+          certP99ItlMs: number | null;
+          certSloPct: number | null;
+        };
+        const chartData: StressChartRow[] = sweep.map((pt) => ({
+          arrivalQps: pt.arrivalQps,
+          achievedQps: pt.achievedQps,
+          p99TtftMs: pt.p99TtftMs,
+          p99ItlMs: pt.p99ItlMs,
+          sloPct: pt.sloPct,
+          certAchievedQps: null,
+          certP99TtftMs: null,
+          certP99ItlMs: null,
+          certSloPct: null,
+        }));
+        for (const cp of certPoints) {
+          const existing =
+            cp.arrivalQps !== null
+              ? chartData.find(
+                  (row) =>
+                    row.arrivalQps === cp.arrivalQps &&
+                    row.certP99TtftMs === null &&
+                    row.certAchievedQps === null,
+                )
+              : undefined;
+          if (existing) {
+            existing.certAchievedQps = cp.achievedQps;
+            existing.certP99TtftMs = cp.p99TtftMs;
+            existing.certP99ItlMs = cp.p99ItlMs;
+            existing.certSloPct = cp.sloPct;
+          } else {
+            chartData.push({
+              arrivalQps: cp.arrivalQps,
+              achievedQps: null,
+              p99TtftMs: null,
+              p99ItlMs: null,
+              sloPct: null,
+              certAchievedQps: cp.achievedQps,
+              certP99TtftMs: cp.p99TtftMs,
+              certP99ItlMs: cp.p99ItlMs,
+              certSloPct: cp.sloPct,
+            });
+          }
+        }
+        if (certPoints.length > 0) {
+          chartData.sort(
+            (a, b) => (a.arrivalQps ?? Infinity) - (b.arrivalQps ?? Infinity),
+          );
+        }
         const resPct = finiteOrNull(stress.certification?.resolution_pct);
         const ttftSlo = stress.ttft_threshold_ms ?? 5000;
         const itlSlo = stress.itl_threshold_ms ?? 200;
@@ -810,7 +889,7 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
               </div>
             )}
 
-            {sweep.length > 0 && (
+            {chartData.length > 0 && (
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 <div className="panel-inset rounded p-3">
                   <div className="text-[11px] font-mono text-[var(--ink-secondary)] mb-2">
@@ -818,7 +897,7 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                   </div>
                   <div className="h-56 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <ComposedChart data={sweep}>
+                      <ComposedChart data={chartData}>
                         <CartesianGrid stroke="var(--border-hairline)" strokeDasharray="3 3" />
                         <XAxis
                           dataKey="arrivalQps"
@@ -838,7 +917,7 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                           stroke="#14b8a6"
                           strokeWidth={2}
                           dot={{ r: 3 }}
-                          connectNulls={false}
+                          connectNulls={certPoints.length > 0}
                         />
                         <Line
                           type="monotone"
@@ -847,8 +926,24 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                           stroke="#f59e0b"
                           strokeWidth={2}
                           dot={{ r: 3 }}
-                          connectNulls={false}
+                          connectNulls={certPoints.length > 0}
                         />
+                        {certPoints.length > 0 && (
+                          <Scatter
+                            dataKey="certP99TtftMs"
+                            name="Cert P99 TTFT (ms)"
+                            fill="#0f766e"
+                            shape="diamond"
+                          />
+                        )}
+                        {certPoints.length > 0 && (
+                          <Scatter
+                            dataKey="certP99ItlMs"
+                            name="Cert P99 ITL (ms)"
+                            fill="#b45309"
+                            shape="diamond"
+                          />
+                        )}
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>
@@ -860,7 +955,7 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                   </div>
                   <div className="h-56 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <ComposedChart data={sweep}>
+                      <ComposedChart data={chartData}>
                         <CartesianGrid stroke="var(--border-hairline)" strokeDasharray="3 3" />
                         <XAxis
                           dataKey="arrivalQps"
@@ -889,8 +984,26 @@ function StressSection({ records }: { records: SummaryRecord[] }) {
                           stroke="#10b981"
                           strokeWidth={2}
                           dot={{ r: 3 }}
-                          connectNulls={false}
+                          connectNulls={certPoints.length > 0}
                         />
+                        {certPoints.length > 0 && (
+                          <Scatter
+                            yAxisId="left"
+                            dataKey="certAchievedQps"
+                            name="Cert Achieved QPS"
+                            fill="#0f766e"
+                            shape="diamond"
+                          />
+                        )}
+                        {certPoints.length > 0 && (
+                          <Scatter
+                            yAxisId="right"
+                            dataKey="certSloPct"
+                            name="Cert SLO %"
+                            fill="#047857"
+                            shape="diamond"
+                          />
+                        )}
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>

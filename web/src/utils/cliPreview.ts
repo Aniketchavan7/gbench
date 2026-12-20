@@ -66,7 +66,7 @@ export function createDefaultJobSpec(
 
     evals: [],
     evals_only: mode === 'evals',
-    max_output_tokens: mode === 'evals' ? DEFAULT_NO_THINKING_MAX_TOKENS : null,
+    max_output_tokens: null,
     eval_limit: null,
     eval_concurrency: null,
     sandboxes: null,
@@ -300,6 +300,17 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
       ...clearedQuality,
       eval_thinking: false,
       golden_only: true,
+    };
+  }
+
+  if (targetCleaned.mode === 'specdec') {
+    return {
+      ...targetCleaned,
+      ...clearedPerf,
+      ...clearedEvals,
+      ...clearedGolden,
+      ...clearedQuality,
+      temperature: targetCleaned.temperature,
     };
   }
 

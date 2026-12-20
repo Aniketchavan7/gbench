@@ -375,12 +375,17 @@ class JobSpec(BaseModel):
             if not self.models:
                 raise ValueError("models is required for local runs")
             if self.num_gpus is None:
-                raise ValueError("num_gpus is required for local runs")
-            parallel_layout(self.num_gpus, self.tensor_parallel)
+                if not self.preflight:
+                    raise ValueError("num_gpus is required for local runs")
+            else:
+                parallel_layout(self.num_gpus, self.tensor_parallel)
             if self.gpus:
                 if len(set(self.gpus)) != len(self.gpus):
                     raise ValueError("gpus must not contain duplicate entries")
-                if len(self.gpus) != self.num_gpus:
+                if (
+                    self.num_gpus is not None
+                    and len(self.gpus) != self.num_gpus
+                ):
                     raise ValueError(
                         f"gpus count ({len(self.gpus)}) must equal "
                         f"num_gpus ({self.num_gpus})"

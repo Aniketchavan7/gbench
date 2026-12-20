@@ -567,6 +567,7 @@ export function RunDetailView({
     preview: ArtifactPreviewResult | null;
   } | null>(null);
   const [copiedArtifact, setCopiedArtifact] = useState(false);
+  const [selectedSpecdecPt, setSelectedSpecdecPt] = useState<Record<number, number>>({});
   const artifactAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -1403,11 +1404,25 @@ export function RunDetailView({
                         {harnessErrScen.length > 0 &&
                           ` · ${harnessErrScen.length} harness-err`}
                       </span>
+                      {!withheld && q.status === 'completed_with_errors' && (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--amber-soft)] text-[var(--amber)]"
+                          title={
+                            typeof q.status_reason === 'string'
+                              ? q.status_reason
+                              : 'Completed with errors'
+                          }
+                        >
+                          completed_with_errors
+                        </span>
+                      )}
                       <span
                         className={`px-2 py-0.5 rounded font-semibold ${
                           withheld
                             ? 'bg-[var(--rose-soft)] text-[var(--rose)]'
-                            : 'bg-[var(--emerald-soft)] text-[var(--emerald)]'
+                            : q.status === 'completed_with_errors'
+                              ? 'bg-[var(--amber-soft)] text-[var(--amber)]'
+                              : 'bg-[var(--emerald-soft)] text-[var(--emerald)]'
                         }`}
                         title={q.pass_rate_withheld_reason ?? q.error ?? undefined}
                       >
@@ -2079,19 +2094,36 @@ export function RunDetailView({
             </h2>
           </div>
           {specdecRecords.map((rec, idx) => {
-            const overall = (rec.overall ?? {}) as Record<string, unknown>;
             const cfg = (rec.specdec_config ?? {}) as Record<string, unknown>;
-            const baselineOverall = (
-              ((rec.baseline as Record<string, unknown> | null | undefined)?.overall) ?? null
-            ) as Record<string, unknown> | null;
-            const speedup = (rec.speedup ?? null) as Record<string, unknown> | null;
-            const perPos = (overall.per_pos_acceptance_rate_pct ?? {}) as Record<string, number>;
-            const perCat = (rec.per_category ?? {}) as Record<string, Record<string, unknown>>;
-            const posEntries = Object.entries(perPos).sort((a, b) => Number(a[0]) - Number(b[0]));
-            const catEntries = Object.entries(perCat);
             const sweepRuns = Array.isArray(rec.runs)
               ? (rec.runs as Array<Record<string, unknown>>)
               : [];
+            const rawPtIdx = selectedSpecdecPt[idx] ?? 0;
+            const activePtIdx =
+              sweepRuns.length > 0 && rawPtIdx >= 0 && rawPtIdx < sweepRuns.length
+                ? rawPtIdx
+                : 0;
+            const activeRun = sweepRuns.length > 1 ? sweepRuns[activePtIdx] : null;
+            const overall = (
+              (activeRun?.overall ?? rec.overall) ?? {}
+            ) as Record<string, unknown>;
+            const baselineOverall = (
+              ((activeRun ? activeRun.baseline : rec.baseline) as
+                | Record<string, unknown>
+                | null
+                | undefined)?.overall ?? null
+            ) as Record<string, unknown> | null;
+            const speedup = (
+              (activeRun ? activeRun.speedup : rec.speedup) ?? null
+            ) as Record<string, unknown> | null;
+            const perPos = (overall.per_pos_acceptance_rate_pct ?? {}) as Record<string, number>;
+            const perCat = (
+              (activeRun?.per_category ?? rec.per_category) ?? {}
+            ) as Record<string, Record<string, unknown>>;
+            const posEntries = Object.entries(perPos).sort((a, b) => Number(a[0]) - Number(b[0]));
+            const catEntries = Object.entries(perCat);
+            const activeDraftLen = activeRun ? activeRun.draft_length : cfg.draft_length;
+            const activeConc = activeRun ? activeRun.concurrency : cfg.concurrency;
             const gv = (
               rec.golden_verification && typeof rec.golden_verification === 'object'
                 ? rec.golden_verification
@@ -2116,8 +2148,8 @@ export function RunDetailView({
                   </span>
                   <span className="text-[var(--ink-secondary)]">
                     alg: {String(cfg.algorithm ?? 'baseline')} | draft_len:{' '}
-                    {cfg.draft_length != null ? String(cfg.draft_length) : '-'} | dataset:{' '}
-                    {String(cfg.dataset ?? '-')} | concurrency: {String(cfg.concurrency ?? 1)}
+                    {activeDraftLen != null ? String(activeDraftLen) : '-'} | dataset:{' '}
+                    {String(cfg.dataset ?? '-')} | concurrency: {String(activeConc ?? 1)}
                     {sweepRuns.length > 1 ? ` | ${sweepRuns.length} sweep points` : ''}
                   </span>
                 </div>
@@ -2252,8 +2284,25 @@ export function RunDetailView({
                 </div>
                 {sweepRuns.length > 1 && (
                   <div className="space-y-1 overflow-x-auto">
-                    <div className="text-[10px] font-mono uppercase text-[var(--ink-secondary)]">
-                      Sweep Points ({sweepRuns.length}) - cards above show the first point
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-[10px] font-mono uppercase text-[var(--ink-secondary)]">
+                        Sweep Points ({sweepRuns.length}) - showing point {activePtIdx + 1} (click a row to inspect)
+                      </div>
+                      <select
+                        aria-label="Select SpecDec sweep point"
+                        value={activePtIdx}
+                        onChange={(e) => {
+                          const next = Number(e.target.value);
+                          setSelectedSpecdecPt((prev) => ({ ...prev, [idx]: next }));
+                        }}
+                        className="input-instrument px-2 py-0.5 rounded text-[10px] font-mono"
+                      >
+                        {sweepRuns.map((sr, sIdx) => (
+                          <option key={`sd-opt-${sIdx}`} value={sIdx}>
+                            #{sIdx + 1}: g={sr.draft_length != null ? String(sr.draft_length) : '-'}, c={String(sr.concurrency ?? 1)}
+                          </option>
+                        ))}
+                      </select>
                     </div>
                     <table className="w-full text-[11px] font-mono">
                       <thead>
@@ -2280,7 +2329,15 @@ export function RunDetailView({
                           return (
                             <tr
                               key={`sd-pt-${sIdx}`}
-                              className="border-b border-[var(--border-hairline)]/40 tabular-nums"
+                              aria-selected={sIdx === activePtIdx}
+                              onClick={() =>
+                                setSelectedSpecdecPt((prev) => ({ ...prev, [idx]: sIdx }))
+                              }
+                              className={`border-b border-[var(--border-hairline)]/40 tabular-nums cursor-pointer ${
+                                sIdx === activePtIdx
+                                  ? 'bg-[var(--accent)]/15 font-semibold'
+                                  : 'hover:bg-[var(--bg-elevated)]/60'
+                              }`}
                             >
                               <td className="py-1 pr-2">
                                 {sr.draft_length != null ? String(sr.draft_length) : '-'}

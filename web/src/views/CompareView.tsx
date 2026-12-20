@@ -267,7 +267,7 @@ export function CompareView({
       const perfKind = classifyPerfKind(m);
       const benchmarkType = String(m.benchmark_type ?? (perfKind === 'stress' ? 'stress_test' : 'serving'));
       const modelShort = recordModelShort(m);
-      const campaign = String(m.campaign ?? 'custom');
+      const campaign = String(m.campaign ?? 'default');
       const isMm = Boolean(m.multimodal || benchmarkType.endsWith('_multimodal'));
       const modality = isMm ? 'MM' : 'Text';
 
@@ -320,6 +320,9 @@ export function CompareView({
       a.modality.localeCompare(b.modality) ||
       a.modelShort.localeCompare(b.modelShort),
   );
+  const hasSpecdec = runs.some((r) =>
+    getRunRecords(r).some((m) => m.benchmark_type === 'specdec'),
+  );
 
   function findEvalRecord(
     run: RunDetail | undefined,
@@ -349,7 +352,7 @@ export function CompareView({
       return (
         bt === row.benchmarkType &&
         recordModelShort(m) === row.modelShort &&
-        String(m.campaign ?? 'custom') === row.campaign &&
+        String(m.campaign ?? 'default') === row.campaign &&
         mod === row.modality &&
         batch === row.batchSize
       );
@@ -369,7 +372,7 @@ export function CompareView({
       return (
         bt === row.benchmarkType &&
         recordModelShort(m) === row.modelShort &&
-        String(m.campaign ?? 'custom') === row.campaign &&
+        String(m.campaign ?? 'default') === row.campaign &&
         mod === row.modality
       );
     });
@@ -819,8 +822,8 @@ export function CompareView({
             </div>
           )}
 
-          {/* Performance & Stress Comparison Section */}
-          {(perfRows.length > 0 || stressRows.length > 0) && (
+          {/* Performance, Stress & SpecDec Comparison Section */}
+          {(perfRows.length > 0 || stressRows.length > 0 || hasSpecdec) && (
             <div className="space-y-4">
               {perfRows.length > 0 && (
                 <div className="panel-surface rounded-md overflow-hidden">
@@ -1023,9 +1026,7 @@ export function CompareView({
               )}
 
               {/* SpecDec / MTP Speedup & Acceptance Comparison */}
-              {runs.some((r) =>
-                getRunRecords(r).some((m) => m.benchmark_type === 'specdec'),
-              ) && (
+              {hasSpecdec && (
                 <div className="panel-surface rounded-md p-4 space-y-2">
                   <h2 className="text-xs font-semibold uppercase tracking-wider">
                     Speculative Decoding &amp; MTP Comparison
@@ -1072,10 +1073,7 @@ export function CompareView({
                                   pt.draft_length != null ? String(pt.draft_length) : 'base';
                                 const conc = String(pt.concurrency ?? 1);
                                 const key = `${model}|g=${dl}|c=${conc}`;
-                                const label =
-                                  recs.length > 1 || pts.length > 1
-                                    ? `${model} (g=${dl}, c=${conc})`
-                                    : '';
+                                const label = `${model} (g=${dl}, c=${conc})`;
                                 map.set(key, {
                                   label,
                                   overall: (pt.overall ?? {}) as Record<string, unknown>,
