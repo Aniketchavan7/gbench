@@ -51,12 +51,12 @@ treated as unavailable) rather than assuming, so a broken sandbox surfaces as a 
 
 from __future__ import annotations
 
-import functools
 import logging
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
@@ -65,7 +65,11 @@ __all__ = ["sandbox_mode", "sandbox_available", "sandbox_skip_reason",
            "wrap_argv", "run_sandboxed", "credential_free_env", "credential_paths",
            "masked_homes"]
 
-_PROBE_TIMEOUT = 10
+_PROBE_TIMEOUT = 30
+_probe_lock = threading.RLock()
+_probe_cache: Optional[bool] = None
+_probe_timed_out = False
+_available_cache: Optional[bool] = None
 
 
 def sandbox_mode() -> str:
@@ -73,22 +77,55 @@ def sandbox_mode() -> str:
     return mode if mode in ("required", "bwrap", "none") else "required"
 
 
-@functools.lru_cache(maxsize=1)
+def _clear_probe_cache() -> None:
+    global _probe_cache, _probe_timed_out
+    with _probe_lock:
+        _probe_cache = None
+        _probe_timed_out = False
+
+
+def _clear_available_cache() -> None:
+    global _available_cache
+    with _probe_lock:
+        _available_cache = None
+
+
 def _probe_bwrap() -> bool:
-    """Does bwrap actually run here? Cached: this is asked once per code-executing sample."""
-    if not shutil.which("bwrap"):
-        return False
-    try:
-        proc = subprocess.run(
-            wrap_argv([sys.executable, "-c", "print(1)"], force=True),
-            capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
-        return proc.returncode == 0 and proc.stdout.strip() == "1"
-    except Exception as e:  # pragma: no cover - environment dependent
-        logger.debug("bwrap probe failed: %s", e)
-        return False
+    """Does bwrap actually run here?
+
+    Serialized and cached across samples; transient ``TimeoutExpired`` errors
+    under heavy host load are NOT cached as ``False`` so later callers retry.
+    """
+    global _probe_cache, _probe_timed_out
+    with _probe_lock:
+        if _probe_cache is not None:
+            return _probe_cache
+        _probe_timed_out = False
+        if not shutil.which("bwrap"):
+            _probe_cache = False
+            return False
+        try:
+            proc = subprocess.run(
+                wrap_argv([sys.executable, "-c", "print(1)"], force=True),
+                capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
+            ok = proc.returncode == 0 and proc.stdout.strip() == "1"
+        except subprocess.TimeoutExpired as e:
+            logger.warning(
+                "bwrap probe timed out after %ss (not caching failure): %s",
+                _PROBE_TIMEOUT, e,
+            )
+            _probe_timed_out = True
+            return False
+        except Exception as e:  # pragma: no cover - environment dependent
+            logger.debug("bwrap probe failed: %s", e)
+            ok = False
+        _probe_cache = ok
+        return ok
 
 
-@functools.lru_cache(maxsize=1)
+_probe_bwrap.cache_clear = _clear_probe_cache  # type: ignore[attr-defined]
+
+
 def sandbox_available() -> bool:
     """True when execution will actually be isolated (bubblewrap works here).
 
@@ -96,21 +133,41 @@ def sandbox_available() -> bool:
     SKIP (see `sandbox_skip_reason`) rather than run unsandboxed - so this stays silent
     there and lets the skip carry the message.
     """
-    mode = sandbox_mode()
-    if mode == "none":
-        logger.warning("GBENCH_SANDBOX=none: model-written code runs directly on this host "
-                       "with full filesystem and network access.")
+    global _available_cache, _probe_timed_out
+    with _probe_lock:
+        if _available_cache is not None:
+            return _available_cache
+        mode = sandbox_mode()
+        if mode == "none":
+            logger.warning(
+                "GBENCH_SANDBOX=none: model-written code runs directly on "
+                "this host with full filesystem and network access."
+            )
+            _available_cache = False
+            return False
+        _probe_timed_out = False
+        if _probe_bwrap():
+            _available_cache = True
+            return True
+        if mode == "bwrap":
+            raise RuntimeError(
+                "GBENCH_SANDBOX=bwrap was requested but bubblewrap is "
+                "unavailable or blocked here. Install `bubblewrap` and ensure "
+                "unprivileged user namespaces are permitted, set "
+                "GBENCH_SANDBOX=none to run unsandboxed, or "
+                "GBENCH_SANDBOX=required to skip code-executing suites "
+                "instead of failing."
+            )
+        # required: not isolated -> callers skip via sandbox_skip_reason();
+        # never degrade. Do not cache a transient probe timeout as False.
+        if not _probe_timed_out:
+            _available_cache = False
         return False
-    if _probe_bwrap():
-        return True
-    if mode == "bwrap":
-        raise RuntimeError(
-            "GBENCH_SANDBOX=bwrap was requested but bubblewrap is unavailable or blocked "
-            "here. Install `bubblewrap` and ensure unprivileged user namespaces are "
-            "permitted, set GBENCH_SANDBOX=none to run unsandboxed, or GBENCH_SANDBOX="
-            "required to skip code-executing suites instead of failing.")
-    # required: not isolated -> callers skip via sandbox_skip_reason(); never degrade.
-    return False
+
+
+sandbox_available.cache_clear = (  # type: ignore[attr-defined]
+    _clear_available_cache
+)
 
 
 def sandbox_skip_reason() -> Optional[str]:
@@ -124,8 +181,18 @@ def sandbox_skip_reason() -> Optional[str]:
     mode = sandbox_mode()
     if mode in ("none", "bwrap"):
         return None
-    if _probe_bwrap():
-        return None
+    with _probe_lock:
+        if _probe_bwrap():
+            return None
+        timed_out = _probe_timed_out
+    if timed_out:
+        return (
+            "this suite executes model-written code and gbench requires "
+            "bubblewrap isolation (GBENCH_SANDBOX=required, the default). "
+            f"The bubblewrap self-probe timed out after {_PROBE_TIMEOUT}s "
+            "(likely transient host load; the failure was not cached). "
+            "Retry the run or check host load."
+        )
     if shutil.which("bwrap"):
         # Installed but the probe failed - almost always blocked unprivileged user
         # namespaces (Ubuntu 23.10+/24.04 ships apparmor_restrict_unprivileged_userns=1).

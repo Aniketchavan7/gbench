@@ -64,3 +64,40 @@ def test_lcb_does_not_pass_test_script_via_dash_c():
 def test_codeforces_checker_does_not_pass_script_via_dash_c():
     src = inspect.getsource(codeforces)
     assert '"-c", script' not in src, "codeforces checker must feed the driver on stdin, not -c (E2BIG)"
+
+
+def test_bwrap_probe_timeout_is_not_cached_and_does_not_blame_apparmor(
+    monkeypatch,
+):
+    import subprocess
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("GBENCH_SANDBOX", "required")
+    monkeypatch.setattr(sandbox.shutil, "which", lambda _n: "/usr/bin/bwrap")
+    calls = []
+
+    def _fake_run(cmd, **kwargs):
+        calls.append(kwargs.get("timeout"))
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 30))
+        if len(calls) == 2:
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 30))
+        return SimpleNamespace(returncode=0, stdout="1\n", stderr="")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", _fake_run)
+    sandbox._probe_bwrap.cache_clear()
+    sandbox.sandbox_available.cache_clear()
+    try:
+        assert sandbox._PROBE_TIMEOUT >= 30
+        assert sandbox.sandbox_available() is False
+        reason = sandbox.sandbox_skip_reason()
+        assert reason is not None and "timed out" in reason
+        assert "AppArmor" not in reason
+        # Subsequent call retries and caches True once the probe succeeds.
+        assert sandbox.sandbox_available() is True
+        assert sandbox.sandbox_available() is True
+        assert sandbox.sandbox_skip_reason() is None
+        assert len(calls) == 3
+    finally:
+        sandbox._probe_bwrap.cache_clear()
+        sandbox.sandbox_available.cache_clear()

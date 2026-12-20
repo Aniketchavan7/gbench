@@ -601,7 +601,19 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
     thread = threading.Thread(target=_call, name=f"suite-{eval_name}", daemon=True)
     try:
         thread.start()
-        finished = done.wait(timeout=budget)
+        # Wait in short slices so CPython runs pending SIGTERM/SIGHUP handlers
+        # delivered to a non-main thread (which set the eval breaker without
+        # interrupting the main thread's futex wait).
+        deadline = time.monotonic() + budget
+        finished = False
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                finished = done.is_set()
+                break
+            if done.wait(timeout=min(0.25, rem)):
+                finished = True
+                break
     except SystemExit:
         # A SIGTERM/SIGHUP (the CLI's handler) reaches this thread only: hand it to the suite's
         # worker thread, which checks it before it starts more work (swe_bench_live).

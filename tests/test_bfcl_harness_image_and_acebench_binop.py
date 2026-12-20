@@ -573,7 +573,7 @@ def test_docs_describe_the_image_and_the_fixes():
 # --------------------------------------------------------------------------- #
 
 def _server(handler_cls):
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    srv = ThreadingHTTPServer(("0.0.0.0", 0), handler_cls)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, f"http://127.0.0.1:{srv.server_address[1]}/v1"
 
@@ -712,7 +712,10 @@ def test_image_agentic_memory_runs_end_to_end(tmp_path, monkeypatch):
         srv.shutdown()
     assert set(res["category_accuracy"]) == {"memory_kv", "memory_vector"}
     assert res["total_questions"] == 2 and res["bfcl_report"]["eval_limit"] == 2
-    assert log and all("max_tokens" not in r and r["temperature"] == 0.001 for r in log)
+    # Default temperature without --thinking is 0.0 (resolve_temperature).
+    assert log and all(
+        "max_tokens" not in r and r["temperature"] == 0.0 for r in log
+    )
     assert list((tmp_path / "bfcl").glob("score_limit2/stub/**/BFCL_v4_memory_kv_score.json"))
 
 
