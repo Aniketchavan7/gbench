@@ -1089,11 +1089,22 @@ class SpecDecBenchmarkRunner:
                             "retry."
                         )
                     if owned is None:
-                        logger.info(
-                            "Could not confirm from /proc that port %d is "
-                            "owned by the managed vLLM server (pid=%s).",
+                        vllm_bin_set = bool(
+                            os.environ.get(VLLM_BIN_ENV, "").strip()
+                        )
+                        reason = (
+                            f"{VLLM_BIN_ENV} is set (ownership check skipped)"
+                            if vllm_bin_set
+                            else "/proc socket ownership could not be read"
+                        )
+                        logger.warning(
+                            "Could not confirm that port %d is owned by the "
+                            "managed vLLM server (pid=%s): %s. A different "
+                            "speculative server listening on the same port "
+                            "cannot be ruled out.",
                             port,
                             proc_pid,
+                            reason,
                         )
                     return proc, base_url, port
                 time.sleep(1.0)

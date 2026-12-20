@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -94,7 +95,7 @@ def test_specdec_rejects_foreign_listener_on_health_port(
 
 
 def test_specdec_skips_ownership_check_when_vllm_bin_set(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, caplog
 ):
     class _FakeProc:
         pid = 42425
@@ -130,9 +131,61 @@ def test_specdec_skips_ownership_check_when_vllm_bin_set(
     cfg = BenchmarkConfig(results_dir=str(tmp_path), specdec_tp_size=1)
     runner = specdec_mod.SpecDecBenchmarkRunner(cfg)
     model = ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
-    proc, url, port = runner._start_managed_vllm_server(model, None)
+    with caplog.at_level(logging.WARNING, logger=specdec_mod.logger.name):
+        proc, url, port = runner._start_managed_vllm_server(model, None)
     runner._close_log_fh(proc)
     assert port == 18124 and url == "http://127.0.0.1:18124/v1"
+    warnings = [
+        r.message for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert any(
+        "GBENCH_VLLM_BIN is set" in msg
+        and "different speculative server" in msg
+        for msg in warnings
+    )
+
+
+def test_specdec_warns_when_proc_ownership_unreadable(
+    monkeypatch, tmp_path, caplog
+):
+    class _FakeProc:
+        pid = 42426
+
+        def poll(self):
+            return None
+
+    monkeypatch.delenv("GBENCH_VLLM_BIN", raising=False)
+    monkeypatch.setattr(
+        specdec_mod, "resolve_server_port", lambda: (18127, "auto")
+    )
+    monkeypatch.setattr(specdec_mod, "vllm_cli", lambda: ["vllm"])
+    monkeypatch.setattr(
+        specdec_mod.subprocess, "Popen", lambda *_a, **_kw: _FakeProc()
+    )
+    monkeypatch.setattr(
+        specdec_mod._process_groups, "track", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        specdec_mod.requests,
+        "get",
+        lambda *_a, **_kw: SimpleNamespace(status_code=200),
+    )
+    monkeypatch.setattr(
+        serving_mod, "listener_owned_by_session", lambda _port, _pid: None
+    )
+    cfg = BenchmarkConfig(results_dir=str(tmp_path), specdec_tp_size=1)
+    runner = specdec_mod.SpecDecBenchmarkRunner(cfg)
+    model = ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
+    with caplog.at_level(logging.WARNING, logger=specdec_mod.logger.name):
+        proc, _url, _port = runner._start_managed_vllm_server(model, None)
+    runner._close_log_fh(proc)
+    warnings = [
+        r.message for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert any(
+        "/proc" in msg and "different speculative server" in msg
+        for msg in warnings
+    )
 
 
 def test_specdec_metrics_available_requires_spec_drafts_counter():
@@ -358,6 +411,91 @@ def test_mm_throughput_allows_dynamic_res_config_count(monkeypatch, tmp_path):
     assert res["per_image_tokens_source"] == "config"
 
 
+@pytest.mark.parametrize("kept_images", [2, 3])
+def test_mm_throughput_rejects_partial_image_drop_for_processor(
+    monkeypatch, tmp_path, kept_images
+):
+    # 4 images expected at 258 tok/img; dropping 1 or 2 must fail (80% floor).
+    with pytest.raises(RuntimeError, match="Images appear to have been"):
+        _run_fake_mm_throughput(
+            monkeypatch,
+            tmp_path,
+            stdout="ok\n",
+            total_num_tokens=2 * (128 + kept_images * 258 + 8),
+            per_img=(258, "processor"),
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_metrics",
+    [
+        {},
+        {"total_num_tokens": None},
+        {"total_num_tokens": True},
+        {"total_num_tokens": "2354"},
+        {"total_num_tokens": float("nan")},
+        {"total_num_tokens": float("inf")},
+        {"total_prompt_tokens": False},
+        {"total_prompt_tokens": float("nan")},
+    ],
+)
+def test_mm_throughput_validator_fails_closed_without_finite_tokens(
+    bad_metrics,
+):
+    with pytest.raises(RuntimeError, match="could not be verified"):
+        tp_mod._validate_mm_throughput_output(
+            stdout="",
+            stderr="",
+            metrics=bad_metrics,
+            num_prompts=2,
+            text_len=128,
+            out_toks=16,
+            n_img=4,
+            per_img=258,
+            per_img_source="processor",
+        )
+
+
+def test_mm_throughput_validator_uses_prompt_tokens_fallback():
+    tp_mod._validate_mm_throughput_output(
+        stdout="",
+        stderr="",
+        metrics={"total_prompt_tokens": 2320, "total_output_tokens": 16},
+        num_prompts=2,
+        text_len=128,
+        out_toks=16,
+        n_img=4,
+        per_img=258,
+        per_img_source="processor",
+    )
+    with pytest.raises(RuntimeError, match="Images appear to have been"):
+        tp_mod._validate_mm_throughput_output(
+            stdout="",
+            stderr="",
+            metrics={"total_prompt_tokens": 274, "total_output_tokens": 16},
+            num_prompts=2,
+            text_len=128,
+            out_toks=16,
+            n_img=4,
+            per_img=258,
+            per_img_source="processor",
+        )
+
+
+def test_parse_throughput_output_populates_total_num_tokens(tmp_path):
+    cfg = BenchmarkConfig(results_dir=str(tmp_path))
+    runner = tp_mod.ThroughputBenchmarkRunner(cfg)
+    parsed = runner._parse_throughput_output(
+        "Throughput: 2.5 requests/s, 1000.0 total tokens/s, "
+        "20.0 output tokens/s\n"
+        "Total num prompt tokens: 2320\n"
+        "Total num output tokens: 16\n"
+    )
+    assert parsed["total_prompt_tokens"] == 2320
+    assert parsed["total_output_tokens"] == 16
+    assert parsed["total_num_tokens"] == 2336
+
+
 # ---------------------------------------------------------------------------
 # swe_bench_live: artifact stripping and apply_patch failure detection
 # ---------------------------------------------------------------------------
@@ -563,6 +701,284 @@ def test_swe_bench_live_fallback_detects_stdout_apply_failure(tmp_path):
     assert sbl_mod._detect_patch_apply_failures(
         str(tmp_path), preds, out_ambig
     ) == (["a", "b"], True)
+
+
+def test_swe_bench_live_guard_strips_preexisting_untracked_only(tmp_path):
+    pkg = tmp_path / "launch" / "core"
+    pkg.mkdir(parents=True)
+    (tmp_path / "launch" / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "runtime.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n"
+        "LOG = Path(__file__).resolve().parents[2] / 'calls.jsonl'\n"
+        "class _Container:\n"
+        "    def __init__(self, state):\n"
+        "        self.state = state\n"
+        "    def exec_run(self, cmd, workdir=None, demux=False):\n"
+        "        parts = [p.encode() for p in self.state]\n"
+        "        raw = b'\\x00'.join(parts) + b'\\x00'\n"
+        "        return (0, (raw, b'')) if demux else (0, raw)\n"
+        "class _RT:\n"
+        "    working_dir = '/testbed'\n"
+        "    def __init__(self, iid):\n"
+        "        self.iid = iid\n"
+        "        self.untracked = [\n"
+        "            'go1.24.5.linux-amd64.tar.gz',\n"
+        "            'reports/go-test-results.json',\n"
+        "            'examples/datasets/busy',\n"
+        "        ]\n"
+        "        self.container = _Container(self.untracked)\n"
+        "    def apply_patch(self, patch, verbose=False):\n"
+        "        if not verbose:\n"
+        "            # Simulate test_patch adding a brand-new test file.\n"
+        "            self.untracked.append(\n"
+        "                'pkg/new_from_test_patch_test.go'\n"
+        "            )\n"
+        "            return True\n"
+        "        with LOG.open('a', encoding='utf-8') as fh:\n"
+        "            rec = {'iid': self.iid, 'patch': patch}\n"
+        "            fh.write(json.dumps(rec) + '\\n')\n"
+        "        return self.iid != 'org__hunk-fail'\n"
+        "class SetupRuntime:\n"
+        "    @staticmethod\n"
+        "    def from_launch_image(image, instance_id, platform='linux',\n"
+        "                          command_timeout=30):\n"
+        "        return _RT(instance_id)\n",
+        encoding="utf-8",
+    )
+    tar_sec = (
+        "diff --git a/go1.24.5.linux-amd64.tar.gz "
+        "b/go1.24.5.linux-amd64.tar.gz\n"
+        "new file mode 100644\n"
+        "index 0000000..1111111\n"
+        "Binary files /dev/null and b/go1.24.5.linux-amd64.tar.gz differ\n"
+    )
+    rep_sec = (
+        "diff --git a/reports/go-test-results.json "
+        "b/reports/go-test-results.json\n"
+        "new file mode 100644\n"
+        "--- /dev/null\n"
+        "+++ b/reports/go-test-results.json\n"
+        "@@ -0,0 +1 @@\n+{}\n"
+    )
+    busy_sec = (
+        "diff --git a/examples/datasets/busy b/examples/datasets/busy\n"
+        "new file mode 100644\n"
+        "index 0000000..e69de29\n"
+    )
+    src_sec = (
+        "diff --git a/pkg/postgres.go b/pkg/postgres.go\n"
+        "--- a/pkg/postgres.go\n"
+        "+++ b/pkg/postgres.go\n"
+        "@@ -1 +1 @@\n-old\n+new\n"
+    )
+    test_collision_sec = (
+        "diff --git a/pkg/new_from_test_patch_test.go "
+        "b/pkg/new_from_test_patch_test.go\n"
+        "new file mode 100644\n"
+        "--- /dev/null\n"
+        "+++ b/pkg/new_from_test_patch_test.go\n"
+        "@@ -0,0 +1 @@\n+package pkg\n"
+    )
+    mod_sec = (
+        "diff --git a/reports/go-test-results.json "
+        "b/reports/go-test-results.json\n"
+        "--- a/reports/go-test-results.json\n"
+        "+++ b/reports/go-test-results.json\n"
+        "@@ -1 +1 @@\n-a\n+b\n"
+    )
+    cases = {
+        "org__go-ok": tar_sec + src_sec + rep_sec,
+        "org__only-pre": busy_sec + rep_sec,
+        "org__hunk-fail": rep_sec + src_sec,
+        "org__test-collide": test_collision_sec + mod_sec,
+    }
+    (tmp_path / "cases.json").write_text(json.dumps(cases), encoding="utf-8")
+    ev = tmp_path / "evaluation"
+    ev.mkdir()
+    (ev / "__init__.py").write_text("", encoding="utf-8")
+    (ev / "evaluation.py").write_text(
+        "import json\n"
+        "from pathlib import Path\n"
+        "from launch.core.runtime import SetupRuntime\n"
+        "cases = json.loads(Path('cases.json').read_text())\n"
+        "for iid, patch in cases.items():\n"
+        "    rt = SetupRuntime.from_launch_image('img', iid, 'linux')\n"
+        "    rt.apply_patch('test-patch')\n"
+        "    rt.apply_patch(patch, verbose=True)\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "eval"
+    guard = sbl_mod._write_patch_apply_guard(str(tmp_path))
+    proc = subprocess.run(
+        [sys.executable, guard, "--output_dir", str(out_dir)],
+        cwd=str(tmp_path),
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    calls = {
+        row["iid"]: row["patch"]
+        for row in (
+            json.loads(line)
+            for line in (tmp_path / "calls.jsonl").read_text().splitlines()
+        )
+    }
+    assert calls["org__go-ok"] == src_sec
+    assert "org__only-pre" not in calls
+    assert calls["org__hunk-fail"] == src_sec
+    # Neither a file added by test_patch nor a non-new-file edit is stripped.
+    assert calls["org__test-collide"] == test_collision_sec + mod_sec
+
+    go_rec = json.loads(
+        (out_dir / "org__go-ok" / "patch_apply.json").read_text()
+    )
+    assert go_rec == {
+        "instance_id": "org__go-ok",
+        "applied": True,
+        "stripped_preexisting_paths": [
+            "go1.24.5.linux-amd64.tar.gz",
+            "reports/go-test-results.json",
+        ],
+    }
+    only_rec = json.loads(
+        (out_dir / "org__only-pre" / "patch_apply.json").read_text()
+    )
+    assert only_rec == {
+        "instance_id": "org__only-pre",
+        "applied": False,
+        "empty_after_strip": True,
+        "stripped_preexisting_paths": [
+            "examples/datasets/busy",
+            "reports/go-test-results.json",
+        ],
+    }
+    hunk_rec = json.loads(
+        (out_dir / "org__hunk-fail" / "patch_apply.json").read_text()
+    )
+    assert hunk_rec["applied"] is False
+    assert "empty_after_strip" not in hunk_rec
+
+
+def test_swe_bench_live_launch_scorer_merges_preexisting_and_empty_strip(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        sbl_mod,
+        "host_pull_images",
+        lambda images, workers=1: {i: {"state": "present"} for i in images},
+    )
+    rows = [
+        {"instance_id": "org__go-ok", "_split": "go", "docker_image": "i:1"},
+        {
+            "instance_id": "org__rs-empty",
+            "_split": "rust",
+            "docker_image": "i:2",
+        },
+    ]
+
+    def _fake_run(cmd, **_kw):
+        out = Path(cmd[cmd.index("--output_dir") + 1])
+        (out / "org__go-ok").mkdir(parents=True)
+        (out / "org__go-ok" / "patch_apply.json").write_text(
+            json.dumps(
+                {
+                    "instance_id": "org__go-ok",
+                    "applied": True,
+                    "stripped_preexisting_paths": [
+                        "go1.24.5.linux-amd64.tar.gz"
+                    ],
+                }
+            )
+        )
+        (out / "org__rs-empty").mkdir(parents=True)
+        (out / "org__rs-empty" / "patch_apply.json").write_text(
+            json.dumps(
+                {
+                    "instance_id": "org__rs-empty",
+                    "applied": False,
+                    "empty_after_strip": True,
+                    "stripped_preexisting_paths": ["test-output.log"],
+                }
+            )
+        )
+        (out / "results.json").write_text(
+            json.dumps(
+                {
+                    "submitted": 2,
+                    "success": 2,
+                    "failure": 0,
+                    "empty_patch": 0,
+                    "error": 0,
+                    "incomplete": 0,
+                    "success_ids": ["org__go-ok", "org__rs-empty"],
+                    "failure_ids": [],
+                    "empty_patch_ids": [],
+                    "error_ids": [],
+                    "incomplete_ids": [],
+                }
+            )
+        )
+        return SimpleNamespace(returncode=0, stdout="done", stderr="")
+
+    monkeypatch.setattr(sbl_mod.subprocess, "run", _fake_run)
+    traces = [
+        {
+            "extra_payload": {"instance_id": "org__go-ok"},
+            "agent_patch": (
+                "diff --git a/.cache/x b/.cache/x\n+1\n"
+                "diff --git a/p.go b/p.go\n+1\n"
+            ),
+        },
+        {
+            "extra_payload": {"instance_id": "org__rs-empty"},
+            "agent_patch": (
+                "diff --git a/test-output.log b/test-output.log\n+1\n"
+            ),
+        },
+    ]
+    metrics = {}
+    asyncio.run(
+        sbl_mod.make_launch_scorer("go", rows, "linux", 2, metrics)(traces)
+    )
+    assert traces[0]["is_correct"] is True
+    assert traces[1]["is_correct"] is False
+    assert traces[1]["patch_apply_failed"] is True
+    assert traces[0]["stripped_artifact_paths"] == [
+        ".cache/x",
+        "go1.24.5.linux-amd64.tar.gz",
+    ]
+    assert traces[1]["stripped_artifact_paths"] == ["test-output.log"]
+    assert metrics["stripped_artifact_paths"] == {
+        "org__go-ok": [".cache/x", "go1.24.5.linux-amd64.tar.gz"],
+        "org__rs-empty": ["test-output.log"],
+    }
+
+
+def test_swe_bench_live_empty_after_strip_does_not_mask_unrecorded_banner(
+    tmp_path,
+):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "patch_apply.json").write_text(
+        json.dumps(
+            {"instance_id": "a", "applied": False, "empty_after_strip": True}
+        )
+    )
+    preds = {
+        "a": {"model_patch": "diff --git a/log b/log\n+1\n"},
+        "b": {"model_patch": "diff --git a/src/b.rs b/src/b.rs\n+1\n"},
+    }
+    out = (
+        "<<<<<<PATCH FAILED TO APPLY CLEANLY\n"
+        "error: src/b.rs: fail\n>>>>>>\n"
+    )
+    assert sbl_mod._detect_patch_apply_failures(str(tmp_path), preds, out) == (
+        ["a", "b"],
+        False,
+    )
 
 
 # ---------------------------------------------------------------------------

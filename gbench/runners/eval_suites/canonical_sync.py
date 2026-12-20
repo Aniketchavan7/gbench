@@ -2886,7 +2886,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                     "2.4.x row); GBENCH_COPILOT_BENCH_SWE_MODE=oneshot opt-in is never comparable")),
     },
     "swe_bench_live": {
-        "synced": "2026-12-19",
+        "synced": "2026-12-20",
         "upstream": ("the SWE-bench-Live leaderboard "
                      "SWE-bench-Live/swe-bench-live.github.io@90e8720259d7 (ten tabs, "
                      "leaderboard.js validSets; resolved / report.total) + "
@@ -6108,7 +6108,7 @@ CODE_FP: Dict[str, str] = {
     "strongreject": "a8e99d1fb77b49da",
     "swe_agentic": "989fe4e8ae76f02c",
     "swe_atlas_qna": "509e8b6b98dab2ec",
-    "swe_bench_live": "809df32861b0b593",
+    "swe_bench_live": "ed5d4ffd2c491ac8",
     "swe_bench_multilingual": "589139e0b8c2e76b",
     "swe_bench_pro": "b335712f98b39221",
     "swe_lancer": "e5dea228fbe5f7b3",
@@ -6275,7 +6275,7 @@ FP_ANCHORS: Dict[str, str] = {
     "strongreject": "4e12133799787648",
     "swe_agentic": "11b9b68b3b48598e",
     "swe_atlas_qna": "148ef05d21e061c8",
-    "swe_bench_live": "6a986ae0f21155c6",
+    "swe_bench_live": "a970cf701aac9c92",
     "swe_bench_multilingual": "e374781a3a8cfcc7",
     "swe_bench_pro": "026f31701dad350d",
     "swe_lancer": "9144d83a0751f1bf",
