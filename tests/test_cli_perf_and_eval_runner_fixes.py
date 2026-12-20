@@ -776,7 +776,10 @@ def test_cli_early_gpu_busy_abort_stamps_gbench_in_metadata(
 def test_quality_key_relay_scenario_tag_and_concurrent_attribution(tmp_path):
     import http.client
     import json
+    import os
+    import shutil
     import socket
+    import tempfile
     from datetime import datetime, timezone
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -823,11 +826,11 @@ def test_quality_key_relay_scenario_tag_and_concurrent_attribution(tmp_path):
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Up)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    sock_path = str(tmp_path / "r.sock")
-    relay = quality_mod.KeyRelay(
-        ["k"],
-        model_upstream=f"http://127.0.0.1:{srv.server_address[1]}/v1",
-    ).start(sock_path)
+    # Keep the AF_UNIX socket path short (<=107 bytes) even under a long
+    # TMPDIR (e.g. $HOME/tmp or /var/tmp/...), as in test_quality_credentials.
+    sock_dir = tempfile.mkdtemp(prefix="gbq_s_", dir="/tmp")
+    sock_path = os.path.join(sock_dir, "r.sock")
+    relay = None
 
     class _UnixConn(http.client.HTTPConnection):
         def connect(self):
@@ -844,6 +847,10 @@ def test_quality_key_relay_scenario_tag_and_concurrent_attribution(tmp_path):
         return r.status
 
     try:
+        relay = quality_mod.KeyRelay(
+            ["k"],
+            model_upstream=f"http://127.0.0.1:{srv.server_address[1]}/v1",
+        ).start(sock_path)
         # dm-baseline only hits GET /models (startup probe, not inference).
         assert _req("GET", "/model/s/dm-baseline/models") == 200
         assert (
@@ -857,8 +864,10 @@ def test_quality_key_relay_scenario_tag_and_concurrent_attribution(tmp_path):
         assert _req("POST", "/model/s/../chat/completions", b"{}") == 403
         rep = relay.report()
     finally:
-        relay.stop()
+        if relay is not None:
+            relay.stop()
         srv.shutdown()
+        shutil.rmtree(sock_dir, ignore_errors=True)
 
     assert seen_paths == [
         ("GET", "/v1/models"),
