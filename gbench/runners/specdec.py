@@ -1492,12 +1492,24 @@ class SpecDecBenchmarkRunner:
             "num_conversations": primary["num_conversations"],
             "metrics_available": primary["metrics_available"],
             "golden_verification": golden_verification,
-            "failed": bool(
-                isinstance(golden_verification, dict)
-                and golden_verification.get("status") == "error"
-            ),
+            # `harness_failed` (and top-level `failed` when True) marks a
+            # harness/infra error (exit code 2). When Golden Set verification
+            # reports a model-verdict failure (`status == "failed"`), omit
+            # `"failed": False` (matching golden.py) so consumers do not see
+            # `{"status": "failed", "failed": false}` while preserving exit
+            # code 1 and keeping the SpecDec metrics table rendered.
+            "harness_failed": gv_status == "error",
         }
-        if result["failed"]:
+        if gv_status == "error":
+            result["failed"] = True
+        elif gv_status != "failed":
+            result["failed"] = False
+        if gv_status == "failed":
+            result["status_reason"] = (
+                "Golden Set verification failed (model verdict; "
+                "harness completed)"
+            )
+        if result.get("failed"):
             err_n = golden_verification.get("error_cases") or 0
             tot_n = (
                 golden_verification.get("total_tasks")

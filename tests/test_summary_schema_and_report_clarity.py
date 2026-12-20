@@ -160,7 +160,9 @@ def test_specdec_sets_top_level_status_and_aligned_golden_keys(
         ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
     )
     assert res["status"] == "failed"
-    assert res["failed"] is False
+    assert "failed" not in res
+    assert res["harness_failed"] is False
+    assert "model verdict" in res["status_reason"]
     assert cli.run_exit_code([res]) == cli.EXIT_MODEL_FAILURE
     gv = res["golden_verification"]
     assert gv["passed_cases"] == 8 and gv["applicable_tasks"] == 10
@@ -256,6 +258,7 @@ def test_pillar_subtotal_annotates_excluded_suites_and_headline_note(capsys):
     )
     out = capsys.readouterr().out
     assert "Pillar Subtotal (1/2 suites)" in out
+    assert "BUILT-IN EVALS SUBTOTAL (2/3 suites)" in out
     assert (
         "headline setting 'reasoning' only (3 of 5 across 2 settings)" in out
     )
@@ -436,3 +439,182 @@ def test_pool_leftover_warning_ignores_unrelated_containers(
             install_signals=False,
         )
     assert "unrelated-other-run-123" not in caplog.text
+
+
+def test_preflight_fail_rows_untruncated_and_writes_json(
+    monkeypatch, tmp_path
+):
+    long_cmd = "docker build " + ("--build-arg X=1 " * 20) + "END_CMD"
+    long_note = "note: " + ("missing_key " * 20) + "END_NOTE"
+    fail_chk = smoke.Check(
+        name="agents_last_exam",
+        kind="suite",
+        ok=False,
+        reason=long_cmd,
+        notes=[long_note],
+    )
+    pass_chk = smoke.Check(
+        name="gsm8k",
+        kind="suite",
+        ok=True,
+        reason="ok " + ("pad " * 60) + "TRUNC_ME",
+    )
+    rep = smoke.PreflightReport(checks=[fail_chk, pass_chk], seconds=0.2)
+    rendered = smoke.format_preflight(rep, reason_width=80)
+    assert "END_CMD" in rendered
+    assert "END_NOTE" in rendered
+    assert "TRUNC_ME" not in rendered
+
+    monkeypatch.setattr(smoke, "run_preflight", lambda *_a, **_kw: rep)
+    out_dir = tmp_path / "pf_out"
+    args = SimpleNamespace(
+        results_dir=str(out_dir), remote_endpoint=None, dry_run=False
+    )
+    rc, _ = smoke.run_preflight_cli(args, ["agents_last_exam", "gsm8k"])
+    assert rc == 2
+    pf_json = out_dir / "preflight.json"
+    assert pf_json.is_file()
+    assert json.loads(pf_json.read_text(encoding="utf-8")) == rep.record()
+
+
+def test_csv_errored_categories_prefer_setting_and_include_zero_trace_settings(
+    tmp_path,
+):
+    res = {
+        "benchmark_type": "eval",
+        "eval_name": "swe_bench_live",
+        "model_short": "m",
+        "format": "remote-endpoint",
+        "status": "completed_with_errors",
+        "metric": "resolved_rate",
+        "total_questions": 1,
+        "effective_n": 1,
+        "correct_answers": 0,
+        "accuracy": 0.0,
+        "category_accuracy": {
+            "lite": {"total": 1, "correct": 0, "accuracy": 0.0},
+            "go": {"total": 1, "correct": 0, "accuracy": 0.0},
+        },
+        "settings": {
+            "lite": {"status": "success", "total_questions": 1},
+            "go": {"status": "success", "total_questions": 1},
+            "verified": {
+                "status": "error",
+                "total_questions": 1,
+                "error": "swerex docker build failed",
+            },
+            "windows": {
+                "status": "infra_required",
+                "error": "[INFRA REQUIRED] Windows tab needs Windows host",
+            },
+        },
+        "sample_traces": [
+            {
+                "setting": "verified",
+                "category": "fsspec/filesystem_spec",
+                "scoring_excluded": True,
+                "status": "HARNESS_ERROR",
+                "agent_error": "swerex docker build rc=1",
+            }
+        ],
+    }
+    csv_path = cli._save_eval_summary_csv(tmp_path, [res], [], [], {})
+    rows = {
+        r["Subcategory"]: r
+        for r in csv.DictReader(csv_path.open(encoding="utf-8"))
+    }
+    assert "fsspec/filesystem_spec" not in rows
+    assert rows["verified"]["Status"] == "error"
+    assert "swerex docker build rc=1" in rows["verified"]["Reason"]
+    assert rows["windows"]["Status"] == "infra_required"
+    assert "Windows host" in rows["windows"]["Reason"]
+
+
+def test_quality_completed_with_errors_summary_and_footer(tmp_path, capsys):
+    cfg = BenchmarkConfig(results_dir=str(tmp_path))
+    cfg.initialize()
+    q_cwe = {
+        "benchmark_type": "quality",
+        "model_short": "m",
+        "model_name": "org/m",
+        "format": "remote-endpoint",
+        "status": "completed_with_errors",
+        "pass_rate": 68.89,
+        "total_scenarios": 45,
+        "passed_scenarios": 31,
+        "failed_scenarios": 14,
+    }
+    cli.print_results_summary([q_cwe], cfg)
+    out = capsys.readouterr().out
+    assert "Successful: 1 (1 completed with errors)" in out
+    assert "completed with partial errors" in out
+    assert "non-passing verdicts" not in out
+    assert "Quality benchmark completed with errors: m." in out
+    assert cli.run_exit_code([q_cwe]) == cli.EXIT_OK
+    summary = json.loads(
+        (cfg.log_manager.results_dir / "summary.json").read_text()
+    )
+    assert summary["successful_configurations"] == 1
+    assert summary["failed_configurations"] == 0
+    assert summary["completed_with_errors_configurations"] == 1
+
+
+def test_mm_throughput_emits_request_throughput_and_single_iter_flat_keys(
+    monkeypatch, tmp_path
+):
+    from pathlib import Path
+
+    from gbench.runners import throughput as tp_mod
+
+    cfg = BenchmarkConfig(
+        results_dir=str(tmp_path),
+        num_iterations=1,
+        input_lengths=[128],
+        output_lengths=[16],
+        num_prompts_throughput=4,
+    )
+    cfg.initialize()
+    runner = tp_mod.ThroughputBenchmarkRunner(cfg)
+    monkeypatch.setattr(
+        runner, "_mm_image_tokens", lambda *_a: (258, "processor")
+    )
+    monkeypatch.setattr(runner, "_operator_engine_args", lambda: ([], []))
+    monkeypatch.setattr(tp_mod, "vllm_cli", lambda: ["vllm"])
+    monkeypatch.setattr(
+        runner, "_run_fingerprint", lambda *_a, **_kw: {"fp": "x"}
+    )
+    monkeypatch.setattr(runner, "_stamp_run_metadata", lambda *_a, **_kw: None)
+
+    def _fake_sub(cmd, timeout=None):
+        out_json = Path(cmd[cmd.index("--output-json") + 1])
+        out_json.write_text(
+            json.dumps(
+                {
+                    "elapsed_time": 2.0,
+                    "num_requests": 4,
+                    "total_num_tokens": 4704,
+                    "requests_per_second": 2.0,
+                    "tokens_per_second": 2352.0,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return 0, "ok\n", ""
+
+    monkeypatch.setattr(runner, "_run_offline_subprocess", _fake_sub)
+    model = ModelConfig(
+        name="org/vlm",
+        short_name="vlm",
+        hf_model_id="org/vlm",
+        supports_multimodal=True,
+    )
+    [res] = runner.run_all(model, ModelFormat.HF, multimodal=True)
+    assert res["model"] == "vlm"
+    assert res["format"] == ModelFormat.HF.value
+    assert res["request_throughput_mean"] == pytest.approx(2.0)
+    assert res["request_throughput"] == pytest.approx(2.0)
+    assert res["output_tokens_per_second"] == pytest.approx(32.0)
+    assert res["total_tokens_per_second"] == pytest.approx(2352.0)
+    assert res["total_output_tokens"] == 64
+    assert res["output_tokens_per_second_cv_percent"] is None
+    assert res["output_tokens_per_second_repeatability_valid"] is None
