@@ -76,7 +76,7 @@ where `<digest>` is a sha256 over the Dockerfile, its three helpers and gbench's
 change to any of them builds a new image. The build context is a temporary directory:
 
 - `src/`: `git archive <commit>` of the checkout (the commit's tree only: no working-tree change,
-  no `.git`), with gbench's two edits applied (below). Before the edits, every file of it is
+  no `.git`), with gbench's three edits applied (below). Before the edits, every file of it is
   searched for the Gemini keys and `VLLM_API_KEY`: a match stops the setup with `infra_required:
   <path> at GemmaClaw commit <commit> holds a Gemini key or the endpoint's key, and the quality
   image would show it to the model under test; remove it from that commit` (the path only, never
@@ -283,9 +283,9 @@ scenarios each cause left out. Any harness error makes `status` `completed_with_
 harness errors and a withheld pass rate are named in `leaderboard_comparable_reason`. The CLI
 prints `withheld` for a withheld pass rate.
 
-## The two edits of the checkout
+## The three edits of the checkout
 
-gbench makes two recorded edits, each block exactly once in its file, in the image's build
+gbench makes three recorded edits, each block exactly once in its file, in the image's build
 context (never in a checkout).
 
 1. The QA lab hard-codes the image-generation model in
@@ -341,6 +341,14 @@ context (never in a checkout).
 
    The alternate model's chat transport and the embeddings take the relay's base URL from
    `models.providers.google` without an edit.
+
+3. In `extensions/qa-lab/src/suite.ts`, when `runQaSuite` launches an isolated single-scenario
+   gateway child (`selectedCatalogScenarios.length === 1`, including every worker of a
+   `concurrency > 1` run), `mutateConfig` appends `/s/<scenario_id>` to
+   `models.providers.vllm.baseUrl` when it points at gbench's loopback `/model` relay. `KeyRelay`
+   strips that prefix before checking `ALLOWED_MODEL_CALLS` and forwarding upstream, and counts
+   inference calls (`/chat/completions`, `/completions`) per scenario in `model_calls_by_scenario`
+   so sibling scenarios cannot mask a scenario that timed out before calling the model.
 
 - The edits are applied to the `git archive` copy of the commit in the build context, before the
   image installs or builds anything, so the built suite carries them. The checkout the archive is

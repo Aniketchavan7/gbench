@@ -782,9 +782,15 @@ def _git(repo, *args):
 def _git_repo(path: Path, extra=None) -> str:
     path.mkdir(parents=True)
     _git(path, "init", "-q")
-    for rel, text in {Q.GEMINI_RELAY_PATCH_FILE: _UPSTREAM_API,
-                      Q.GEMINI_IMAGE_PATCH_FILE: _UPSTREAM_INDEX,
-                      "package.json": '{"name": "gemmaclaw"}\n', **(extra or {})}.items():
+    for rel, text in {
+        Q.GEMINI_RELAY_PATCH_FILE: _UPSTREAM_API,
+        Q.GEMINI_IMAGE_PATCH_FILE: _UPSTREAM_INDEX,
+        Q.SCENARIO_TAG_PATCH_FILE: (
+            "const g = start({\n" + Q._SCENARIO_TAG_PATCH_OLD + "});\n"
+        ),
+        "package.json": '{"name": "gemmaclaw"}\n',
+        **(extra or {}),
+    }.items():
         (path / rel).parent.mkdir(parents=True, exist_ok=True)
         (path / rel).write_text(text)
     _git(path, "add", "-A")

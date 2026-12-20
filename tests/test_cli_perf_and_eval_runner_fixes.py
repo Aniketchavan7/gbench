@@ -623,3 +623,622 @@ def test_smoke_registry_covers_in_process_scorer_packages(monkeypatch):
     )
     ok, why = reg["t_eval"](None)
     assert ok is False and "sentence-transformers" in why
+
+
+# ---------------------------------------------------------------------------
+# Live-validation follow-up regressions (R-P1-4..8, R-P2-2/6/9/11/12, R-P3-2/4)
+# ---------------------------------------------------------------------------
+
+
+def test_cli_bare_specdec_and_multimodal_only_do_not_leak_pillars(
+    monkeypatch, tmp_path, capsys, caplog
+):
+    import logging
+
+    parser = cli.create_parser()
+    bare = parser.parse_args(
+        ["--models", "org/m", "--specdec", "--remote-endpoint",
+         "http://127.0.0.1:19999/v1"]
+    )
+    cfg = cli.get_config_from_args(bare)
+    assert cfg.specdec_only is True
+
+    fake_model = ModelConfig(
+        name="org/m",
+        short_name="m",
+        hf_model_id="org/m",
+        supports_multimodal=True,
+    )
+    monkeypatch.setattr(cli, "get_models_from_args", lambda _a: [fake_model])
+    monkeypatch.setattr(
+        cli, "get_formats_from_args", lambda _a: [ModelFormat.REMOTE]
+    )
+
+    for extra in (
+        ["--specdec"],
+        ["--specdec", "--multimodal-only"],
+        ["--specdec-only", "--multimodal-only"],
+        ["--golden-only", "--multimodal-only"],
+        ["--evals-only", "--evals", "gsm8k", "--multimodal-only"],
+        ["--quality-only", "--multimodal-only"],
+    ):
+        capsys.readouterr()
+        with caplog.at_level(logging.INFO):
+            rc = cli.main(
+                [
+                    "--models", "org/m",
+                    "--remote-endpoint", "http://127.0.0.1:19999/v1",
+                    "--tokenizer", "org/m",
+                    "--results-dir", str(tmp_path / "r"),
+                    "--dry-run",
+                    *extra,
+                ]
+            )
+        assert rc == 0, f"failed for {extra}"
+        out = capsys.readouterr().out
+        assert "serving_multimodal" not in out, f"leaked in {extra}: {out}"
+        assert "throughput_multimodal" not in out, f"leaked in {extra}: {out}"
+        assert "stress_test" not in out, f"leaked in {extra}: {out}"
+        if extra == ["--specdec"]:
+            assert any(
+                "Algorithm: remote (server-configured)" in r.message
+                for r in caplog.records
+            )
+        caplog.clear()
+
+
+def test_cli_remote_specdec_only_fails_closed_on_exclusive_endpoint_busy(
+    monkeypatch, tmp_path
+):
+    import json
+
+    from gbench.utils import endpoint_lock
+
+    fake_model = ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
+    monkeypatch.setattr(cli, "get_models_from_args", lambda _a: [fake_model])
+    monkeypatch.setattr(
+        cli, "get_formats_from_args", lambda _a: [ModelFormat.REMOTE]
+    )
+    monkeypatch.setattr(
+        "gbench.utils.endpoint.list_served_models",
+        lambda *_a, **_kw: [{"id": "org/m"}],
+    )
+    monkeypatch.setattr(
+        "gbench.utils.verify_endpoint_functional",
+        lambda *_a, **_kw: (True, "", 8192),
+    )
+    ep = "http://127.0.0.1:19998/v1"
+    out_dir = tmp_path / "sd_busy"
+    with endpoint_lock.hold(endpoint_lock.endpoint_key(ep), exclusive=True):
+        rc = cli.main(
+            [
+                "--models", "org/m",
+                "--remote-endpoint", ep,
+                "--tokenizer", "org/m",
+                "--specdec-only",
+                "--results-dir", str(out_dir),
+            ]
+        )
+    assert rc == cli.EXIT_HARNESS_ERROR
+    summaries = list(out_dir.rglob("summary.json"))
+    assert len(summaries) == 1
+    summary = json.loads(summaries[0].read_text(encoding="utf-8"))
+    assert summary["failed_configurations"] == 1
+    assert summary["successful_configurations"] == 0
+
+
+def test_cli_early_gpu_busy_abort_stamps_gbench_in_metadata(
+    monkeypatch, tmp_path
+):
+    import json
+
+    fake_model = ModelConfig(
+        name="org/m",
+        short_name="m",
+        hf_model_id="org/m",
+        total_params_b=2.0,
+    )
+    monkeypatch.setattr(cli, "get_models_from_args", lambda _a: [fake_model])
+    monkeypatch.setattr(cli, "tpu_host", lambda: None)
+    monkeypatch.setattr(
+        cli,
+        "select_gpus",
+        lambda *_a, **_kw: ([SimpleNamespace(uuid="GPU-0")], "ok"),
+    )
+    monkeypatch.setattr(
+        cli, "weights_fit_advisory", lambda *_a, **_kw: (True, "fits")
+    )
+    monkeypatch.setattr(
+        "gbench.utils.require_vllm_engine", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        cli, "check_gpu_ready", lambda *_a, **_kw: (False, "GPU busy")
+    )
+    monkeypatch.setattr(
+        cli, "validate_gpu_config", lambda *_a, **_kw: (True, "ok")
+    )
+    out_dir = tmp_path / "gpu_busy"
+    rc = cli.main(
+        [
+            "--models", "org/m",
+            "--num-gpus", "1",
+            "--specdec-only",
+            "--results-dir", str(out_dir),
+        ]
+    )
+    assert rc == cli.EXIT_HARNESS_ERROR
+    metas = list(out_dir.rglob("metadata.json"))
+    assert len(metas) == 1
+    meta = json.loads(metas[0].read_text(encoding="utf-8"))
+    assert "gbench" in meta and isinstance(meta["gbench"], dict)
+
+
+def test_quality_key_relay_scenario_tag_and_concurrent_attribution(tmp_path):
+    import http.client
+    import json
+    import socket
+    from datetime import datetime, timezone
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    assert quality_mod._split_model_subpath(
+        "/s/dm-baseline/chat/completions"
+    ) == (
+        "/chat/completions",
+        "dm-baseline",
+    )
+    assert quality_mod._split_model_subpath("/s/../chat/completions") == (
+        "/s/../chat/completions",
+        None,
+    )
+    assert quality_mod._split_model_subpath("/s/./models") == (
+        "/s/./models",
+        None,
+    )
+
+    seen_paths = []
+
+    class _Up(BaseHTTPRequestHandler):
+        def log_message(self, *_a):
+            pass
+
+        def do_GET(self):  # noqa: N802
+            seen_paths.append(("GET", self.path))
+            body = b'{"data":[]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):  # noqa: N802
+            n = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(n)
+            seen_paths.append(("POST", self.path))
+            body = b'{"id":"1","choices":[]}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Up)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    sock_path = str(tmp_path / "r.sock")
+    relay = quality_mod.KeyRelay(
+        ["k"],
+        model_upstream=f"http://127.0.0.1:{srv.server_address[1]}/v1",
+    ).start(sock_path)
+
+    class _UnixConn(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.connect(sock_path)
+
+    def _req(method, path, body=b""):
+        c = _UnixConn("localhost")
+        hdrs = {quality_mod.RELAY_TOKEN_HEADER: relay.token}
+        c.request(method, path, body=body or None, headers=hdrs)
+        r = c.getresponse()
+        r.read()
+        c.close()
+        return r.status
+
+    try:
+        # dm-baseline only hits GET /models (startup probe, not inference).
+        assert _req("GET", "/model/s/dm-baseline/models") == 200
+        assert (
+            _req(
+                "POST",
+                "/model/s/memory-recall/chat/completions",
+                json.dumps({"model": "m", "messages": []}).encode(),
+            )
+            == 200
+        )
+        assert _req("POST", "/model/s/../chat/completions", b"{}") == 403
+        rep = relay.report()
+    finally:
+        relay.stop()
+        srv.shutdown()
+
+    assert seen_paths == [
+        ("GET", "/v1/models"),
+        ("POST", "/v1/chat/completions"),
+    ]
+    assert rep["model_calls_by_scenario"] == {
+        "dm-baseline": 0,
+        "memory-recall": 1,
+    }
+
+    # Overlapping concurrency=4 windows: sibling call MUST NOT mask
+    # dm-baseline, even without a per-scenario qa-suite-summary.json span.
+    meta = tmp_path / "repo"
+    scen_dir = meta / "qa" / "scenarios"
+    scen_dir.mkdir(parents=True)
+    (scen_dir / "dm.md").write_text(
+        "```yaml qa-scenario\nid: dm-baseline\n"
+        "title: DM baseline conversation\n```\n",
+        encoding="utf-8",
+    )
+    (scen_dir / "mem.md").write_text(
+        "```yaml qa-scenario\nid: memory-recall\n"
+        "title: Memory recall\n```\n",
+        encoding="utf-8",
+    )
+    cfg = BenchmarkConfig(results_dir=str(tmp_path / "out"))
+    cfg.initialize()
+    runner = quality_mod.QualityBenchmarkRunner(cfg)
+    model = ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
+    t_same = datetime(2026, 12, 19, 0, 0, 5, tzinfo=timezone.utc).timestamp()
+    qa = {
+        "run": {"concurrency": 4},
+        "counts": {"total": 2, "passed": 1, "failed": 1},
+        "scenarios": [
+            {"name": "DM baseline conversation", "status": "fail"},
+            {"name": "Memory recall", "status": "pass"},
+        ],
+    }
+    res = runner._score(
+        model,
+        ModelFormat.REMOTE,
+        "deadbeef",
+        qa,
+        {},
+        {**rep, "model_call_times": [t_same]},
+        meta,
+        False,
+        False,
+        [],
+        {},
+        tmp_path / "out" / "q.json",
+    )
+    assert res["total_scenarios"] == 1
+    assert res["passed_scenarios"] == 1
+    assert res["harness_error_scenarios"][0]["id"] == "dm-baseline"
+    assert res["harness_error_scenarios"][0]["harness_errors"] == {
+        "no_model_endpoint_calls": 1
+    }
+
+
+def test_swe_lancer_lock_uses_gbench_cache_dir_and_reaps_alcatraz_siblings(
+    monkeypatch, tmp_path
+):
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setattr(sl_mod, "gbench_cache_dir", lambda: str(cache_dir))
+    with sl_mod._alcatraz_host_lock():
+        assert (cache_dir / sl_mod._ALCATRAZ_LOCK_NAME).exists()
+
+    uid = "da142180-1111-2222-3333-444444444444"
+    old_uid = "00000000-0000-0000-0000-000000000000"
+    calls = []
+
+    def _fake_run(argv, **_kw):
+        calls.append(list(argv))
+        if argv[:3] == ["docker", "network", "ls"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "bridge\n"
+                    f"tinydockernet-alcatraz-{old_uid}\n"
+                    f"tinydockernet-alcatraz-{uid}\n"
+                    "unrelated_net\n"
+                ),
+            )
+        if argv[:3] == ["docker", "ps", "-a"] and "--filter" in argv:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=f"container0-{uid}\n",
+            )
+        if argv[:3] == ["docker", "ps", "-a"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    f"container0-{old_uid}\n"
+                    f"container0-{uid}\n"
+                    f"alpinesocat-jupyter-alcatraz-{uid}\n"
+                    "unrelated-container\n"
+                ),
+            )
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(sl_mod.subprocess, "run", _fake_run)
+    sl_mod._stop_container(
+        "gbench-swelancer-ic_swe-abc",
+        None,
+        before_containers={f"container0-{old_uid}"},
+        before_networks={"bridge", f"tinydockernet-alcatraz-{old_uid}"},
+    )
+    assert [
+        "docker", "rm", "-f",
+        f"alpinesocat-jupyter-alcatraz-{uid}",
+        f"container0-{uid}",
+    ] in calls
+    assert [
+        "docker", "network", "rm", f"tinydockernet-alcatraz-{uid}"
+    ] in calls
+    assert not any(
+        "unrelated" in tok or old_uid in tok
+        for c in calls
+        if c[:2] in (["docker", "rm"], ["docker", "network"]) and "rm" in c
+        for tok in c
+    )
+
+
+def test_terminal_bench_stop_container_reaps_only_own_trials(
+    monkeypatch, tmp_path
+):
+    from gbench.runners.eval_suites import terminal_bench as tb_mod
+
+    job = tmp_path / "2026-12-20__00-00-00"
+    (job / "mcmc-sampling-stan__mjbbm3a").mkdir(parents=True)
+    calls = []
+
+    def _fake_run(argv, **_kw):
+        calls.append(list(argv))
+        if argv[:3] == ["docker", "ps", "-a"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "mcmc-sampling-stan__mjbbm3a__env-main-1\t"
+                    "com.docker.compose.project="
+                    "mcmc-sampling-stan__mjbbm3a__env\n"
+                    "other-task__zzzzzzz__env-main-1\t"
+                    "com.docker.compose.project=other-task__zzzzzzz__env\n"
+                    "mcmc-sampling-stan__mjbbm3a__verifier__v1-main-1\t"
+                    "com.docker.compose.project="
+                    "mcmc-sampling-stan__mjbbm3a__verifier__v1\n"
+                ),
+            )
+        if argv[:3] == ["docker", "network", "ls"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "mcmc-sampling-stan__mjbbm3a__env_default\t"
+                    "com.docker.compose.project="
+                    "mcmc-sampling-stan__mjbbm3a__env\n"
+                    "other-task__zzzzzzz__env_default\t"
+                    "com.docker.compose.project=other-task__zzzzzzz__env\n"
+                ),
+            )
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(tb_mod.subprocess, "run", _fake_run)
+    tb_mod._stop_container(
+        "gbench-terminal-bench-1",
+        None,
+        jobs_dir=str(tmp_path),
+        before_containers=set(),
+        before_networks=set(),
+    )
+    assert [
+        "docker", "rm", "-f",
+        "mcmc-sampling-stan__mjbbm3a__env-main-1",
+        "mcmc-sampling-stan__mjbbm3a__verifier__v1-main-1",
+    ] in calls
+    assert [
+        "docker", "network", "rm",
+        "mcmc-sampling-stan__mjbbm3a__env_default",
+    ] in calls
+    assert not any(
+        "other-task" in tok
+        for c in calls
+        if "rm" in c
+        for tok in c
+    )
+
+
+def test_serving_thinking_uses_chat_and_forwards_reasoning_parser(monkeypatch):
+    from gbench.core.config import serve_args_for
+
+    cfg_off = BenchmarkConfig(reasoning_parser="gemma4", eval_thinking=False)
+    assert serve_args_for(cfg_off, "perf") == []
+    cfg_on = BenchmarkConfig(
+        reasoning_parser="gemma4", eval_thinking=True, thinking=True
+    )
+    assert serve_args_for(cfg_on, "perf") == ["--reasoning-parser", "gemma4"]
+    cfg_none = BenchmarkConfig(
+        reasoning_parser="none", eval_thinking=True, thinking=True
+    )
+    assert serve_args_for(cfg_none, "perf") == []
+
+    captured = {}
+
+    async def _fake_bench(**kw):
+        captured.update(kw)
+        return {"completed": 1}
+
+    fake_serve = types.ModuleType("vllm.benchmarks.serve")
+    fake_serve.benchmark = _fake_bench
+    fake_serve.TaskType = SimpleNamespace(GENERATION="gen")
+    monkeypatch.setitem(sys.modules, "vllm", types.ModuleType("vllm"))
+    monkeypatch.setitem(
+        sys.modules, "vllm.benchmarks", types.ModuleType("vllm.benchmarks")
+    )
+    monkeypatch.setitem(sys.modules, "vllm.benchmarks.serve", fake_serve)
+    monkeypatch.setattr("gbench.utils.check_vllm_available", lambda: True)
+
+    model = ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
+    runner = serving_mod.ServingBenchmarkRunner(cfg_on)
+    runner.server_port = 18001
+    asyncio.run(
+        runner._run_benchmark_async(model, ModelFormat.HF, 1, 1, [], None)
+    )
+    assert captured["endpoint_type"] == "openai-chat"
+    assert captured["api_url"] == "http://127.0.0.1:18001/v1/chat/completions"
+    assert captured["extra_body"] == {
+        "chat_template_kwargs": {"enable_thinking": True}
+    }
+
+    captured.clear()
+    runner_off = serving_mod.ServingBenchmarkRunner(cfg_off)
+    runner_off.server_port = 18001
+    asyncio.run(
+        runner_off._run_benchmark_async(model, ModelFormat.HF, 1, 1, [], None)
+    )
+    assert captured["endpoint_type"] == "openai"
+    assert captured["api_url"] == "http://127.0.0.1:18001/v1/completions"
+
+
+def test_serving_validates_dataset_before_starting_server(
+    monkeypatch, tmp_path
+):
+    bad_json = tmp_path / "data.json"
+    bad_json.write_text("[]", encoding="utf-8")
+    model = ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
+
+    def _no_start(*_a, **_kw):
+        raise AssertionError("_start_server must not be called")
+
+    for ds, path in (
+        ("custom", None),
+        ("custom", str(bad_json)),
+        ("custom", str(tmp_path / "missing.jsonl")),
+        ("hf", None),
+    ):
+        cfg = BenchmarkConfig(
+            dataset=ds, dataset_path=path, results_dir=str(tmp_path)
+        )
+        runner = serving_mod.ServingBenchmarkRunner(cfg)
+        monkeypatch.setattr(runner, "_start_server", _no_start)
+        with pytest.raises(serving_mod.ServingConfigError):
+            runner.run_all(model, ModelFormat.HF, multimodal=False)
+
+    class _BaseHF:
+        SUPPORTED_DATASET_PATHS: set[str] = set()
+
+    class _SubHF(_BaseHF):
+        SUPPORTED_DATASET_PATHS = {"openai/gsm8k"}
+
+    fake_ds = types.ModuleType("vllm.benchmarks.datasets")
+    fake_ds.HuggingFaceDataset = _BaseHF
+    monkeypatch.setitem(sys.modules, "vllm", types.ModuleType("vllm"))
+    monkeypatch.setitem(
+        sys.modules, "vllm.benchmarks", types.ModuleType("vllm.benchmarks")
+    )
+    monkeypatch.setitem(sys.modules, "vllm.benchmarks.datasets", fake_ds)
+    cfg_hf = BenchmarkConfig(
+        dataset="hf",
+        dataset_path="org/not-supported",
+        results_dir=str(tmp_path),
+    )
+    runner_hf = serving_mod.ServingBenchmarkRunner(cfg_hf)
+    monkeypatch.setattr(runner_hf, "_start_server", _no_start)
+    with pytest.raises(serving_mod.ServingConfigError, match="Unsupported"):
+        runner_hf.run_all(model, ModelFormat.HF, multimodal=False)
+
+
+def test_serving_records_actual_input_length_without_fake_template_delta(
+    tmp_path,
+):
+    assert (
+        serving_mod.ServingBenchmarkRunner._measured_input_length(
+            {},
+            [SimpleNamespace(prompt_len=40), SimpleNamespace(prompt_len=60)],
+        )
+        == 50
+    )
+    assert (
+        serving_mod.ServingBenchmarkRunner._measured_input_length(
+            {"total_input_tokens": 300, "completed": 3}, []
+        )
+        == 100
+    )
+    cfg = BenchmarkConfig(
+        dataset="hf",
+        input_lengths=[128],
+        output_lengths=[32],
+        num_iterations=1,
+        results_dir=str(tmp_path),
+    )
+    cfg.initialize()
+    runner = serving_mod.ServingBenchmarkRunner(cfg)
+    model = ModelConfig(name="org/m", short_name="m", hf_model_id="org/m")
+    agg = runner._aggregate_serving_results(
+        [
+            {
+                "completed": 2,
+                "ttfts": [0.1, 0.2],
+                "itls": [[0.01], [0.02]],
+                "output_lens": [32, 32],
+                "input_length_actual": 55,
+                "request_throughput": 2.0,
+                "output_throughput": 64.0,
+                "total_token_throughput": 174.0,
+            }
+        ],
+        model,
+        ModelFormat.HF,
+        batch_size=1,
+        multimodal=False,
+    )
+    assert agg["dataset"] == "hf"
+    assert agg["input_length_actual"] == 55
+    assert "input_length_template_tokens" not in agg
+
+
+def test_stress_certify_expands_and_bisects_when_hi_passes(monkeypatch):
+    cfg = BenchmarkConfig(stress_certify="always")
+    runner = stress_mod.StressTestRunner(cfg)
+    runner.max_qps = 100.0
+    runner._probe_e2e_ms = 100.0
+    runner._last_pass_p90_s = 0.1
+
+    def _fake_verdict(rate, _m, _f, min_n=None, cache=None):
+        if cache is not None:
+            cache[rate] = {"request_rate_qps": rate}
+        return "pass" if rate <= 6.0 else "fail"
+
+    monkeypatch.setattr(runner, "_point_verdict", _fake_verdict)
+    monkeypatch.setattr(runner, "_probe_cost_min", lambda *_a: 0.1)
+    monkeypatch.setattr(runner, "_min_down_qps", lambda: 0.1)
+    monkeypatch.setattr(runner, "_certify_n", lambda: 1099)
+
+    out = runner._certify_knee(
+        None, None, {"pass": 2.0, "fail": 4.0}, consistent=False
+    )
+    assert out["certified"] is True
+    assert out["upper_bracket_passed"] is True
+    assert out["upper_bound_certified"] is True
+    lo, hi = out["interval"]
+    assert lo <= 6.0 < hi
+    assert hi / lo <= runner.CERTIFY_STOP_RATIO + 1e-6
+
+    # When budget runs out before certifying the expanded upper bound, the
+    # note must mention the uncertified upper bound even when ratio is wide.
+    cfg_auto = BenchmarkConfig(
+        stress_certify="auto", stress_certify_budget=1.0
+    )
+    r_auto = stress_mod.StressTestRunner(cfg_auto)
+    r_auto.max_qps = 100.0
+    r_auto._probe_e2e_ms = 100.0
+    r_auto._last_pass_p90_s = 0.1
+    monkeypatch.setattr(r_auto, "_point_verdict", _fake_verdict)
+    monkeypatch.setattr(
+        r_auto, "_probe_cost_min", lambda rate, *_a: 5.0 if rate > 4.0 else 0.1
+    )
+    monkeypatch.setattr(r_auto, "_min_down_qps", lambda: 0.1)
+    monkeypatch.setattr(r_auto, "_certify_n", lambda: 1099)
+    out_b = r_auto._certify_knee(
+        None, None, {"pass": 2.0, "fail": 4.0}, consistent=False
+    )
+    assert out_b["upper_bound_certified"] is False
+    assert "was not certified at n=1099" in out_b["note"]

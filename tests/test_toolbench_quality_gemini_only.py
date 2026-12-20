@@ -481,6 +481,12 @@ def test_quality_setup_patches_the_image_build_context_and_never_the_checkout(qc
     repo = Path(qcfg.gemmaclaw_path)
     path = _upstream_index(repo)
     api = _upstream_api(repo)
+    suite = repo / Q.SCENARIO_TAG_PATCH_FILE
+    suite.parent.mkdir(parents=True, exist_ok=True)
+    suite.write_text(
+        "const g = start({\n" + Q._SCENARIO_TAG_PATCH_OLD + "});\n",
+        encoding="utf-8",
+    )
 
     def git(*args):
         return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],

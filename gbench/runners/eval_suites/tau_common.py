@@ -3146,10 +3146,20 @@ def _run_domains(eval_name, domains, model_name, base_url, concurrency, limit,
             types_note = (f": {_error_types_text(error_types)}"
                           if set(error_types) - {"unknown"} else "")
             agent_part = _infra_parts(detail)["agent_turn"]
+            agent_count = int(agent_part.get("count") or 0)
+            d_user = _DOMAIN_USER_ERRORS.get(domain, 0)
+            if d_total > 0 and agent_count == d_total and d_user == 0:
+                causes = _error_types_text(agent_part.get("causes"))
+                causes_note = f" ({causes})" if causes else ""
+                raise _AgentTurnExhaustedError(
+                    f"{eval_name}: tau2 simulator produced no evaluable "
+                    f"simulation for domain '{domain}' (all {d_total} raised "
+                    f"on the agent's own turn{causes_note}; not harness "
+                    f"failures{embed_note})"
+                )
             agent_note = (f"; {agent_part['count']} of them raised on the agent's own turn "
                           f"({_error_types_text(agent_part.get('causes'))}), not harness "
                           "failures" if agent_part.get("count") else "")
-            d_user = _DOMAIN_USER_ERRORS.get(domain, 0)
             ended = ("an infrastructure error or a user-simulator protocol error (USER_ERROR, "
                      f"{d_user})" if d_user else "an infrastructure error")
             raise infra_required(
@@ -4130,9 +4140,19 @@ def _image_main(io_dir: str) -> int:
         # The host redacts the streamed output, traceback included.
         logger.error("tau2 run in the image failed: %s", _redact_text(str(e), secrets),
                      exc_info=True)
-        _write_json_atomic(result_path, _redact({"ok": False, "error_type": type(e).__name__,
-                                                 "error": str(e)}, secrets))
+        err_payload: Dict[str, Any] = {
+            "ok": False,
+            "error_type": type(e).__name__,
+            "error": str(e),
+        }
+        if isinstance(e, _AgentTurnExhaustedError):
+            err_payload["infra_required"] = False
+        _write_json_atomic(result_path, _redact(err_payload, secrets))
         return 1
+
+
+class _AgentTurnExhaustedError(RuntimeError):
+    """Every simulation in a domain failed on the agent's own turn."""
 
 
 def _docker_run_command(name: str, image: str, domains: List[str], io_dir: str,
@@ -4700,7 +4720,11 @@ def _run_in_image(eval_name, image, domains, model_name, bridge, concurrency, li
             payload = _redact(json.load(fh), host_secrets)
         if not payload.get("ok"):
             message = str(payload.get("error") or "")
-            if message.startswith("[INFRA REQUIRED]"):
+            if (
+                message.startswith("[INFRA REQUIRED]")
+                or payload.get("infra_required") is False
+                or payload.get("error_type") == "_AgentTurnExhaustedError"
+            ):
                 logger.error(message)
                 raise RuntimeError(message)
             raise infra_required(eval_name, f"the tau2 run in image {image} failed "

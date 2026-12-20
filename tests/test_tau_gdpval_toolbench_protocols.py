@@ -281,6 +281,41 @@ def test_domain_with_only_infra_errors_is_a_hard_error(fake_tau, monkeypatch):
         _run("m")
 
 
+def test_domain_with_only_agent_turn_errors_is_not_infra_required(
+    fake_tau, monkeypatch
+):
+    def one(domain, *a, **k):
+        TC._DOMAIN_INFRA[domain] = {
+            "count": 4,
+            "error_types": {"ValueError": 4},
+            "agent_turn": {
+                "count": 4,
+                "causes": {"agent_reply/ValueError": 4},
+            },
+        }
+        return 4, 0.0, 0, 4
+
+    monkeypatch.setattr(TC, "_run_one_domain", one)
+    monkeypatch.setattr(
+        TC,
+        "_infra_parts",
+        lambda _d: {
+            "agent_turn": {
+                "count": 4,
+                "causes": {"agent_reply/ValueError": 4},
+            }
+        },
+    )
+    with pytest.raises(
+        TC._AgentTurnExhaustedError, match="no evaluable simulation"
+    ) as exc:
+        _run("m", domains=("retail",))
+    msg = str(exc.value)
+    assert not msg.startswith("[INFRA REQUIRED]")
+    assert "not harness failures" in msg
+    assert "infrastructure error" not in msg
+
+
 def test_default_gemini_user_and_judge_are_named(fake_tau):
     reason = _run("m-good")["leaderboard_comparable_reason"]
     assert "user simulator gemini/" in reason and "Gemini cascade" in reason

@@ -73,6 +73,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -368,6 +369,9 @@ def harness_command(name: str, workdir: str, variant: str, taskset: Optional[Seq
 
 _ALCATRAZ_LOCK_NAME = "gbench-swe-lancer-alcatraz.lock"
 _STOP_POLL_S = 0.5
+_ALCATRAZ_NET_RE = re.compile(r"^tinydockernet-alcatraz-([0-9a-fA-F-]+)$")
+_ALCATRAZ_SOCAT_RE = re.compile(r"^alpinesocat-.*-alcatraz-([0-9a-fA-F-]+)$")
+_ALCATRAZ_CONTAINER_RE = re.compile(r"^container\d+-([0-9a-fA-F-]+)$")
 
 
 @contextlib.contextmanager
@@ -380,6 +384,12 @@ def _alcatraz_host_lock(
     destroy sibling SWE-Lancer task containers started by a concurrent gbench
     process. Poll ``LOCK_EX | LOCK_NB`` so a waiting run still honors
     ``process_groups.stop_requested()`` (e.g. ``--suite-timeout`` or SIGTERM).
+
+    Defaults to ``gbench_cache_dir()`` (matching ``endpoint_lock``) so
+    differing ``TMPDIR`` values do not bypass the lock, multi-UID hosts avoid
+    sticky-``/tmp`` ``PermissionError`` (``fs.protected_regular``), and tests
+    are isolated via ``GBENCH_CACHE_DIR``. Distinct UIDs or distinct
+    ``GBENCH_CACHE_DIR`` values sharing one Docker daemon do not share it.
     """
     try:
         import fcntl
@@ -389,9 +399,10 @@ def _alcatraz_host_lock(
 
     from ...utils import process_groups as _pg
 
-    path = lock_path or os.path.join(
-        tempfile.gettempdir(), _ALCATRAZ_LOCK_NAME
-    )
+    path = lock_path or os.path.join(gbench_cache_dir(), _ALCATRAZ_LOCK_NAME)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     logged_wait = False
     acquired = False
@@ -424,10 +435,103 @@ def _alcatraz_host_lock(
             os.close(fd)
 
 
-def _stop_container(
-    name: str, proc: Optional[subprocess.Popen] = None
+def _snapshot_docker_names(argv: List[str]) -> Optional[set[str]]:
+    """Return newline-delimited Docker object names, or None on error."""
+    try:
+        res = subprocess.run(
+            argv, capture_output=True, text=True, timeout=30
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    stdout = getattr(res, "stdout", None)
+    if getattr(res, "returncode", 1) != 0 or not isinstance(stdout, str):
+        return None
+    return {line.strip() for line in stdout.splitlines() if line.strip()}
+
+
+def _reap_alcatraz_siblings(
+    before_containers: Optional[set[str]],
+    before_networks: Optional[set[str]],
 ) -> None:
-    """Terminate the harness client process and force-remove its container."""
+    """Remove alcatraz sibling containers and networks spawned by this run."""
+    if before_containers is None and before_networks is None:
+        return
+    after_nets = (
+        _snapshot_docker_names(
+            ["docker", "network", "ls", "--format", "{{.Name}}"]
+        )
+        or set()
+    )
+    after_containers = (
+        _snapshot_docker_names(
+            ["docker", "ps", "-a", "--format", "{{.Names}}"]
+        )
+        or set()
+    )
+    new_nets = (
+        after_nets - before_networks if before_networks is not None else set()
+    )
+    new_containers = (
+        after_containers - before_containers
+        if before_containers is not None
+        else set()
+    )
+    alcatraz_nets: List[str] = []
+    uuids: set[str] = set()
+    for net in sorted(new_nets):
+        match = _ALCATRAZ_NET_RE.match(net)
+        if match:
+            alcatraz_nets.append(net)
+            uuids.add(match.group(1))
+    to_remove: set[str] = set()
+    for cname in new_containers:
+        match = _ALCATRAZ_SOCAT_RE.match(cname)
+        if match:
+            uuids.add(match.group(1))
+            to_remove.add(cname)
+    for cname in new_containers:
+        match = _ALCATRAZ_CONTAINER_RE.match(cname)
+        if match and match.group(1) in uuids:
+            to_remove.add(cname)
+    prior_containers = before_containers or set()
+    for net in alcatraz_nets:
+        attached = _snapshot_docker_names(
+            [
+                "docker", "ps", "-a",
+                "--filter", f"network={net}",
+                "--format", "{{.Names}}",
+            ]
+        )
+        if attached:
+            to_remove.update(attached - prior_containers)
+    if to_remove:
+        try:
+            subprocess.run(
+                ["docker", "rm", "-f", *sorted(to_remove)],
+                capture_output=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if alcatraz_nets:
+        try:
+            subprocess.run(
+                ["docker", "network", "rm", *alcatraz_nets],
+                capture_output=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def _stop_container(
+    name: str,
+    proc: Optional[subprocess.Popen] = None,
+    *,
+    before_containers: Optional[set[str]] = None,
+    before_networks: Optional[set[str]] = None,
+) -> None:
+    """Terminate the harness client, remove its container and new siblings."""
     if proc is not None and proc.poll() is None:
         try:
             proc.terminate()
@@ -443,6 +547,7 @@ def _stop_container(
         )
     except (OSError, subprocess.SubprocessError):
         pass
+    _reap_alcatraz_siblings(before_containers, before_networks)
 
 
 def _run_variant(variant: str, ids: List[str], full: bool, model_name: str, relay_url: str,
@@ -459,10 +564,24 @@ def _run_variant(variant: str, ids: List[str], full: bool, model_name: str, rela
     rc = None
     proc: Optional[subprocess.Popen] = None
 
+    before_containers: Optional[set[str]] = None
+    before_networks: Optional[set[str]] = None
+
     def _atexit_stop() -> None:
-        _stop_container(name, proc)
+        _stop_container(
+            name,
+            proc,
+            before_containers=before_containers,
+            before_networks=before_networks,
+        )
 
     with _alcatraz_host_lock():
+        before_containers = _snapshot_docker_names(
+            ["docker", "ps", "-a", "--format", "{{.Names}}"]
+        )
+        before_networks = _snapshot_docker_names(
+            ["docker", "network", "ls", "--format", "{{.Name}}"]
+        )
         atexit.register(_atexit_stop)
         try:
             with open(log_path, "w", encoding="utf-8") as log:
@@ -474,7 +593,7 @@ def _run_variant(variant: str, ids: List[str], full: bool, model_name: str, rela
                 )
                 while True:
                     if _pg.stop_requested() is not None:
-                        _stop_container(name, proc)
+                        _atexit_stop()
                         raise RuntimeError(
                             "swe_lancer stopped after stop request / "
                             "--suite-timeout"
@@ -485,8 +604,10 @@ def _run_variant(variant: str, ids: List[str], full: bool, model_name: str, rela
                     except subprocess.TimeoutExpired:
                         continue
         finally:
-            atexit.unregister(_atexit_stop)
-            _stop_container(name, proc)
+            try:
+                _atexit_stop()
+            finally:
+                atexit.unregister(_atexit_stop)
     try:
         with open(report_path, encoding="utf-8") as f:
             report = json.load(f)

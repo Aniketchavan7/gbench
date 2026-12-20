@@ -167,6 +167,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -1131,10 +1132,169 @@ def _prepare_harbor_cache() -> None:
     os.makedirs(harbor_cache_dir(), exist_ok=True)
 
 
-def _stop_container(name: str, proc: Any = None) -> None:
+_HARBOR_NON_TRIAL_DIRS = frozenset(
+    {"agent", "verifier", "artifacts", "logs", "environment"}
+)
+
+
+def _sanitize_compose_project(name: str) -> str:
+    """Match Harbor's ``_sanitize_docker_compose_project_name``."""
+    out = name.lower()
+    if not re.match(r"^[a-z0-9]", out):
+        out = "0" + out
+    return re.sub(r"[^a-z0-9_-]", "-", out)
+
+
+def _collect_harbor_trial_prefixes(
+    jobs_dir: Optional[str],
+    trial_names: Sequence[str] = (),
+) -> set[str]:
+    """Return sanitized trial-name prefixes owned strictly by this run."""
+    names: set[str] = {str(t) for t in trial_names if t}
+    if jobs_dir and os.path.isdir(jobs_dir):
+        try:
+            top_entries = os.listdir(jobs_dir)
+        except OSError:
+            top_entries = []
+        for entry in top_entries:
+            if entry.startswith(".") or entry in _HARBOR_NON_TRIAL_DIRS:
+                continue
+            top_path = os.path.join(jobs_dir, entry)
+            if not os.path.isdir(top_path):
+                continue
+            if "__" in entry:
+                names.add(entry)
+            try:
+                sub_entries = os.listdir(top_path)
+            except OSError:
+                continue
+            for sub in sub_entries:
+                if sub.startswith(".") or sub in _HARBOR_NON_TRIAL_DIRS:
+                    continue
+                sub_path = os.path.join(top_path, sub)
+                if os.path.isdir(sub_path) and "__" in sub:
+                    names.add(sub)
+    return {_sanitize_compose_project(n) for n in names if n}
+
+
+def _docker_names_and_projects(
+    argv: List[str],
+) -> Optional[List[Tuple[str, str]]]:
+    """List ``(name, compose_project_label)`` from ``docker ... --format``."""
+    try:
+        res = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+    except Exception:  # noqa: BLE001
+        return None
+    stdout = getattr(res, "stdout", None)
+    if getattr(res, "returncode", 1) != 0 or not isinstance(stdout, str):
+        return None
+    rows: List[Tuple[str, str]] = []
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        obj_name, _, labels = line.partition("\t")
+        obj_name = obj_name.strip()
+        if not obj_name:
+            continue
+        project = ""
+        for part in labels.split(","):
+            key, sep, val = part.partition("=")
+            if sep and key.strip() == "com.docker.compose.project":
+                project = val.strip()
+                break
+        rows.append((obj_name, project))
+    return rows
+
+
+def _matches_harbor_trial(
+    obj_name: str, project: str, prefixes: set[str]
+) -> bool:
+    """True when a container/network belongs to one of ``prefixes``."""
+    for pref in prefixes:
+        env_proj = f"{pref}__env"
+        ver_pref = f"{pref}__verifier__"
+        if project == env_proj or project.startswith(ver_pref):
+            return True
+        if (
+            obj_name.startswith(f"{env_proj}-")
+            or obj_name.startswith(f"{env_proj}_")
+            or obj_name.startswith(ver_pref)
+        ):
+            return True
+    return False
+
+
+def _reap_harbor_trial_resources(
+    jobs_dir: Optional[str],
+    trial_names: Sequence[str] = (),
+    before_containers: Optional[set[str]] = None,
+    before_networks: Optional[set[str]] = None,
+) -> None:
+    """Remove leftover sibling Docker containers/networks for THIS run's
+    Harbor trials only (never touching concurrent Harbor runs)."""
+    prefixes = _collect_harbor_trial_prefixes(jobs_dir, trial_names)
+    if not prefixes:
+        return
+    prior_c = before_containers or set()
+    prior_n = before_networks or set()
+    c_rows = _docker_names_and_projects(
+        ["docker", "ps", "-a", "--format", "{{.Names}}\t{{.Labels}}"]
+    )
+    if c_rows:
+        dead_c = sorted(
+            {
+                n
+                for n, proj in c_rows
+                if n not in prior_c
+                and _matches_harbor_trial(n, proj, prefixes)
+            }
+        )
+        if dead_c:
+            try:
+                subprocess.run(
+                    ["docker", "rm", "-f", *dead_c],
+                    capture_output=True,
+                    timeout=120,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+    n_rows = _docker_names_and_projects(
+        ["docker", "network", "ls", "--format", "{{.Name}}\t{{.Labels}}"]
+    )
+    if n_rows:
+        dead_n = sorted(
+            {
+                n
+                for n, proj in n_rows
+                if n not in prior_n
+                and _matches_harbor_trial(n, proj, prefixes)
+            }
+        )
+        if dead_n:
+            try:
+                subprocess.run(
+                    ["docker", "network", "rm", *dead_n],
+                    capture_output=True,
+                    timeout=120,
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _stop_container(
+    name: str,
+    proc: Any = None,
+    *,
+    jobs_dir: Optional[str] = None,
+    trial_names: Sequence[str] = (),
+    before_containers: Optional[set[str]] = None,
+    before_networks: Optional[set[str]] = None,
+) -> None:
     """Stop and remove the harness container `name` after the docker client that ran it was
     interrupted or killed: the client first (it forwards SIGTERM), then `docker stop` (Harbor gets
-    SIGTERM and 30 seconds to stop its task containers) and `docker rm -f`. Never raises."""
+    SIGTERM and 30 seconds to stop its task containers) and `docker rm -f`,
+    then any leftover sibling Compose containers/networks for this run's own
+    trials. Never raises."""
     try:
         if proc is not None and proc.poll() is None:
             proc.terminate()
@@ -1145,6 +1305,12 @@ def _stop_container(name: str, proc: Any = None) -> None:
             subprocess.run(argv, capture_output=True, timeout=120)
         except Exception:                                               # noqa: BLE001
             pass
+    _reap_harbor_trial_resources(
+        jobs_dir,
+        trial_names=trial_names,
+        before_containers=before_containers,
+        before_networks=before_networks,
+    )
 
 
 def _task_image(task_dir: str) -> Optional[str]:
@@ -1986,9 +2152,19 @@ def run_terminal_bench(
         import atexit as _atexit
         from ...utils import process_groups as _pg
         proc = None
+        stopped_container = False
 
         def _atexit_stop() -> None:
-            _stop_container(container, proc)
+            nonlocal stopped_container
+            if stopped_container:
+                return
+            _stop_container(
+                container,
+                proc,
+                jobs_dir=tmp_dir,
+                trial_names=tuple(seen_trials),
+            )
+            stopped_container = True
 
         _atexit.register(_atexit_stop)
         try:
@@ -2014,7 +2190,7 @@ def run_terminal_bench(
             with tqdm(total=total_expected, desc=f"Eval [{spec.effective_progress_label}]") as pbar:
                 while proc.poll() is None:
                     if _pg.stop_requested() is not None:
-                        _stop_container(container, proc)
+                        _atexit_stop()
                         raise RuntimeError(f"{suite} stopped after stop request / --suite-timeout")
                     time.sleep(2)
                     for root, _, files in os.walk(tmp_dir):
@@ -2073,10 +2249,18 @@ def run_terminal_bench(
                 "failure, not a model result",
                 docs_url) from e
         finally:
-            _atexit.unregister(_atexit_stop)
-            rc = getattr(proc, "returncode", None) if proc is not None else None
-            if proc is not None and (proc.poll() is None or (isinstance(rc, int) and rc < 0)):
-                _stop_container(container, proc)
+            try:
+                rc = (
+                    getattr(proc, "returncode", None)
+                    if proc is not None
+                    else None
+                )
+                if proc is not None and (
+                    proc.poll() is None or (isinstance(rc, int) and rc < 0)
+                ):
+                    _atexit_stop()
+            finally:
+                _atexit.unregister(_atexit_stop)
 
         trial_results = []
         parse_failures: List[str] = []

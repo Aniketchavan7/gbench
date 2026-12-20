@@ -229,7 +229,9 @@ class ServingBenchmarkRunner:
         chat templates whose default is ``false`` (such as Gemma 4) actually
         enable reasoning instead of treating ``--thinking`` as a no-op.
         """
-        if getattr(self.config, "thinking", False):
+        if getattr(self.config, "thinking", False) or getattr(
+            self.config, "eval_thinking", False
+        ):
             return {"chat_template_kwargs": {"enable_thinking": True}}
         return {"chat_template_kwargs": {"enable_thinking": False}, "reasoning_effort": "none"}
 
@@ -1179,7 +1181,24 @@ class ServingBenchmarkRunner:
             )
 
         from vllm.benchmarks.serve import benchmark, TaskType
-        api_url = f"{base_url}/v1/completions"
+        use_thinking = bool(
+            getattr(self.config, "thinking", False)
+            or getattr(self.config, "eval_thinking", False)
+        )
+        if use_thinking:
+            # /v1/completions skips the chat template and ignores
+            # chat_template_kwargs; use openai-chat so --thinking actually
+            # emits reasoning tokens (matching remote text and MM serving).
+            api_url = f"{base_url}/v1/chat/completions"
+            endpoint_type = "openai-chat"
+            req_extra_body: Optional[Dict[str, Any]] = {
+                **self.no_think_fields(),
+                **(extra_body or {}),
+            }
+        else:
+            api_url = f"{base_url}/v1/completions"
+            endpoint_type = "openai"  # async_request_openai_completions
+            req_extra_body = extra_body
 
         # Open-loop (rate-driven, no concurrency cap) vs closed-loop (fixed
         # concurrency at the config/infinite rate).
@@ -1192,7 +1211,7 @@ class ServingBenchmarkRunner:
 
         result = await benchmark(
             task_type=TaskType.GENERATION,
-            endpoint_type="openai",  # Maps to async_request_openai_completions
+            endpoint_type=endpoint_type,
             api_url=api_url,
             base_url=base_url,
             model_id=model_path,
@@ -1225,7 +1244,7 @@ class ServingBenchmarkRunner:
             # the endpoint key gbench resolves (VLLM_API_KEY, the key the server enforces, else
             # OPENAI_API_KEY), the header every other request of the run carries.
             extra_headers=self._request_headers() or None,
-            extra_body=extra_body or None,
+            extra_body=req_extra_body or None,
         )
 
         return result
@@ -1564,6 +1583,8 @@ class ServingBenchmarkRunner:
         # Start vLLM server (unless the caller owns its lifecycle, e.g. run_all
         # reusing one server across batch sizes)
         if manage_server and not self.config.dry_run and not self.config.remote_endpoint:
+            if not multimodal:
+                self._validate_dataset_config()
             if not self._start_server(model, format):
                 raise RuntimeError("Failed to start vLLM server")
 
@@ -1753,6 +1774,88 @@ class ServingBenchmarkRunner:
             take = take + [pool[k % len(pool)] for k in range(short)]
         return take, self._real_tok
 
+    @staticmethod
+    def _measured_input_length(
+        result: Dict[str, Any], input_requests: Optional[list]
+    ) -> Optional[int]:
+        """Return median prompt token length for a local serving iteration."""
+        raw_lens = result.get("input_lens")
+        lens = [
+            float(x)
+            for x in (raw_lens if isinstance(raw_lens, (list, tuple)) else ())
+            if isinstance(x, (int, float))
+            and not isinstance(x, bool)
+            and x > 0
+        ]
+        if not lens and input_requests:
+            lens = [
+                float(pl)
+                for req in input_requests
+                if isinstance(
+                    (pl := getattr(req, "prompt_len", None)), (int, float)
+                )
+                and not isinstance(pl, bool)
+                and pl > 0
+            ]
+        if lens:
+            return int(np.median(lens))
+        tot_in = result.get("total_input_tokens")
+        completed = result.get("completed")
+        if (
+            isinstance(tot_in, (int, float))
+            and not isinstance(tot_in, bool)
+            and isinstance(completed, (int, float))
+            and not isinstance(completed, bool)
+            and completed > 0
+            and tot_in > 0
+        ):
+            return int(round(float(tot_in) / float(completed)))
+        return None
+
+    def _validate_dataset_config(self) -> None:
+        """Fail fast on invalid ``--dataset`` / ``--dataset-path`` before
+        booting a local vLLM server."""
+        ds = getattr(self.config, "dataset", None)
+        dataset_path = getattr(self.config, "dataset_path", None)
+        if ds == "custom":
+            if not dataset_path:
+                raise ServingConfigError(
+                    "--dataset-path is required when using custom dataset"
+                )
+            path_str = str(dataset_path)
+            if not path_str.endswith(".jsonl"):
+                raise ServingConfigError(
+                    "--dataset custom requires a .jsonl file "
+                    f"(got {path_str!r})"
+                )
+            if not os.path.isfile(path_str):
+                raise ServingConfigError(
+                    "--dataset-path does not exist or is not a file: "
+                    f"{path_str}"
+                )
+        elif ds == "hf":
+            if not dataset_path:
+                raise ServingConfigError(
+                    "--dataset-path is required when using hf dataset"
+                )
+            try:
+                from vllm.benchmarks.datasets import HuggingFaceDataset
+            except ImportError:
+                return
+            supported: set[str] = set()
+            stack = list(HuggingFaceDataset.__subclasses__())
+            while stack:
+                cls = stack.pop()
+                paths = getattr(cls, "SUPPORTED_DATASET_PATHS", None) or ()
+                supported.update(str(p) for p in paths)
+                stack.extend(cls.__subclasses__())
+            if supported and str(dataset_path) not in supported:
+                raise ServingConfigError(
+                    f"Unsupported dataset path for --dataset hf: "
+                    f"{dataset_path!r}. Supported datasets: "
+                    f"{sorted(supported)}"
+                )
+
     def _run_text_with_iterations(
         self,
         model: ModelConfig,
@@ -1768,6 +1871,7 @@ class ServingBenchmarkRunner:
         """
         # Start server (unless the caller reuses one across batch sizes)
         if manage_server and not self.config.dry_run and not self.config.remote_endpoint:
+            self._validate_dataset_config()
             if not self._start_server(model, format):
                 raise RuntimeError("Failed to start vLLM server")
 
@@ -1816,6 +1920,12 @@ class ServingBenchmarkRunner:
                     ))
                     if isinstance(result, dict):
                         result["cache"] = self._cache_delta(before, self._metrics_snapshot())
+                        if result.get("input_length_actual") is None:
+                            _actual = self._measured_input_length(
+                                result, input_requests
+                            )
+                            if _actual is not None:
+                                result["input_length_actual"] = _actual
                     elapsed = time.time() - iter_start
                     logger.info(f"  Benchmark {i+1} completed in {elapsed:.1f}s")
                     results.append(result)
@@ -2272,6 +2382,9 @@ class ServingBenchmarkRunner:
         else:
             agg["input_length"] = (self.config.input_lengths[0]
                                    if self.config.input_lengths else None)
+            _ds_name = getattr(self.config, "dataset", None)
+            if _ds_name:
+                agg["dataset"] = _ds_name
         # ACTUAL server-measured prefill (usage.prompt_tokens): the median over every
         # measured iteration (each already the median of its requests), never the first
         # iteration alone. The difference to the nominal length is the chat template /
@@ -2281,9 +2394,16 @@ class ServingBenchmarkRunner:
                  and r.get("input_length_actual") > 0]
         if _acts:
             agg["input_length_actual"] = int(np.median(_acts))
-            if isinstance(agg.get("input_length"), (int, float)):
-                agg["input_length_template_tokens"] = (agg["input_length_actual"]
-                                                       - int(agg["input_length"]))
+            _ds_has_own_len = (not multimodal) and getattr(
+                self.config, "dataset", None
+            ) in ("hf", "custom", "sharegpt")
+            if (
+                not _ds_has_own_len
+                and isinstance(agg.get("input_length"), (int, float))
+            ):
+                agg["input_length_template_tokens"] = (
+                    agg["input_length_actual"] - int(agg["input_length"])
+                )
         agg["output_length"] = (self.config.output_lengths[0]
                                 if self.config.output_lengths else None)
         # Realized decode length: a remote backend that ignores ignore_eos (e.g.
@@ -2479,6 +2599,8 @@ class ServingBenchmarkRunner:
         server_up = False
         try:
             if manage_here:
+                if not multimodal:
+                    self._validate_dataset_config()
                 if multimodal:
                     mm_media_path = self._setup_mm_images(num_images=50)
                 if not self._start_server(
