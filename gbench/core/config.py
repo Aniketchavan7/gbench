@@ -309,12 +309,18 @@ def serve_args_for(config: "BenchmarkConfig", context: str) -> List[str]:
     --tool-call-parser is set, `--reasoning-parser <NAME>` when --reasoning-parser names a parser
     (`none`, the operator's statement that the model has none, passes nothing; the scaffold still
     records it), then --vllm-serve-args; "perf" (serving, throughput and stress servers) gets
-    --vllm-serve-args only, so the performance pillars keep measuring the raw generation."""
+    --vllm-serve-args (plus `--reasoning-parser <NAME>` only when --thinking
+    is active), so default performance runs keep measuring raw generation."""
     out: List[str] = []
+    perf_thinking = bool(
+        getattr(config, "thinking", False)
+        or getattr(config, "eval_thinking", False)
+    )
     if context == "native":
         parser = getattr(config, "tool_call_parser", None)
         if parser:
             out += ["--enable-auto-tool-choice", "--tool-call-parser", str(parser)]
+    if context == "native" or (context == "perf" and perf_thinking):
         reasoning = getattr(config, "reasoning_parser", None)
         if reasoning and str(reasoning).strip().lower() != NO_REASONING_PARSER:
             out += ["--reasoning-parser", str(reasoning)]

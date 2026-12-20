@@ -919,14 +919,23 @@ def _upstream_files(repo: Path) -> Path:
     index = repo / Q.GEMINI_IMAGE_PATCH_FILE
     index.parent.mkdir(parents=True, exist_ok=True)
     index.write_text("export const x = {\n" + Q._IMAGE_PATCH_OLD + "};\n", encoding="utf-8")
+    suite = repo / Q.SCENARIO_TAG_PATCH_FILE
+    suite.parent.mkdir(parents=True, exist_ok=True)
+    suite.write_text(
+        "const g = start({\n" + Q._SCENARIO_TAG_PATCH_OLD + "});\n",
+        encoding="utf-8",
+    )
     return api
 
 
 def test_the_relay_edit_applies_once_reverts_and_refuses_drift(tmp_path):
     api = _upstream_files(tmp_path)
     recs = Q.apply_gemmaclaw_patches(tmp_path)
-    assert [(r["file"], r["state"]) for r in recs] == [(Q.GEMINI_IMAGE_PATCH_FILE, "applied"),
-                                                       (Q.GEMINI_RELAY_PATCH_FILE, "applied")]
+    assert [(r["file"], r["state"]) for r in recs] == [
+        (Q.GEMINI_IMAGE_PATCH_FILE, "applied"),
+        (Q.GEMINI_RELAY_PATCH_FILE, "applied"),
+        (Q.SCENARIO_TAG_PATCH_FILE, "applied"),
+    ]
     patched = api.read_text()
     assert patched.count("function isGbenchGeminiRelayBaseUrl") == 1
     assert "process.env.GBENCH_GEMINI_RELAY_BASE_URL?.trim()" in patched
@@ -936,7 +945,9 @@ def test_the_relay_edit_applies_once_reverts_and_refuses_drift(tmp_path):
     assert 'url.hostname.toLowerCase() !== "generativelanguage.googleapis.com"' in patched
     import hashlib
     assert recs[1]["sha256"] == hashlib.sha256(patched.encode()).hexdigest()
-    assert [r["state"] for r in Q.apply_gemmaclaw_patches(tmp_path)] == ["already applied"] * 2
+    assert [r["state"] for r in Q.apply_gemmaclaw_patches(tmp_path)] == [
+        "already applied"
+    ] * 3
     assert api.read_text() == patched
     Q.revert_gemmaclaw_patches(tmp_path)
     assert api.read_text() == _UPSTREAM_API_TS
@@ -986,7 +997,10 @@ def test_setup_makes_both_edits_in_the_build_context_never_in_the_checkout(tmp_p
     assert Q._RELAY_PATCH_NEW_1 in ctx["api"] and Q._RELAY_PATCH_NEW_2 in ctx["api"]
     assert Q._IMAGE_PATCH_NEW in ctx["index"]
     assert [(r["file"], r["state"]) for r in json.loads(ctx["records"])] == [
-        (Q.GEMINI_IMAGE_PATCH_FILE, "applied"), (Q.GEMINI_RELAY_PATCH_FILE, "applied")]
+        (Q.GEMINI_IMAGE_PATCH_FILE, "applied"),
+        (Q.GEMINI_RELAY_PATCH_FILE, "applied"),
+        (Q.SCENARIO_TAG_PATCH_FILE, "applied"),
+    ]
     # the checkout is only read: no checkout, no edit, no install or build in it
     assert {p: p.read_bytes() for p in repo.rglob("*")
             if p.is_file() and ".git" not in p.parts} == before

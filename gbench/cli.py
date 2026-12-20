@@ -1826,7 +1826,7 @@ def get_config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
 
     # Speculative decoding / MTP parameters
     config.specdec = bool(getattr(args, "specdec", False) or getattr(args, "specdec_only", False))
-    config.specdec_only = bool(getattr(args, "specdec_only", False))
+    config.specdec_only = _specdec_only(args)
     config.specdec_algorithm = getattr(args, "specdec_algorithm", None)
     config.specdec_draft_model = getattr(args, "draft_model", None)
     _raw_dls = getattr(args, "draft_length", [3]) or [3]
@@ -3021,7 +3021,13 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     elif run_mode == "specdec only":
         logger.info("  Mode: Speculative Decoding & MTP Only")
         _sd_alg = config.specdec_algorithm or (
-            "auto (from --draft-model)" if config.specdec_draft_model else "baseline"
+            "auto (from --draft-model)"
+            if config.specdec_draft_model
+            else (
+                "remote (server-configured)"
+                if config.remote_endpoint
+                else "baseline"
+            )
         )
         logger.info(f"  Algorithm: {_sd_alg}")
         _sd_cs = config.specdec_concurrencies or [config.specdec_concurrency]
@@ -3138,9 +3144,13 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
 
     logger.info(f"Selected {len(models)} model(s) for benchmarking")
 
-    # Save run metadata
+    # Save run metadata (stamp gbench commit on the first write so runs that
+    # abort early, e.g. on GPU-busy pre-flight, still record provenance).
+    from .core.scaffold import gbench_commit
+    run_gbench = gbench_commit()
     metadata = {
         "timestamp": config.log_manager.timestamp if config.log_manager else None,
+        "gbench": run_gbench,
         "models": [m.name for m in models],
         "tags": config.tags or [],
         "preset": args.preset,
@@ -3312,9 +3322,19 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     run_text = not args.multimodal_only and not args.quality_only and not args.golden_only and not evals_only and not specdec_only
     run_multimodal = not args.text_only and not args.quality_only and not args.golden_only and not evals_only and not specdec_only
 
+    non_perf_only = bool(
+        args.quality_only or args.golden_only or evals_only or specdec_only
+    )
     if args.multimodal_only:
-        run_multimodal = True
-        run_text = False
+        if non_perf_only:
+            logger.warning(
+                "--multimodal-only is ignored because a non-performance "
+                "*_only mode is selected (%s).",
+                _benchmark_mode(args),
+            )
+        else:
+            run_multimodal = True
+            run_text = False
 
     # Display benchmark mode (the same string metadata.json records)
     benchmark_mode = _benchmark_mode(args)
@@ -3356,7 +3376,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
         and not args.quality_only
         and not args.golden_only
         and not evals_only
-        and not getattr(args, "specdec_only", False)
+        and not specdec_only
     )
 
     # Scaffold contract: record every (pillar, model, format) condition this
@@ -3368,7 +3388,6 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     from .core.scaffold import (
         Pillar,
         build_condition,
-        gbench_commit,
         render_conditions,
         resolve_gemmaclaw_sha,
     )
@@ -3497,7 +3516,6 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
     # write happens before the plan exists, and removing it would leave an
     # aborted run as a directory with no metadata.json at all, so nothing in
     # it would say which models it ran.
-    run_gbench = gbench_commit()
     _cond_by_key = {(c.pillar, c.model, c.serving_format): c for c in conditions}
 
     def _condition_provenance(pillar: Pillar, model, fmt) -> Dict[str, Any]:
@@ -3718,6 +3736,7 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                 # started here (after the perf servers are gone), handed to the runners as
                 # config.local_endpoint, and stopped when they are done.
                 native_server = None
+                native_ready = native_planned
                 if native_planned and not remote:
                     native_server = ServingBenchmarkRunner(config)
                     logger.info("Starting the local vLLM server for quality / Golden Set / evals...")
@@ -3739,77 +3758,141 @@ def _run(args, parser, flat_evals, planned_suites) -> int:
                             native_server._cleanup_server()
                         except Exception:                                  # noqa: BLE001
                             pass
-                        continue
-                    config.local_endpoint = f"http://127.0.0.1:{native_server.server_port}/v1"
-                    logger.info(f"Local server for quality / Golden Set / evals: "
-                                f"{config.local_endpoint}")
-                    # Its bind address, why, and whether it enforces an endpoint key: on every
-                    # quality, Golden Set and eval result (`server`) and in metadata.json.
+                        native_server = None
+                        native_ready = False
+                    else:
+                        config.local_endpoint = (
+                            f"http://127.0.0.1:{native_server.server_port}/v1"
+                        )
+                        logger.info(
+                            "Local server for quality / Golden Set / evals: "
+                            f"{config.local_endpoint}"
+                        )
+                        # Its bind address, why, and whether it enforces an
+                        # endpoint key: on every quality, Golden Set and eval
+                        # result (`server`) and in metadata.json.
+                        try:
+                            config.native_server_record = (
+                                native_server.server_record()
+                            )
+                        except Exception as e:  # noqa: BLE001
+                            logger.warning(
+                                "could not record the local server's "
+                                f"settings: {e}"
+                            )
+                            config.native_server_record = None
+                        if config.native_server_record:
+                            metadata.setdefault("native_servers", []).append(
+                                {"model": model.name, "format": format.value,
+                                 **config.native_server_record})
+                            if config.log_manager and not config.dry_run:
+                                config.log_manager.save_metadata(metadata)
+                if native_ready:
+                    _native_hold = _endpoint_hold(exclusive=False)
                     try:
-                        config.native_server_record = native_server.server_record()
-                    except Exception as e:                                 # noqa: BLE001
-                        logger.warning(f"could not record the local server's settings: {e}")
-                        config.native_server_record = None
-                    if config.native_server_record:
-                        metadata.setdefault("native_servers", []).append(
-                            {"model": model.name, "format": format.value,
-                             **config.native_server_record})
-                        if config.log_manager and not config.dry_run:
-                            config.log_manager.save_metadata(metadata)
-                _native_hold = _endpoint_hold(exclusive=False)
-                try:
-                    _native_hold.__enter__()
-                except _endpoint_lock.EndpointBusy as e:
-                    logger.error(f"{e}")
-                    if run_quality:
-                        all_results.append(_pillar_failure('quality', model, format, e))
-                    if run_golden:
-                        all_results.append(_pillar_failure('golden', model, format, e))
-                    if config.evals:
-                        all_results.extend(_eval_failures_for_all_suites(model, format, str(e)))
-                    continue
-                try:
-                    if run_quality:
-                        logger.info("Running quality benchmarks (gemmaclaw)...")
+                        _native_hold.__enter__()
+                    except _endpoint_lock.EndpointBusy as e:
+                        logger.error(f"{e}")
+                        if run_quality:
+                            all_results.append(
+                                _pillar_failure('quality', model, format, e)
+                            )
+                        if run_golden:
+                            all_results.append(
+                                _pillar_failure('golden', model, format, e)
+                            )
+                        if config.evals:
+                            all_results.extend(
+                                _eval_failures_for_all_suites(
+                                    model, format, str(e)
+                                )
+                            )
+                        if native_server is not None:
+                            config.local_endpoint = None
+                            config.native_server_record = None
+                            try:
+                                native_server._cleanup_server()
+                            except Exception as stop_e:  # noqa: BLE001
+                                logger.error(
+                                    "could not stop the local vLLM server: %s",
+                                    stop_e,
+                                )
+                    else:
                         try:
-                            all_results.append(_stamp(quality_runner.run(model, format),
-                                                      'quality', model, format))
-                        except Exception as e:                             # noqa: BLE001
-                            logger.error(f"quality for {model.name} failed: {e}")
-                            all_results.append(_pillar_failure('quality', model, format, e))
+                            if run_quality:
+                                logger.info(
+                                    "Running quality benchmarks (gemmaclaw)..."
+                                )
+                                try:
+                                    all_results.append(_stamp(
+                                        quality_runner.run(model, format),
+                                        'quality', model, format,
+                                    ))
+                                except Exception as e:  # noqa: BLE001
+                                    logger.error(
+                                        f"quality for {model.name} failed: {e}"
+                                    )
+                                    all_results.append(_pillar_failure(
+                                        'quality', model, format, e
+                                    ))
 
-                    if run_golden:
-                        logger.info("Running Golden Set benchmarks...")
-                        try:
-                            golden_res = _stamp(golden_runner.run(model), 'golden', model,
-                                                format)
-                            if config.native_server_record and not remote:
-                                golden_res.setdefault("server",
-                                                      dict(config.native_server_record))
-                            all_results.append(golden_res)
-                        except Exception as e:                             # noqa: BLE001
-                            logger.error(f"Golden Set for {model.name} failed: {e}")
-                            all_results.append(_pillar_failure('golden', model, format, e))
+                            if run_golden:
+                                logger.info("Running Golden Set benchmarks...")
+                                try:
+                                    golden_res = _stamp(
+                                        golden_runner.run(model),
+                                        'golden', model, format,
+                                    )
+                                    if (
+                                        config.native_server_record
+                                        and not remote
+                                    ):
+                                        golden_res.setdefault(
+                                            "server",
+                                            dict(config.native_server_record),
+                                        )
+                                    all_results.append(golden_res)
+                                except Exception as e:  # noqa: BLE001
+                                    logger.error(
+                                        f"Golden Set for {model.name} "
+                                        f"failed: {e}"
+                                    )
+                                    all_results.append(_pillar_failure(
+                                        'golden', model, format, e
+                                    ))
 
-                    if config.evals:
-                        logger.info("Running Evaluation benchmarks...")
-                        try:
-                            all_results.extend(evals_runner.run(model, format))
-                        except Exception as e:                             # noqa: BLE001
-                            logger.error(f"evals for {model.name} failed: {e}")
-                            all_results.extend(_eval_failures_for_all_suites(
-                                model, format, f"the evals pillar raised: {e}"))
-                finally:
-                    _native_hold.__exit__(None, None, None)
-                    if native_server is not None:
-                        logger.info("Stopping the local vLLM server for quality / Golden Set / "
-                                    "evals...")
-                        config.local_endpoint = None
-                        config.native_server_record = None
-                        try:
-                            native_server._cleanup_server()
-                        except Exception as e:                             # noqa: BLE001
-                            logger.error(f"could not stop the local vLLM server: {e}")
+                            if config.evals:
+                                logger.info("Running Evaluation benchmarks...")
+                                try:
+                                    all_results.extend(
+                                        evals_runner.run(model, format)
+                                    )
+                                except Exception as e:  # noqa: BLE001
+                                    logger.error(
+                                        f"evals for {model.name} failed: {e}"
+                                    )
+                                    all_results.extend(
+                                        _eval_failures_for_all_suites(
+                                            model, format,
+                                            f"the evals pillar raised: {e}",
+                                        )
+                                    )
+                        finally:
+                            _native_hold.__exit__(None, None, None)
+                            if native_server is not None:
+                                logger.info(
+                                    "Stopping the local vLLM server for "
+                                    "quality / Golden Set / evals..."
+                                )
+                                config.local_endpoint = None
+                                config.native_server_record = None
+                                try:
+                                    native_server._cleanup_server()
+                                except Exception as e:  # noqa: BLE001
+                                    logger.error(
+                                        "could not stop the local vLLM "
+                                        f"server: {e}"
+                                    )
 
                 if run_specdec:
                     logger.info("Running Speculative Decoding / MTP benchmark...")

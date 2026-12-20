@@ -704,7 +704,8 @@ class StressTestRunner:
         base_url = (self.config.remote_endpoint or f"http://127.0.0.1:{self._serving_runner.server_port}").rstrip("/")
         _ds, in_len, out_len = self._workload_shape()
         max_tokens = max(int(out_len), 16)
-        # Portable no-think for the perf workload (mirrors serving); {} under --thinking.
+        # Portable thinking-mode fields for the perf workload (mirrors
+        # serving); sends enable_thinking: True under --thinking.
         _snt = getattr(self._serving_runner, "no_think_fields", None)
         nt = _snt() if callable(_snt) else {}
         f = self._payloads
@@ -2078,11 +2079,62 @@ class StressTestRunner:
                 best = _sig(hi)
                 lo = best
                 out["upper_bracket_passed"] = True
-                if best >= float(self.max_qps):
+                out["upper_bound_certified"] = False
+                cap = float(self.max_qps)
+                # Expand upward (doubling, clamped to max_qps) until a probe
+                # fails at n_cert, hits the cap, or stops on budget/tie.
+                while (
+                    best < cap
+                    and best < _sig(cap)
+                    and not out_of_budget
+                    and undecided is None
+                ):
+                    nxt_hi = min(_sig(2.0 * best), cap)
+                    if not nxt_hi > best:
+                        break
+                    hi = nxt_hi
+                    up_res = probe(_sig(hi))
+                    if up_res is None:
+                        out_of_budget = True
+                        out["needed_min"] = round(
+                            spent + remaining_min(lo, hi), 1
+                        )
+                        break
+                    if up_res == "inconclusive":
+                        undecided = _sig(hi)
+                        break
+                    if up_res is True:
+                        best = _sig(hi)
+                        lo = best
+                    else:
+                        hi = _sig(hi)
+                        out["upper_bound_certified"] = True
+                        break
+                if best >= cap or best >= _sig(cap):
                     out["censored_at_cap"] = True
-                else:
-                    hi = min(_sig(2.0 * best), float(self.max_qps))
-                    out["upper_bound_certified"] = False
+                elif (
+                    out.get("upper_bound_certified") is True
+                    and not out_of_budget
+                    and undecided is None
+                ):
+                    while hi / lo > self.CERTIFY_STOP_RATIO:
+                        mid = _sig(math.sqrt(lo * hi))
+                        if not lo < mid < hi:
+                            break
+                        res = probe(mid)
+                        if res is None:
+                            out_of_budget = True
+                            out["needed_min"] = round(
+                                spent + remaining_min(lo, hi), 1
+                            )
+                            break
+                        if res == "inconclusive":
+                            undecided = mid
+                            break
+                        if res:
+                            lo, best = mid, mid
+                        else:
+                            hi = mid
             elif hi_res is False:
                 out["upper_bound_certified"] = True
             else:
@@ -2101,16 +2153,26 @@ class StressTestRunner:
                 ratio = hi / best
                 out.update(certified=True, value=best, outcome="certified", interval=[best, hi],
                            resolution_pct=round((math.sqrt(ratio) - 1) * 100, 1))
+                notes = []
                 if ratio > self.CERTIFY_STOP_RATIO + 1e-9:
-                    out["note"] = (f"certified lower bound (resolution +-{out['resolution_pct']}%)"
-                                   + (f"; +-9% needs ~{out['needed_min']:.0f} min "
-                                      f"(--stress-certify-budget {int(out['needed_min']) + 1})"
-                                      if out.get("needed_min") else ""))
-                elif out.get("upper_bound_certified") is False:
-                    out["note"] = (
-                        f"sweep repeats disagreed and upper bracket {hi:g} "
-                        f"req/s could not be re-probed at n={n_cert}"
+                    notes.append(
+                        f"certified lower bound "
+                        f"(resolution +-{out['resolution_pct']}%)"
+                        + (
+                            f"; +-9% needs ~{out['needed_min']:.0f} min "
+                            f"(--stress-certify-budget "
+                            f"{int(out['needed_min']) + 1})"
+                            if out.get("needed_min")
+                            else ""
+                        )
                     )
+                if out.get("upper_bound_certified") is False:
+                    notes.append(
+                        f"upper bound {hi:g} req/s was not certified "
+                        f"at n={n_cert}"
+                    )
+                if notes:
+                    out["note"] = "; ".join(notes)
         elif undecided is not None:
             out.update(outcome="unverified",
                        reason=f"the certification probe at {undecided:g} req/s stayed "
