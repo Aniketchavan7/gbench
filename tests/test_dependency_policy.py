@@ -385,7 +385,7 @@ def test_the_workflow_installs_the_extras_it_gates_on_in_one_step():
     steps = _workflow("test.yml")["jobs"]["pytest"]["steps"]
     runs = "\n".join(s.get("run", "") for s in steps)
     installs = re.findall(r'pip install -e "\.\[([\w,-]+)\]"', runs)
-    assert installs == ["dev,evals,omnidocbench"], installs
+    assert installs == ["dev,evals,omnidocbench,web"], installs
     gate = re.search(r"--skip-gate-extras ([\w,-]+)", runs).group(1)
     assert sorted(gate.split(",")) == sorted(installs[0].split(","))
     extras = set(_pyproject()["project"]["optional-dependencies"])

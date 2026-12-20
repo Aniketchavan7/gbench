@@ -763,7 +763,7 @@ def test_the_unit_test_workflow_installs_the_declared_dependencies():
     --no-deps or a hand-written list; the skip gate runs with the tests."""
     steps = _workflow("test.yml")["jobs"]["pytest"]["steps"]
     runs = "\n".join(s.get("run", "") for s in steps)
-    assert '-e ".[dev,evals,omnidocbench]"' in runs
+    assert '-e ".[dev,evals,omnidocbench,web]"' in runs
     assert "--no-deps" not in runs
     assert "-p ci_skip_gate" in runs
     assert "nltk.downloader" in runs
