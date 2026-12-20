@@ -130,7 +130,7 @@ SUITE_LICENSES: Dict[str, SuiteLicenseInfo] = {
     "complexfuncbench": _lic("apache-2.0", "permissive"),
     "deepsearch_qa": _lic("apache-2.0", "permissive"),
     "gaia": _lic("undeclared", "undeclared", gated=True),
-    "gaia2": _lic("upstream-harness", "undeclared"),
+    "gaia2": _lic("cc-by-4.0", "permissive"),
     "gdpval": _lic("undeclared", "undeclared"),
     "gorilla_apibench": _lic("apache-2.0", "permissive"),
     "mcp_atlas": _lic("cc-by-4.0", "permissive"),

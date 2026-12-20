@@ -1,7 +1,7 @@
 # `complex_constraints`: Surge AI ComplexConstraints (v1.1)
 
 **Pillar:** `1. GENERAL KNOWLEDGE & SCIENTIFIC REASONING` (in `NAMED_ONLY_SUITES`; omitted from `--evals all`)
-**Dataset:** `surgeai/ComplexConstraints-v1.1` @ `13a702ac6ea99312064f909cf6e001d5bc5c589a` (75 tasks, CC-BY-4.0, Harbor format)
+**Dataset:** `surgeai/ComplexConstraints-v1.1` @ `13a702ac6ea99312064f909cf6e001d5bc5c589a` (75 tasks, CC-BY-4.0, Harbor format; the full 75-task bundle is private/restricted and only 2 sample tasks are public on Hugging Face; marked `gated=True` in `licenses.py`, skipped by `--exclude-gated`)
 **Runner:** `gbench/third_party/eval_suites/complex_constraints.py` (Harbor 0.28.0 via `gbench-terminal-bench:harbor-0.28.0`)
 
 ## Protocol & Scoring

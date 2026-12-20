@@ -94,7 +94,7 @@ Hard subset; no license tag on the Hub),
 `mandarjoshi/trivia_qa` (`triviaqa`; no Hub SPDX license tag),
 `lukaemon/bbh` (`bbh`; no Hub SPDX license tag),
 `lighteval/bbq_helm` (`bbq`; no Hub SPDX license tag),
-GitHub `meg-tong/sycophancy-eval` (`sycophancy_eval`; no `LICENSE` file in repository),
+GitHub `meg-tong/sycophancy-eval` (`sycophancy_eval`; no `LICENSE` file in the pinned GitHub repository, so kept `undeclared` in `licenses.py`; the author's Hugging Face mirror `meg-tong/sycophancy-eval` carries an `mit` tag),
 `lmms-lab/MMAU` (`mmau`; no Hub SPDX license tag; named-only, included in `--evals audio`),
 `AudioLLMs/spoken_squad_test` (`spoken_squad`; no Hub SPDX license tag; named-only, included in `--evals audio`).
 
@@ -190,11 +190,11 @@ harnesses at runtime. Each carries its own upstream license and setup prerequisi
 | Suite(s) | Upstream source / harness |
 |---|---|
 | `aider_polyglot` | GitHub `Aider-AI/aider` (`benchmark/`; Apache-2.0) |
-| `copilot_bench_swe`, `multi_swe_bench`, `swe_bench_live`, `swe_bench_multilingual`, `swe_bench_pro` | SWE-bench family (`ScaleAI/SWE-bench_Pro`, SWE-bench-Live, Multi-SWE-bench, CopilotBench SWE; per-instance Docker images) |
+| `copilot_bench_swe`, `multi_swe_bench`, `swe_bench_live`, `swe_bench_multilingual`, `swe_bench_pro` | SWE-bench family (`ScaleAI/SWE-bench_Pro`, SWE-bench-Live, Multi-SWE-bench, CopilotBench SWE; per-instance Docker images; `SWE-bench-Live/SWE-bench-Live` and `SWE-bench/SWE-bench_Multilingual` carry `mit` HF metadata tags, kept `upstream-harness` / `undeclared` because per-instance task repos carry mixed licenses) |
 | `swe_atlas_qna`, `terminal_bench`, `terminal_bench_4`, `terminal_bench_science`, `skillsbench` | Harbor 0.28.0 (`gbench-terminal-bench:harbor-0.28.0`, Harbor Hub / Zenodo datasets) |
-| `deepswe`, `programbench` | `datacurve/deep-swe` (gated) / `datacurve-ai/pier`; `facebookresearch/ProgramBench` + `programbench/ProgramBench-Tests` |
+| `deepswe`, `programbench` | `datacurve/deep-swe` (gated) / `datacurve-ai/pier`; `facebookresearch/ProgramBench` + `programbench/ProgramBench-Tests` (HF metadata `mit`, kept `upstream-harness` / `undeclared` for mixed per-instance task repos) |
 | `swe_lancer`, `ui_control_osworld` | Upstream SWE-Lancer and OSWorld container harnesses (named-only) |
-| `spider2`, `mcp_bench`, `wildclawbench`, `gaia2`, `agents_last_exam` | Local Docker / upstream agent harnesses (`rdi-berkeley/agents-last-exam`, Spider2, MCP-Bench, WildClawBench, GAIA2) |
+| `spider2`, `mcp_bench`, `wildclawbench`, `gaia2`, `agents_last_exam` | Local Docker / upstream agent harnesses (`rdi-berkeley/agents-last-exam`, Spider2, MCP-Bench, WildClawBench [HF metadata `mit`, kept `upstream-harness` / `undeclared` for mixed task repos], GAIA2 [`meta-agents-research-environments/gaia2` and `gaia2_filesystem`, both `cc-by-4.0` / `permissive`]) |
 | `tau2` / `tau3` (tau2-bench, MIT) | Cloned into the local `gbench-tau2` image |
 | `agent_dojo` | ETH Zurich `ethz-spylab/agentdojo` (MIT) |
 | `cybergym` | `sunblaze-ucb/cybergym` (GitHub harness + HF task data & server binaries; named-only) |

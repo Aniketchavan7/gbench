@@ -1,8 +1,10 @@
 # Chartography (v1.1) Evaluation Setup Guide
 
 > **Named-only suite:** `chartography` is omitted from `--evals all` because the full 100-task Harbor
-> dataset (`surgeai/Chartography-v1.1`, commit `af22460580c2e04317a5c0050893d80d4078b936`) is private
-> and must be provisioned locally. Run it explicitly with `--evals chartography`.
+> dataset (`surgeai/Chartography-v1.1`, commit `af22460580c2e04317a5c0050893d80d4078b936`,
+> public sample licensed `CC-BY-4.0`) is private and must be provisioned locally. It is marked
+> `gated=True` in `licenses.py` (skipped by `--exclude-gated`). Run it explicitly with
+> `--evals chartography`.
 
 > **Docker setup:** this suite runs one Docker Compose container/network per task and can exhaust the
 > Docker address pool at high `--sandboxes`. See [docker-sandboxes.md](docker-sandboxes.md)

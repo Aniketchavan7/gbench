@@ -63,6 +63,11 @@ def test_known_license_classifications():
     assert suite_license_info("officeqa_pro").gated is True
     assert suite_license_info("complex_constraints").gated is True
     assert suite_license_info("chartography").gated is True
+    assert suite_license_info("gaia2").license_id == "cc-by-4.0"
+    assert suite_license_info("gaia2").license_tier == "permissive"
+    assert suite_license_info("gaia2").gated is False
+    # Downloaded from pinned GitHub repo without a LICENSE file.
+    assert suite_license_info("sycophancy_eval").license_tier == "undeclared"
 
 
 def test_filter_suites_by_license_flags():
