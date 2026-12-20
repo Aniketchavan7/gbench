@@ -769,11 +769,143 @@ _PATCH_APPLY_FILENAME = "patch_apply.json"
 
 _PATCH_APPLY_GUARD_SOURCE = (
     '"""Record per-instance solution_patch apply_patch outcomes."""\n'
-    '''import json
+    r'''import json
 import os
+import re
 import runpy
 import sys
 import threading
+
+_DIFF_SPLIT_RE = re.compile(r"(?m)^(?=diff --git )")
+_DIFF_HEADER_RE = re.compile(
+    r'^diff --git (?:"a/((?:[^"\\]|\\.)+)"|a/(\S+)) '
+    r'(?:"b/((?:[^"\\]|\\.)+)"|b/(\S+))\s*$'
+)
+_DIFF_SPACED_RE = re.compile(r"^diff --git a/(.+) b/(.+)\s*$")
+_C_ESCAPE_RE = re.compile(r"\\([0-7]{3}|.)")
+_C_ESCAPE_MAP = {
+    "a": b"\a",
+    "b": b"\b",
+    "f": b"\f",
+    "n": b"\n",
+    "r": b"\r",
+    "t": b"\t",
+    "v": b"\v",
+    "\\": b"\\",
+    '"': b'"',
+}
+
+
+def _norm_path(path):
+    norm = path.replace("\\", "/").lstrip("/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _unescape_git_path(raw):
+    out = bytearray()
+    pos = 0
+    for match in _C_ESCAPE_RE.finditer(raw):
+        out.extend(raw[pos:match.start()].encode("utf-8", "surrogateescape"))
+        tok = match.group(1)
+        if len(tok) == 3:
+            out.append(int(tok, 8))
+        else:
+            out.extend(_C_ESCAPE_MAP.get(tok, tok.encode("utf-8")))
+        pos = match.end()
+    out.extend(raw[pos:].encode("utf-8", "surrogateescape"))
+    return out.decode("utf-8", "surrogateescape")
+
+
+def _diff_section_b_path(section):
+    first_line = section.splitlines()[0] if section else ""
+    match = _DIFF_HEADER_RE.match(first_line)
+    if match:
+        if match.group(3) is not None:
+            return _unescape_git_path(match.group(3))
+        return match.group(4)
+    spaced = _DIFF_SPACED_RE.match(first_line)
+    if spaced:
+        return spaced.group(2)
+    return None
+
+
+def _is_new_file_section(section):
+    for line in section.splitlines()[1:]:
+        if line.startswith("@@ ") or line == "GIT binary patch":
+            break
+        if (
+            line.startswith("new file mode ")
+            or line == "--- /dev/null"
+            or line.startswith("Binary files /dev/null and ")
+        ):
+            return True
+    return False
+
+
+def _strip_preexisting_new_files(patch, preexisting):
+    if not patch or not preexisting or "diff --git " not in patch:
+        return patch, []
+    chunks = _DIFF_SPLIT_RE.split(patch)
+    preamble = ""
+    if chunks and not chunks[0].startswith("diff --git "):
+        preamble = chunks[0]
+        chunks = chunks[1:]
+    if not chunks:
+        return patch, []
+    kept = []
+    stripped = []
+    for section in chunks:
+        b_path = _diff_section_b_path(section)
+        norm = _norm_path(b_path) if b_path else ""
+        if norm and norm in preexisting and _is_new_file_section(section):
+            stripped.append(norm)
+        else:
+            kept.append(section)
+    if not stripped:
+        return patch, []
+    if not kept:
+        return "", stripped
+    return preamble + "".join(kept), stripped
+
+
+def _snapshot_untracked(rt):
+    container = getattr(rt, "container", None)
+    exec_run = getattr(container, "exec_run", None)
+    if not callable(exec_run):
+        return set()
+    workdir = getattr(rt, "working_dir", None) or "/testbed"
+    cmd = [
+        "git",
+        "-c",
+        f"safe.directory={workdir}",
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ]
+    try:
+        res = exec_run(cmd, workdir=workdir, demux=True)
+    except TypeError:
+        try:
+            res = exec_run(cmd, workdir=workdir)
+        except Exception:
+            return set()
+    except Exception:
+        return set()
+    exit_code = getattr(res, "exit_code", None)
+    output = getattr(res, "output", None)
+    if exit_code is None and isinstance(res, tuple) and len(res) == 2:
+        exit_code, output = res
+    if exit_code != 0 or output is None:
+        return set()
+    raw = (output[0] or b"") if isinstance(output, tuple) else output
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", errors="surrogateescape")
+    else:
+        text = str(raw)
+    return {_norm_path(p) for p in text.split("\x00") if p}
 
 
 def _output_dir_from_argv(argv):
@@ -785,7 +917,13 @@ def _output_dir_from_argv(argv):
     return None
 
 
-def _write_record(out_dir, instance_id, applied):
+def _write_record(
+    out_dir,
+    instance_id,
+    applied,
+    stripped_paths=None,
+    empty_after_strip=False,
+):
     if not out_dir or not instance_id:
         return
     root = os.path.abspath(out_dir)
@@ -795,10 +933,13 @@ def _write_record(out_dir, instance_id, applied):
     os.makedirs(inst_dir, exist_ok=True)
     target = os.path.join(inst_dir, "patch_apply.json")
     tmp = f"{target}.tmp.{os.getpid()}.{threading.get_ident()}"
+    payload = {"instance_id": str(instance_id), "applied": bool(applied)}
+    if stripped_paths:
+        payload["stripped_preexisting_paths"] = list(stripped_paths)
+    if empty_after_strip:
+        payload["empty_after_strip"] = True
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(
-            {"instance_id": str(instance_id), "applied": bool(applied)}, fh
-        )
+        json.dump(payload, fh)
     os.replace(tmp, target)
 
 
@@ -809,20 +950,41 @@ def _install(out_dir):
 
     def _wrapped_from_image(image_name, instance_id, *args, **kwargs):
         rt = orig_from_image(image_name, instance_id, *args, **kwargs)
+        # Snapshot untracked files baked into the task image BEFORE test_patch
+        # runs, so new test files introduced by test_patch are never stripped.
+        preexisting = _snapshot_untracked(rt)
         orig_apply = getattr(rt, "apply_patch", None)
         if callable(orig_apply):
             def _wrapped_apply(patch, verbose=False, *a, **kw):
-                ok = orig_apply(patch, verbose, *a, **kw)
                 # Upstream evaluation.py passes verbose=False for test_patch
                 # and verbose=True for solution_patch, ignoring the return.
-                if verbose:
-                    try:
-                        _write_record(out_dir, instance_id, ok)
-                    except OSError as exc:
-                        sys.stderr.write(
-                            f"gbench: failed to write patch_apply.json for "
-                            f"{instance_id}: {exc!r}\\n"
-                        )
+                if not verbose:
+                    return orig_apply(patch, verbose, *a, **kw)
+                to_apply = patch
+                stripped = []
+                empty_after_strip = False
+                if isinstance(patch, str) and preexisting:
+                    to_apply, stripped = _strip_preexisting_new_files(
+                        patch, preexisting
+                    )
+                if stripped and not to_apply.strip():
+                    ok = False
+                    empty_after_strip = True
+                else:
+                    ok = orig_apply(to_apply, verbose, *a, **kw)
+                try:
+                    _write_record(
+                        out_dir,
+                        instance_id,
+                        ok,
+                        stripped_paths=stripped,
+                        empty_after_strip=empty_after_strip,
+                    )
+                except OSError as exc:
+                    sys.stderr.write(
+                        f"gbench: failed to write patch_apply.json for "
+                        f"{instance_id}: {exc!r}\n"
+                    )
                 return ok
 
             rt.apply_patch = _wrapped_apply
@@ -837,7 +999,7 @@ if __name__ == "__main__":
         _install(_out)
     except Exception as _exc:
         sys.stderr.write(
-            f"gbench: patch_apply guard not installed: {_exc!r}\\n"
+            f"gbench: patch_apply guard not installed: {_exc!r}\n"
         )
     runpy.run_module(
         "evaluation.evaluation", run_name="__main__", alter_sys=True
@@ -966,6 +1128,7 @@ def _detect_patch_apply_failures(
         if str((entry or {}).get("model_patch") or "").strip()
     ]
     recorded_failed: set[str] = set()
+    recorded_banner_failed: set[str] = set()
     unrecorded: List[str] = []
     for iid in nonempty:
         rec_path = os.path.join(out_dir, iid, _PATCH_APPLY_FILENAME)
@@ -981,6 +1144,8 @@ def _detect_patch_apply_failures(
         if isinstance(rec, dict) and isinstance(rec.get("applied"), bool):
             if not rec["applied"]:
                 recorded_failed.add(iid)
+                if not rec.get("empty_after_strip"):
+                    recorded_banner_failed.add(iid)
         else:
             unrecorded.append(iid)
 
@@ -988,7 +1153,7 @@ def _detect_patch_apply_failures(
     ambiguous = False
     if unrecorded and _PATCH_FAIL_MARKER in (harness_output or ""):
         blocks = _PATCH_FAIL_BLOCK_RE.findall(harness_output)
-        if len(blocks) > len(recorded_failed):
+        if len(blocks) > len(recorded_banner_failed):
             paths_by_id = {
                 iid: _patch_touched_paths(
                     str((preds[iid] or {}).get("model_patch") or "")
@@ -1003,7 +1168,7 @@ def _detect_patch_apply_failures(
                 ]
                 matched_rec = [
                     iid
-                    for iid in recorded_failed
+                    for iid in recorded_banner_failed
                     if any(p in block for p in paths_by_id[iid])
                 ]
                 if matched_unrec:
@@ -1018,6 +1183,33 @@ def _detect_patch_apply_failures(
                     failed.update(unrecorded)
                     ambiguous = True
     return sorted(failed), ambiguous
+
+
+def _read_stripped_preexisting_paths(
+    out_dir: str,
+    preds: Dict[str, Dict[str, Any]],
+) -> Dict[str, List[str]]:
+    """Read per-instance ``stripped_preexisting_paths`` from guard records."""
+    found: Dict[str, List[str]] = {}
+    for iid in preds:
+        rec_path = os.path.join(out_dir, iid, _PATCH_APPLY_FILENAME)
+        if not os.path.isfile(rec_path):
+            continue
+        try:
+            with open(rec_path, encoding="utf-8") as fh:
+                rec = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        raw = (
+            rec.get("stripped_preexisting_paths")
+            if isinstance(rec, dict)
+            else None
+        )
+        if isinstance(raw, list):
+            paths = [str(p) for p in raw if isinstance(p, str) and p]
+            if paths:
+                found[iid] = paths
+    return found
 
 
 def launch_harness_command(
@@ -1208,9 +1400,21 @@ def make_launch_scorer(setting: str, rows: Sequence[Dict[str, Any]], platform: s
             # `report_error`, not `error`: results.json's own `error` is a count.
             metrics["harness_report"] = {"report_error": "harness report not produced",
                                          "harness_output_file": log_path}
+        preexisting_stripped = _read_stripped_preexisting_paths(out_dir, preds)
+        for iid, extra_paths in preexisting_stripped.items():
+            merged = list(stripped_by_id.get(iid, []))
+            for path in extra_paths:
+                if path not in merged:
+                    merged.append(path)
+            if merged:
+                stripped_by_id[iid] = merged
+        if stripped_by_id:
+            metrics["stripped_artifact_paths"] = stripped_by_id
         failed_apply_set = set(patch_apply_failed)
         for tr in sample_traces:
             iid = (tr.get("extra_payload") or {}).get("instance_id")
+            if iid in stripped_by_id:
+                tr["stripped_artifact_paths"] = list(stripped_by_id[iid])
             tr["is_correct"] = iid in resolved
             tr["status"] = "OK"
             if iid in failed_apply_set:

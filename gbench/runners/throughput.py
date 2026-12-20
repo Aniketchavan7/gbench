@@ -17,6 +17,7 @@
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -113,10 +114,11 @@ def _min_expected_mm_image_tokens(
     """Compute a conservative lower bound on expanded tokens per 256x256 image.
 
     When ``per_img`` was measured directly by the model's HF processor on a
-    256x256 image, require at least half of that count (allowing small vLLM vs
-    HF wrapper-token differences while catching dropped images). For static
-    config counts (which may reflect a larger default resolution on dynamic-res
-    VLMs) or unknown counts, fall back to a smaller positive floor.
+    256x256 image, require at least 80% of that count (allowing small vLLM vs
+    HF wrapper-token differences while catching even a partial 1-of-4 image
+    drop). For static config counts (which may reflect a larger default
+    resolution on dynamic-res VLMs) or unknown counts, fall back to a smaller
+    positive floor.
 
     Args:
         per_img: Estimated tokens per image, or None if unknown.
@@ -131,9 +133,18 @@ def _min_expected_mm_image_tokens(
         and per_img > 0
     ):
         if per_img_source.startswith("processor"):
-            return max(_DEFAULT_MIN_MM_IMAGE_TOKENS, per_img // 2)
+            return max(_DEFAULT_MIN_MM_IMAGE_TOKENS, (per_img * 4) // 5)
         return max(_DEFAULT_MIN_MM_IMAGE_TOKENS, min(64, per_img // 4))
     return _DEFAULT_MIN_MM_IMAGE_TOKENS
+
+
+def _is_finite_number(value: Any) -> bool:
+    """Return True if ``value`` is a finite int or float (excluding bool)."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+    )
 
 
 def _validate_mm_throughput_output(
@@ -175,11 +186,20 @@ def _validate_mm_throughput_output(
     if num_prompts <= 0 or n_img <= 0:
         return
     total_tokens = metrics.get("total_num_tokens")
-    if isinstance(total_tokens, bool) or not isinstance(
-        total_tokens, (int, float)
-    ):
-        return
-    prompt_tokens = float(total_tokens) - float(out_toks)
+    raw_prompt_tokens = metrics.get("total_prompt_tokens")
+    raw_output_tokens = metrics.get("total_output_tokens")
+    if _is_finite_number(total_tokens):
+        prompt_tokens = float(total_tokens) - float(out_toks)
+    elif _is_finite_number(raw_prompt_tokens):
+        prompt_tokens = float(raw_prompt_tokens)
+        if _is_finite_number(raw_output_tokens):
+            total_tokens = float(raw_prompt_tokens) + float(raw_output_tokens)
+    else:
+        raise RuntimeError(
+            "MM throughput validation FAILED: metrics did not report a finite "
+            "numeric 'total_num_tokens' or 'total_prompt_tokens', so image "
+            "encoding could not be verified."
+        )
     min_per_img = _min_expected_mm_image_tokens(per_img, per_img_source)
     min_prompt_tokens = num_prompts * (text_len + n_img * min_per_img)
     if prompt_tokens < min_prompt_tokens:
@@ -1380,6 +1400,11 @@ class ThroughputBenchmarkRunner:
         output_match = re.search(r'Total num output tokens:\s+(\d+)', stdout)
         if output_match:
             result["total_output_tokens"] = int(output_match.group(1))
+
+        if "total_prompt_tokens" in result and "total_output_tokens" in result:
+            result["total_num_tokens"] = (
+                result["total_prompt_tokens"] + result["total_output_tokens"]
+            )
         
         if not result:
             raise RuntimeError(f"Could not parse throughput output: {stdout[-500:]}")
