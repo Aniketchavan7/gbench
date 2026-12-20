@@ -853,12 +853,25 @@ def _evaluator_argv() -> List[str]:
     for path in ("/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d"):
         if os.path.exists(path):
             cmd += ["--ro-bind", path, path]
-    for path in _interpreter_dirs():
-        cmd += ["--ro-bind", path, path]
+    # An interpreter directory strictly under /tmp is bound after the private
+    # /tmp, which would otherwise hide it (never rebind /tmp itself).
+    interp_dirs = _interpreter_dirs()
+    under_tmp = [
+        p
+        for p in interp_dirs
+        if os.path.normpath(p) != "/tmp"
+        and os.path.normpath(p).startswith("/tmp/")
+    ]
+    for path in interp_dirs:
+        if os.path.normpath(path) != "/tmp" and path not in under_tmp:
+            cmd += ["--ro-bind", path, path]
     cmd += ["--dev", "/dev"]
     if "--size" in options:
         cmd += ["--size", str(_BINOP_TMP_BYTES)]
-    cmd += ["--tmpfs", "/tmp", "--chdir", "/"]
+    cmd += ["--tmpfs", "/tmp"]
+    for path in under_tmp:
+        cmd += ["--ro-bind", path, path]
+    cmd += ["--chdir", "/"]
     return cmd + [sys.executable, "-I", "-c", _BINOP_EVALUATOR]
 
 

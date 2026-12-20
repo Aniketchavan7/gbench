@@ -401,3 +401,53 @@ def test_a_signal_is_handed_to_the_suites_worker_thread_and_the_run_record_ends(
     assert exc.value.code == 128 + signal.SIGTERM
     assert process_groups.stop_requested() is None          # the run-wide record ended
     assert done.wait(30) and seen.get("stop") == signal.SIGTERM
+
+
+def test_signal_delivered_to_non_main_thread_wakes_run_with_timeout():
+    """SIGTERM delivered to a non-main thread must wake _run_with_timeout
+    promptly (not stall on the main thread's futex until the suite budget
+    expires) and forward the stop to the worker thread."""
+    import signal
+
+    from gbench import cli
+    from gbench.runners import evals as evals_mod
+
+    if not hasattr(signal, "pthread_kill"):
+        pytest.skip("signal.pthread_kill unavailable on this platform")
+
+    started = threading.Event()
+    done = threading.Event()
+    seen = {}
+
+    def _suite():
+        started.set()
+        for _ in range(200):
+            stop = process_groups.stop_requested()
+            if stop:
+                seen["stop"] = stop[0]
+                break
+            time.sleep(0.05)
+        done.set()
+        return {}
+
+    def _kill():
+        assert started.wait(10)
+        # Let the main thread enter done.wait(...) before delivering SIGTERM
+        # specifically to this non-main thread.
+        time.sleep(0.1)
+        signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+
+    killer = threading.Thread(target=_kill)
+    t0 = time.monotonic()
+    with pytest.raises(SystemExit) as exc:
+        with cli._termination_handlers():
+            killer.start()
+            evals_mod._run_with_timeout(
+                "swe_bench_live", _suite, {}, 3600, "m"
+            )
+    elapsed = time.monotonic() - t0
+    killer.join(10)
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert elapsed < 5.0, f"main thread did not wake promptly ({elapsed:.2f}s)"
+    assert process_groups.stop_requested() is None
+    assert done.wait(10) and seen.get("stop") == signal.SIGTERM
