@@ -218,10 +218,6 @@ export function SubmitView({
       evals_only: mode === 'evals',
       golden_only: mode === 'golden',
       quality_only: mode === 'quality',
-      max_output_tokens:
-        mode === 'evals' && !spec.max_output_tokens
-          ? defaultMaxOutputTokens(spec.eval_thinking, catalog)
-          : spec.max_output_tokens,
     });
   }
 
@@ -649,7 +645,7 @@ export function SubmitView({
                   <div>
                     <div className="flex items-center gap-1 mb-1">
                       <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
-                        --num-gpus *
+                        {spec.preflight ? '--num-gpus' : '--num-gpus *'}
                       </label>
                       <FieldHelp
                         title="--num-gpus"
@@ -1121,7 +1117,7 @@ export function SubmitView({
                     </label>
                     <FieldHelp
                       title="--eval-thinking"
-                      text="Enable reasoning/thinking tokens in serving benchmarks by omitting the no-think system prompt and sending chat_template_kwargs.enable_thinking=true (also forwarded in SpecDec mode)."
+                      text="Enable reasoning/thinking tokens in serving benchmarks by sending chat_template_kwargs.enable_thinking=true over /v1/chat/completions (including local text serving, which also forwards --reasoning-parser when set). Also supported in SpecDec mode."
                     />
                   </div>
                   <div className="flex items-center gap-1.5 py-1.5">
@@ -1339,12 +1335,13 @@ export function SubmitView({
                       </label>
                       <FieldHelp
                         title="--max-output-tokens"
-                        text="Maximum generation tokens per eval response. Defaults automatically by mode: 16384 for no-think and 32768 for --eval-thinking. Override explicitly if needed; must leave >=256 tokens within --max-model-len."
+                        text="Maximum generation tokens per eval response. Leave blank for the automatic default (16384 for no-think, 32768 for --eval-thinking); logprob-only suites (such as wmdp) are exempt from this headroom check. When set explicitly, it must leave >=256 tokens within --max-model-len."
                       />
                     </div>
                     <input
                       type="number"
                       min={1}
+                      placeholder={`auto (${defaultMaxOutputTokens(spec.eval_thinking, catalog)})`}
                       value={spec.max_output_tokens ?? ''}
                       onChange={(e) =>
                         onChange({
@@ -1576,7 +1573,6 @@ export function SubmitView({
                             const prevDefault = defaultMaxOutputTokens(spec.eval_thinking, catalog);
                             const nextDefault = defaultMaxOutputTokens(nextThinking, catalog);
                             const shouldUpdateBudget =
-                              spec.max_output_tokens == null ||
                               spec.max_output_tokens === prevDefault;
                             onChange({
                               ...spec,
@@ -2150,9 +2146,52 @@ export function SubmitView({
                       className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
                     />
                   </div>
+                  <div>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <label className="text-[11px] font-mono text-[var(--ink-secondary)]">
+                        --temperature
+                      </label>
+                      <FieldHelp
+                        title="--temperature"
+                        text="Optional sampling temperature override for SpecDec requests. Leave blank to use the SpecDec runner default (0.0)."
+                      />
+                    </div>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0}
+                      max={2}
+                      value={spec.temperature ?? ''}
+                      onChange={(e) =>
+                        onChange({
+                          ...spec,
+                          temperature: e.target.value === '' ? null : Number(e.target.value),
+                        })
+                      }
+                      placeholder="auto (0.0)"
+                      className="input-instrument w-full px-2.5 py-1.5 rounded text-xs font-mono"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 text-xs font-mono">
+                  <div className="flex items-center gap-1.5">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(spec.eval_thinking)}
+                        onChange={(e) =>
+                          onChange({ ...spec, eval_thinking: e.target.checked })
+                        }
+                        className="accent-[var(--accent)]"
+                      />
+                      --eval-thinking
+                    </label>
+                    <FieldHelp
+                      title="--eval-thinking"
+                      text="Enable reasoning/thinking tokens on SpecDec requests (sends chat_template_kwargs.enable_thinking=true; set --reasoning-parser on local runs)."
+                    />
+                  </div>
                   <div className="flex items-center gap-1.5">
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input
@@ -2253,7 +2292,7 @@ export function SubmitView({
                           </label>
                           <FieldHelp
                             title="--warmup-iterations"
-                            text="Warmup iterations run before timing each benchmark configuration (default 1)."
+                            text="Warmup iterations run before timing each serving benchmark configuration (default 1). Offline throughput always runs 0 warmup iterations because each iteration starts a fresh vLLM engine process."
                           />
                         </div>
                         <input

@@ -216,3 +216,73 @@ def test_queue_serializes_perf_and_specdec_on_same_remote_endpoint(tmp_path):
         assert await qm._try_acquire_resources(j_other) is not None
 
     asyncio.run(_run())
+
+
+def test_queue_serializes_loopback_aliases_and_allows_local_preflight(
+    tmp_path,
+):
+    db = JobDatabase(tmp_path / "web.db")
+    qm = QueueManager(db=db, results_dir=tmp_path / "results")
+    rdir = str(tmp_path / "results")
+    j_eval = db.create_job(
+        JobSpec(
+            mode="evals",
+            models=["org/m"],
+            remote_endpoint="http://127.0.0.1:8013/v1",
+            tokenizer="org/m",
+            evals=["gsm8k"],
+        ),
+        ["gbench"],
+        rdir,
+    )
+    j_alias_localhost = db.create_job(
+        JobSpec(
+            mode="specdec",
+            models=["org/m"],
+            remote_endpoint="http://localhost:8013/v1",
+            tokenizer="org/m",
+        ),
+        ["gbench"],
+        rdir,
+    )
+    j_alias_v6 = db.create_job(
+        JobSpec(
+            mode="performance",
+            models=["org/m"],
+            remote_endpoint="http://[::1]:8013/v1",
+            tokenizer="org/m",
+            serving_only=True,
+        ),
+        ["gbench"],
+        rdir,
+    )
+    pf_spec = JobSpec(
+        mode="evals",
+        models=["org/m"],
+        evals=["gsm8k"],
+        preflight=True,
+        num_gpus=None,
+    )
+    assert "--preflight" in cli_contract.build_argv(pf_spec)
+    assert not any(
+        a.startswith("--num-gpus") for a in cli_contract.build_argv(pf_spec)
+    )
+    j_pf = db.create_job(pf_spec, ["gbench"], rdir)
+
+    with pytest.raises(ValueError, match="num_gpus is required"):
+        JobSpec(
+            mode="evals",
+            models=["org/m"],
+            evals=["gsm8k"],
+            preflight=False,
+            num_gpus=None,
+        )
+
+    async def _run():
+        assert await qm._try_acquire_resources(j_eval) is not None
+        assert await qm._try_acquire_resources(j_alias_localhost) is None
+        assert await qm._try_acquire_resources(j_alias_v6) is None
+        lease = await qm._try_acquire_resources(j_pf)
+        assert lease is not None and lease.get("gpu_uuids") == []
+
+    asyncio.run(_run())
