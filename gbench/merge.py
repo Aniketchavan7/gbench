@@ -516,13 +516,16 @@ def generic_merge(suite: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
     attempts = {int((r.get("attempts") or {}).get("attempts_per_sample") or 1) for r in results}
     if max(attempts) > 1:
         k = max(attempts)
-        by_sample: Dict[str, List[bool]] = {}
+        by_sample: Dict[Tuple[str, Optional[int]], List[bool]] = {}
         for t in traces:
             if is_scored(t):
-                by_sample.setdefault(str(t.get("sample_key")), []).append(bool(t.get("is_correct")))
+                key, pos, _ = _trace_identity(t)
+                outcomes = by_sample.setdefault((key, pos), [])
+                outcomes.append(bool(t.get("is_correct")))
         n_src = len(by_sample)
         # pass^k over the samples with every attempt scored, as base counts it
         complete = [v for v in by_sample.values() if len(v) >= k]
+        unstable = sum(1 for v in by_sample.values() if any(v) and not all(v))
         merged["attempts"] = dict(live[0].get("attempts") or {}, samples=n_src,
                                   generations=len(traces),
                                   avg_at_k=merged["accuracy"],
@@ -531,6 +534,7 @@ def generic_merge(suite: str, results: List[Dict[str, Any]]) -> Dict[str, Any]:
                                   pass_hat_k=round(sum(1 for v in complete if all(v))
                                                    / len(complete) * 100.0, 2) if complete else None,
                                   pass_hat_k_samples=len(complete),
+                                  unstable_samples=unstable,
                                   samples_with_fewer_scored_attempts=n_src - len(complete))
         merged["attempts"].pop("fewer_scored_attempts_note", None)
         if n_src > len(complete):

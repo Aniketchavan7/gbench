@@ -259,6 +259,20 @@ def test_rows_with_identical_content_are_all_kept():
     assert [t["global_idx"] for t in merged["sample_traces"]] == [0, 1, 2, 3]
 
 
+def test_merged_attempts_keep_duplicate_rows_separate():
+    from gbench.merge import generic_merge
+    s1 = _shard(1, 2, [_t("q", 0, True), _t("q", 0, True, attempt_idx=1),
+                       _t("x", 2, True), _t("x", 2, False, attempt_idx=1)],
+                attempts={"attempts_per_sample": 2, "unstable_samples": 1})
+    s2 = _shard(2, 2, [_t("q", 1, False), _t("q", 1, False, attempt_idx=1)],
+                attempts={"attempts_per_sample": 2, "unstable_samples": 0})
+    attempts = generic_merge("gsm8k", [s2, s1])["attempts"]
+    assert attempts["samples"] == 3
+    assert attempts["pass_at_k"] == 66.67
+    assert attempts["pass_hat_k"] == 33.33
+    assert attempts["unstable_samples"] == 1
+
+
 def test_an_item_in_two_shards_is_refused():
     from gbench.merge import MergeError, generic_merge
     s1 = _shard(1, 2, [_t("id:q1", 0, True)])
