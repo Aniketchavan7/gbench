@@ -181,7 +181,7 @@ evals = [
     # and Linux/Windows ARM64; gorilla_apibench's check_prereqs() hard-errors with the pinned
     # source-build command on arm64 (see docs/evals/gorilla_apibench.md).
     "tree-sitter==0.21.3",
-    "tree-sitter-python==0.21.0; platform_machine == 'x86_64' or platform_machine == 'AMD64' or platform_machine == 'i686' or platform_machine == 'i386' or platform_machine == 'x86'",
+    "tree-sitter-python==0.21.0; platform_machine != 'ARM64' and platform_machine != 'aarch64' and platform_machine != 'arm64'",
     # nestful -> scorer.py's metrics are sklearn's (MultiLabelBinarizer + macro F1).
     "scikit-learn",
     # gaia attachment renderers (xlsx, pdf, legacy xls); openpyxl and pymupdf are also used by

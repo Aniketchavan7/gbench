@@ -1807,7 +1807,7 @@ evals = [
     { name = "sympy" },
     { name = "tiktoken" },
     { name = "tree-sitter" },
-    { name = "tree-sitter-python", marker = "platform_machine == 'AMD64' or platform_machine == 'i386' or platform_machine == 'i686' or platform_machine == 'x86' or platform_machine == 'x86_64'" },
+    { name = "tree-sitter-python", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64' and platform_machine != 'arm64'" },
     { name = "xlrd" },
 ]
 omnidocbench = [
@@ -1888,7 +1888,7 @@ requires-dist = [
     { name = "tiktoken", marker = "extra == 'evals'" },
     { name = "tqdm" },
     { name = "tree-sitter", marker = "extra == 'evals'", specifier = "==0.21.3" },
-    { name = "tree-sitter-python", marker = "(platform_machine == 'AMD64' and extra == 'evals') or (platform_machine == 'i386' and extra == 'evals') or (platform_machine == 'i686' and extra == 'evals') or (platform_machine == 'x86' and extra == 'evals') or (platform_machine == 'x86_64' and extra == 'evals')", specifier = "==0.21.0" },
+    { name = "tree-sitter-python", marker = "platform_machine != 'ARM64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and extra == 'evals'", specifier = "==0.21.0" },
     { name = "uvicorn", marker = "extra == 'web'" },
     { name = "xlrd", marker = "extra == 'evals'" },
 ]

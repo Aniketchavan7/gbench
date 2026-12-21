@@ -653,8 +653,9 @@ def test_swe_family_entries_record_their_pins():
 def test_evals_extra_declares_the_suite_dependencies():
     with open(REPO / "pyproject.toml", "rb") as f:
         evals = tomllib.load(f)["project"]["optional-dependencies"]["evals"]
+    evals_specs = [r.split(";", 1)[0].strip() for r in evals]
     for req in ("tree-sitter==0.21.3", "tree-sitter-python==0.21.0", "scikit-learn", "openpyxl",
                 "pymupdf", "xlrd", "python-pptx", "langdetect", "nltk",
                 "mini-swe-agent>=1.15,<2"):
-        assert req in evals, req
-    assert "mini-swe-agent<2" not in evals
+        assert req in evals_specs, req
+    assert "mini-swe-agent<2" not in evals_specs
