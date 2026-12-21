@@ -83,10 +83,17 @@ headline) and the BM25, GPT-Index and Oracle retriever settings.
   A file that cannot be downloaded, or a question file that does not match its pinned blob id,
   stops the suite with an `[INFRA REQUIRED]` error.
 - Python packages for the AST scorer: `tree-sitter==0.21.3` and `tree-sitter-python==0.21.0`.
-  Both are pinned in gbench's `evals` extra (`pip install -e '.[evals]'`); to add them to an
-  existing environment:
+  Both are pinned in gbench's `evals` extra (`pip install -e '.[evals]'`) on x86/x86_64 platforms;
+  to add them to an existing x86/x86_64 environment:
   ```bash
   pip install 'tree-sitter==0.21.3' 'tree-sitter-python==0.21.0'
+  ```
+  On Apple Silicon (`arm64`), Linux `aarch64`, or Windows `ARM64`, PyPI ships no wheel or sdist for
+  `tree-sitter-python==0.21.0`, so `.[evals]` omits the grammar package there to avoid blocking the
+  other suites. To run `gorilla_apibench` on arm64/aarch64, build the pinned tag from source
+  (requires a C compiler):
+  ```bash
+  pip install 'tree-sitter==0.21.3' 'tree-sitter-python @ git+https://github.com/tree-sitter/tree-sitter-python@v0.21.0'
   ```
   The suite hard-errors (`infra_required`) before generating anything if either is missing, if
   `tree-sitter` is not a 0.21.x release (0.22 changed the `Language` / `Parser` API the scorer

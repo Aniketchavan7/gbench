@@ -174,7 +174,11 @@ def _tree_sitter_parser():
 #: decides the parse trees the sub-tree match walks.
 _TREE_SITTER_SERIES = "0.21."
 _TREE_SITTER_PYTHON_VERSION = "0.21.0"
-_PIP_HINT = "pip install 'tree-sitter==0.21.3' 'tree-sitter-python==0.21.0'"
+_PIP_HINT = (
+    "pip install 'tree-sitter==0.21.3' 'tree-sitter-python==0.21.0'; "
+    "on arm64/aarch64 (no PyPI wheel): pip install 'tree-sitter==0.21.3' "
+    "'tree-sitter-python @ git+https://github.com/tree-sitter/tree-sitter-python@v0.21.0'"
+)
 
 
 def _dist_version(dist: str) -> Optional[str]:

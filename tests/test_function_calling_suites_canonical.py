@@ -123,7 +123,7 @@ def test_gorilla_scores_domain_match_and_hallucination_against_the_database():
 
 
 def test_gorilla_real_grammar_matches_upstream_behaviour():
-    import tree_sitter_python  # noqa: F401  (pinned in the evals extra; the suite requires it)
+    pytest.importorskip("tree_sitter_python")  # x86/x86_64 in evals extra; source build on arm64
     rows = [{"api_call": "AutoModel.from_pretrained('princeton-nlp/unsup-simcse-roberta-base')",
              "domain": "NLP Sentence Similarity"},
             {"api_call": "pipeline('translation_en_to_fr', model='t5-base')", "domain": "NLP Translation"}]
@@ -139,8 +139,26 @@ def test_gorilla_hard_errors_without_the_ast_scorer(monkeypatch):
     real = importlib.util.find_spec
     monkeypatch.setattr(importlib.util, "find_spec",
                         lambda name, *a: None if name == "tree_sitter_python" else real(name, *a))
-    with pytest.raises(RuntimeError, match="INFRA REQUIRED"):
+    with pytest.raises(RuntimeError, match=r"INFRA REQUIRED.*tree-sitter-python@v0\.21\.0"):
         G.check_prereqs()
+
+
+def test_gorilla_tree_sitter_python_marker_excludes_arm64_platforms():
+    from pathlib import Path
+    import tomllib
+    from packaging.markers import Marker
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    evals = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["optional-dependencies"]["evals"]
+    matches = [r for r in evals if r.startswith("tree-sitter-python==")]
+    assert len(matches) == 1
+    req = matches[0]
+    assert ";" in req
+    marker = Marker(req.split(";", 1)[1].strip())
+    for arch in ("x86_64", "AMD64", "i686", "i386", "x86"):
+        assert marker.evaluate({"platform_machine": arch}) is True
+    for arch in ("arm64", "aarch64", "ARM64"):
+        assert marker.evaluate({"platform_machine": arch}) is False
 
 
 def test_gorilla_reports_per_hub_and_flags_the_mean(monkeypatch):
