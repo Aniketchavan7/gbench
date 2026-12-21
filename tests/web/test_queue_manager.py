@@ -219,7 +219,11 @@ def test_cancel_kills_process_group_and_releases_lease(tmp_path):
             )
             job = await qm.enqueue(spec)
             running = await _wait_until(
-                lambda: db.get_job(job["id"])["status"] == "running",
+                lambda: (
+                    (j := db.get_job(job["id"])) is not None
+                    and j["status"] == "running"
+                    and j["pid"] is not None
+                ),
                 timeout=3.0,
             )
             assert running

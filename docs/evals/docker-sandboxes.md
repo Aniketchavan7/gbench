@@ -139,6 +139,9 @@ can be compared (`docker run --rm --entrypoint cat IMAGE FILE`).
 | `gbench-putnam-formal` (docker) | the Lean toolchain and Mathlib, at PutnamBench's `lean-toolchain` and `lake-manifest.json` | the Debian packages `python3` and `ca-certificates` (not recorded) |
 | `gbench-tau2` (docker) | the Python packages, from tau2-bench's frozen `uv.lock` | the Debian packages (ca-certificates, git, ripgrep, bubblewrap, socat, nodejs, npm; not recorded) |
 | `gbench-api-bank`, `gbench-bfcl`, `gbench-cyberseceval`, `gbench-terminal-bench` (gbench/docker) | the Python packages against their constraints files; terminal_bench's compose and buildx binaries by release and sha256 | the Debian packages terminal_bench installs (`ca-certificates`, `curl`; not recorded) |
+| `gbench-agents-last-exam` (gbench/docker) | the Ubuntu packages from the Ubuntu archive snapshot `20260925T120000Z`, exact Docker CLI (`5:29.8.1-1~ubuntu.24.04~noble`), uv (`0.12.19`), upstream checkout (`2e91edd3`), and Python packages from `uv sync --all-packages --locked --no-dev` | none (recorded: `/opt/gbench/dpkg-versions.txt`, `/opt/ale/pip-freeze.txt`) |
+| `gbench-biomysterybench`, `gbench-cybergym`, `gbench-programbench` (gbench/docker) | the Ubuntu packages from the Ubuntu archive snapshot `20260925T120000Z`, exact Docker CLI (cybergym, programbench), and upstream repo commits | the Python packages installed into each image's venv (recorded: `/opt/gbench/dpkg-versions.txt` and `/opt/{bio,cybergym,programbench}/pip-freeze.txt`) |
+| `gbench-mobilegym` (gbench/docker) | `python:3.11-slim` by digest, Node.js (`22.14.0` by sha256), upstream `mobilegym` / `mobilegym-pp` commits, and the offline data archive by sha256 | the Debian and Python packages (recorded: `/opt/gbench/dpkg-versions.txt`, `/opt/gbench/pip-freeze.txt`) |
 
 The quality pillar's image is built by gbench itself; see [quality.md](../quality.md).
 

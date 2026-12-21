@@ -8,6 +8,7 @@ Evaluates spoken extractive question answering on `AudioLLMs/spoken_squad_test` 
 - **Dataset**: `AudioLLMs/spoken_squad_test` (ungated; no SPDX license declared on Hub)
 - **Metric**: SQuAD Token F1 (%, higher is better) as the headline score, plus Exact Match (`exact_match_pct`) in `headline_metrics`.
 - **Prerequisites**: `pip install -e ".[evals]"` (provides `soundfile` for audio decoding) and an audio-capable endpoint (checked with a 0.1 s silent WAV probe; fails closed with `infra_required` if unsupported).
+- **Sampling**: Follows the upstream protocol (`send_max_tokens=False`; `--max-output-tokens` is not sent so the server's context window applies).
 
 ## Example
 

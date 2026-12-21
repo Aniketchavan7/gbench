@@ -286,3 +286,20 @@ def test_queue_serializes_loopback_aliases_and_allows_local_preflight(
         assert lease is not None and lease.get("gpu_uuids") == []
 
     asyncio.run(_run())
+
+
+def test_catalog_golden_sends_tools_matches_cli():
+    from gbench.cli import _golden_tasks_send_tools
+
+    cat = cli_contract.discover_catalog()
+    tasks = cat["golden_tasks"]
+    assert len(tasks) >= 49
+    for task in tasks:
+        assert "sends_tools" in task
+        assert task["sends_tools"] == _golden_tasks_send_tools(
+            [task["id"]], track="all"
+        ), f"sends_tools drift on {task['id']}"
+    # Specifically verify probe-embedded tool tasks are flagged True
+    by_id = {t["id"]: t for t in tasks}
+    assert by_id["bad_input_malformed_tool"]["sends_tools"] is True
+    assert by_id["stream_usage_prompt_tokens_text"]["sends_tools"] is True

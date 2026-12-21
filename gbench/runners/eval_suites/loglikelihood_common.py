@@ -44,6 +44,19 @@ ECHO = "lm_eval_echo"
 
 DEFAULT_REQUEST_TIMEOUT_S = 300
 DEFAULT_RETRIES = 3
+
+
+def completion_timeout_s(max_tokens: Optional[int] = None) -> float:
+    """Per-request HTTP timeout for raw /v1/completions scaled to `max_tokens`.
+
+    Never shorter than DEFAULT_REQUEST_TIMEOUT_S; grows with `max_tokens` via
+    `base.request_timeout_s` so long completions (e.g., default --max-output-tokens
+    16384 when a stop sequence does not fire) do not fail spuriously at 300 s.
+    """
+    from .base import request_timeout_s
+
+    tok = None if max_tokens is None else int(max_tokens)
+    return max(float(DEFAULT_REQUEST_TIMEOUT_S), float(request_timeout_s(tok)))
 #: OOM-safe defaults for echoed prompt log-probability requests on vLLM.
 DEFAULT_PPL_WINDOW = 2048
 DEFAULT_PPL_STRIDE = 512

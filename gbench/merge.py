@@ -721,6 +721,7 @@ def merge_runs(dirs: List[Path], out_dir: Path, *, dry_run: bool = False,
         written.append(path)
         logger.info("merged %d shards of %s into %s", merged["merged_shards"],
                     merged.get("eval_name") or name, path)
+    merged_meta.update(_collect_child_metadata(found, [m for _n, m in planned]))
     write_redacted_json(out_dir / "metadata.json", merged_meta)
     return written
 
@@ -805,6 +806,7 @@ def union_runs(dirs: List[Path], out_dir: Path, *, dry_run: bool = False, unique
                if isinstance(m, dict) and m.get("gbench") is not None}
     meta: Dict[str, Any] = {"joined_from": [str(Path(d)) for d in dirs],
                             "suites": {k[0]: str(p) for k, p in seen.items()}}
+    meta.update(_collect_child_metadata(found, results))
     if len(commits) == 1:
         meta["gbench"] = json.loads(commits.pop())
     elif commits:
@@ -817,21 +819,92 @@ def union_runs(dirs: List[Path], out_dir: Path, *, dry_run: bool = False, unique
     return written
 
 
+def _collect_child_metadata(found, results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Propagate shared run metadata (`host`, `models`, `tags`, `benchmark_mode`,
+    `timestamp`) from child `metadata.json` records so pooled/joined directories
+    carry the same top-level index fields as single runs."""
+    metas = [m for _r, m, _p in (found or []) if isinstance(m, dict)]
+    out: Dict[str, Any] = {}
+    hosts = sorted({m["host"] for m in metas if isinstance(m.get("host"), str) and m["host"]})
+    if len(hosts) == 1:
+        out["host"] = hosts[0]
+    elif hosts:
+        out["hosts"] = hosts
+
+    models: List[str] = []
+    seen_models = set()
+    for m in metas:
+        raw_models = m.get("models")
+        if isinstance(raw_models, list):
+            for item in raw_models:
+                s = str(item)
+                if s and s not in seen_models:
+                    seen_models.add(s)
+                    models.append(s)
+    if not models:
+        for r in results:
+            s = str(r.get("model_name") or r.get("model_short") or "")
+            if s and s not in seen_models:
+                seen_models.add(s)
+                models.append(s)
+    if models:
+        out["models"] = models
+
+    tags: List[str] = []
+    seen_tags = set()
+    for m in metas:
+        raw_tags = m.get("tags")
+        if isinstance(raw_tags, list):
+            for item in raw_tags:
+                s = str(item)
+                if s and s not in seen_tags:
+                    seen_tags.add(s)
+                    tags.append(s)
+    if tags:
+        out["tags"] = tags
+
+    modes = sorted({
+        m["benchmark_mode"] for m in metas
+        if isinstance(m.get("benchmark_mode"), str) and m["benchmark_mode"]
+    })
+    if len(modes) == 1:
+        out["benchmark_mode"] = modes[0]
+    elif results and all(r.get("benchmark_type", "eval") == "eval" for r in results):
+        out["benchmark_mode"] = "evals only"
+
+    timestamps = sorted({
+        m["timestamp"] for m in metas
+        if isinstance(m.get("timestamp"), str) and m["timestamp"]
+    })
+    if timestamps:
+        out["timestamp"] = timestamps[0]
+    return out
+
+
 def write_union_summary(out_dir: Path, results: List[Dict[str, Any]]) -> None:
     """summary.json and eval_summary.csv for `results` (eval results of several runs), in the
     format print_results_summary writes for one run."""
-    from .cli import _save_eval_summary_csv, _summary_record
+    from .cli import _is_failed_configuration, _save_eval_summary_csv, _summary_record
     from .runners.eval_suites import CUSTOM_PILLARS
     from .runners.evals import BUILTIN_PILLARS
     from .utils.log_manager import write_redacted_json
     ok = [r for r in results if not r.get("failed", False)]
     failed = [r for r in results if r.get("failed", False)]
+    verdict_failed = sum(1 for r in results if _is_failed_configuration(r))
+    verdict_passed = len(results) - verdict_failed
+    cwe_count = sum(
+        1
+        for r in results
+        if not _is_failed_configuration(r)
+        and r.get("status") == "completed_with_errors"
+    )
     payload = {
         "timestamp": Path(out_dir).name,
         "results_dir": str(Path(out_dir).absolute()),
         "total_configurations": len(results),
-        "successful_configurations": len(ok),
-        "failed_configurations": len(failed),
+        "successful_configurations": verdict_passed,
+        "failed_configurations": verdict_failed,
+        "completed_with_errors_configurations": cwe_count,
         "models": [_summary_record(r) for r in ok],
         "failures": [_summary_record(r) for r in failed],
     }

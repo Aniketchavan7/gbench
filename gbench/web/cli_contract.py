@@ -107,6 +107,7 @@ def _golden_tasks_catalog() -> List[Dict[str, Any]]:
         tools = (
             data.get("tools") if isinstance(data.get("tools"), list) else []
         )
+        sends_tools = '"tools"' in json.dumps(data)
         tasks.append(
             {
                 "id": str(data.get("id", fp.stem)),
@@ -126,6 +127,7 @@ def _golden_tasks_catalog() -> List[Dict[str, Any]]:
                 ),
                 "messages": messages,
                 "tools": tools,
+                "sends_tools": sends_tools,
             }
         )
     return tasks

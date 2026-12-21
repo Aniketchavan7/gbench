@@ -30,7 +30,9 @@
    # Full gated archive (includes hidden reference/ for deterministic graders):
    hf download agents-last-exam/agents-last-exam-data-archive \
      --repo-type dataset \
-     --local-dir /path/to/ale-data
+     --local-dir /path/to/ale-archive
+   mkdir -p /path/to/ale-data
+   tar -xzf /path/to/ale-archive/ale-tasks-data.tar.gz -C /path/to/ale-data
    # Or run upstream's scripts/fetch_task_data.sh from rdi-berkeley/agents-last-exam@2e91edd3
    ```
 

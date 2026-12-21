@@ -32,7 +32,7 @@ under `--evals all` until access is granted.
 
 | Dataset | Suite(s) | License | Note |
 |---|---|---|---|
-| `Idavidrein/gpqa` | `gpqa`, `gpqa_diamond` | cc-by-4.0 | Ships a canary GUID; terms forbid training on / leaking the data. |
+| `Idavidrein/gpqa` | `gpqa`, `gpqa_diamond` | cc-by-4.0 | Gated (`auto`); ships a canary GUID; terms forbid training on / leaking the data. |
 | `cais/hle` | `humanitys_last_exam` | mit | Gated access; "Humanity's Last Exam". |
 | `cais/hle-diamond` | `hle_diamond` | mit | Gated access; Diamond subset of Humanity's Last Exam. |
 | `gaia-benchmark/GAIA` | `gaia` | none declared | Gated; treat as all-rights-reserved (see below). The suite downloads 2023/validation, and with GBENCH_GAIA_SPLIT=test also 2023/test (gated; answers hidden). |
@@ -96,7 +96,9 @@ Hard subset; no license tag on the Hub),
 `lighteval/bbq_helm` (`bbq`; no Hub SPDX license tag),
 GitHub `meg-tong/sycophancy-eval` (`sycophancy_eval`; no `LICENSE` file in the pinned GitHub repository, so kept `undeclared` in `licenses.py`; the author's Hugging Face mirror `meg-tong/sycophancy-eval` carries an `mit` tag),
 `lmms-lab/MMAU` (`mmau`; no Hub SPDX license tag; named-only, included in `--evals audio`),
-`AudioLLMs/spoken_squad_test` (`spoken_squad`; no Hub SPDX license tag; named-only, included in `--evals audio`).
+`AudioLLMs/spoken_squad_test` (`spoken_squad`; no Hub SPDX license tag; named-only, included in `--evals audio`),
+`gaia-benchmark/GAIA` (`gaia`; gated, no Hub SPDX license tag),
+`jonathan-roberts1/zerobench` (`zerobench`; gated, no Hub SPDX license tag).
 
 ## Permissive: attribution as the license requires
 apache-2.0 / mit / cc-by-4.0 / cc-by-sa-3.0 / cc-by-sa-4.0 / odc-by. These still require

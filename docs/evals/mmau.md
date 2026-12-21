@@ -8,6 +8,7 @@ Evaluates audio reasoning across speech, environmental sounds, and music on `lmm
 - **Dataset**: `lmms-lab/MMAU` (ungated; no SPDX license declared on Hub)
 - **Metric**: Multiple-choice accuracy (%, higher is better), with per-task breakdowns (`speech_accuracy_pct`, `sound_accuracy_pct`, `music_accuracy_pct`).
 - **Prerequisites**: `pip install -e ".[evals]"` (provides `soundfile` for audio decoding) and an audio-capable endpoint (checked with a 0.1 s silent WAV probe; fails closed with `infra_required` if unsupported).
+- **Sampling**: Follows the upstream protocol (`send_max_tokens=False`; `--max-output-tokens` is not sent so the server's context window applies).
 
 ## Example
 

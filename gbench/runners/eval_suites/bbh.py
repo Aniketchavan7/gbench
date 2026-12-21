@@ -37,7 +37,7 @@ from .base import (
 )
 from .limit_plan import eval_limit_plan
 from .loglikelihood_common import (
-    DEFAULT_REQUEST_TIMEOUT_S,
+    completion_timeout_s,
     generate_raw_completion,
     shard_label,
 )
@@ -140,7 +140,7 @@ async def _run_all(
     import aiohttp
 
     url = f"{base_url.rstrip('/')}/completions"
-    timeout = aiohttp.ClientTimeout(total=DEFAULT_REQUEST_TIMEOUT_S)
+    timeout = aiohttp.ClientTimeout(total=completion_timeout_s(max_tokens))
     sem = asyncio.Semaphore(max(1, concurrency))
 
     async with aiohttp.ClientSession(timeout=timeout) as session:

@@ -197,6 +197,20 @@ UNPATCHED_AGENTS = {
 }
 
 
+def _benchflow_model_id(model_name: str) -> str:
+    """Prefix served model IDs with BenchFlow's `vllm/` OpenAI-compatible provider.
+
+    Without `vllm/`, BenchFlow 0.10.5's `resolve_litellm_route` intercepts Hugging Face org
+    prefixes such as `google/gemma-*` as native Gemini (`gemini/gemma-*`), sending Gemini-path
+    requests that gbench's OpenAI EndpointRelay refuses with HTTP 400. With `vllm/`, BenchFlow
+    routes to `openai/<model_name>` on `BENCHFLOW_PROVIDER_BASE_URL` verbatim.
+    """
+    name = (model_name or "").strip()
+    if not name or name.startswith("vllm/"):
+        return name
+    return f"vllm/{name}"
+
+
 def thinking_record(agent: str, relay_record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """`thinking_applied` from what went over the wire: true only when the agent's model requests
     go to a path the relay patches (THINKING_RELAY_PATHS; not UNPATCHED_AGENTS) and the relay
@@ -780,7 +794,7 @@ def run_skillsbench(
                "-v", f"{workdir}:{workdir}:rw",              # identity mount (DooD)
                "-e", f"SKILLSBENCH_WORKDIR={workdir}",
                "-e", f"GBENCH_MODEL_BASE_URL={task_endpoint}",
-               "-e", f"GBENCH_MODEL_NAME={model_name}",
+               "-e", f"GBENCH_MODEL_NAME={_benchflow_model_id(model_name)}",
                # By name: docker copies the placeholder from orchestrator_env(), never a key.
                "-e", "GBENCH_MODEL_API_KEY",
                "-e", f"SKILLSBENCH_CONDITIONS={conditions}",

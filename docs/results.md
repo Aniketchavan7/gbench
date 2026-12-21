@@ -66,6 +66,16 @@ also says whether it is leaderboard-comparable (`leaderboard_comparable`, with e
 `leaderboard_comparable_reason`: a subset, a partial shard, a self-judged run, a substituted
 service, a deviation from the official sampling, ...).
 
+### Summary table (`eval_summary.csv`) and console reporting
+
+When eval suites run, `eval_summary.csv` writes an `OVERALL` row plus per-category rows whenever `category_accuracy` is present, with 16 columns:
+`Pillar`, `Model`, `Format`, `Eval Suite`, `Subcategory`, `Thinking`, `Questions`, `Attempts`, `Effective N`, `Correct`, `Accuracy (%)`, `Metric`, `Headline Metrics`, `Status`, `Reason`, `Duration (s)`.
+
+- **`Status` values**: `success` (clean scored run), `completed_with_errors` (scored run with partial harness/endpoint errors or `infra_required` sub-tabs; also tallied separately in `summary.json` as `completed_with_errors_configurations`), `infra_required` (missing prerequisite / gated access / unreachable external service), `error` (unhandled suite/harness failure), or `timeout` (`--suite-timeout` exceeded).
+- **`Metric` polarity**: suites whose primary metric is lower-is-better (for example ASR WER/CER or pretraining BPB) label the `Metric` column with `(lower=better)`, while accuracy/score metrics report `accuracy_pct (higher=better)` or their named metric.
+- **Console category breakdown**: eval suites with up to 25 subcategories print each subcategory inline; suites with more than 25 subcategories print `({N} categories — see eval_summary.csv)` so the full breakdown remains in the CSV without flooding stdout.
+- **Golden Set category breakdown**: per-category console totals report `passed/applicable` (excluding `N/A` cases such as `unsupported_modality_rejection` on multimodal models that support both vision and audio) alongside an explicit `N/A` count when applicable.
+
 ### Exit codes
 
 | Code | Meaning |

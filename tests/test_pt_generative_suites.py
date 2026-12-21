@@ -151,3 +151,15 @@ def test_pt_generative_suites_in_pillar_8():
         assert name in pt
         assert name in E.NAMED_ONLY_SUITES
         assert name not in E.builtin_all_suites()
+
+
+def test_completion_timeout_scales_with_max_tokens():
+    from gbench.runners.eval_suites.loglikelihood_common import (
+        DEFAULT_REQUEST_TIMEOUT_S,
+        completion_timeout_s,
+    )
+
+    assert completion_timeout_s(None) >= DEFAULT_REQUEST_TIMEOUT_S
+    assert completion_timeout_s(64) >= DEFAULT_REQUEST_TIMEOUT_S
+    assert completion_timeout_s(16384) > DEFAULT_REQUEST_TIMEOUT_S
+    assert completion_timeout_s(32768) > completion_timeout_s(16384)

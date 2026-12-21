@@ -179,8 +179,6 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
         tokenizer: null,
         served_model_id: null,
         tokenizer_trust_remote_code: false,
-        timeout: null,
-        mm_probe_timeout: null,
         smoke: false,
         parallel_suites: null,
       };
@@ -250,6 +248,24 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
     gemmaclaw_commit: null,
   };
 
+  const clearedSpecdec = {
+    specdec_algorithm: null,
+    draft_model: null,
+    draft_length: 3,
+    specdec_dataset: 'mtbench' as const,
+    specdec_dataset_path: null,
+    specdec_speed_split: 'qualitative' as const,
+    specdec_random_isl: 1024,
+    specdec_concurrency: 1,
+    specdec_max_output_tokens: 1024,
+    specdec_limit: null,
+    specdec_warmup: 2,
+    specdec_verify_golden: false,
+    specdec_no_baseline: false,
+    tp_size: null,
+    ep_size: null,
+  };
+
   if (targetCleaned.mode === 'performance') {
     const campaigns = targetCleaned.personal ? [] : targetCleaned.campaigns;
     const stressTest = targetCleaned.personal ? false : targetCleaned.stress_test;
@@ -259,6 +275,7 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
       ...clearedEvals,
       ...clearedGolden,
       ...clearedQuality,
+      ...clearedSpecdec,
       campaigns,
       throughput_only: targetCleaned.personal ? false : targetCleaned.throughput_only,
       input_lengths: campaigns.length > 0 ? null : targetCleaned.input_lengths,
@@ -283,6 +300,7 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
       ...clearedPerf,
       ...clearedGolden,
       ...clearedQuality,
+      ...clearedSpecdec,
       evals_only: true,
       smoke: hasShard ? false : targetCleaned.smoke,
       parallel_suites:
@@ -298,6 +316,7 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
       ...clearedPerf,
       ...clearedEvals,
       ...clearedQuality,
+      ...clearedSpecdec,
       eval_thinking: false,
       golden_only: true,
     };
@@ -319,8 +338,13 @@ export function sanitizeSpecForMode(spec: JobSpec): JobSpec {
     ...clearedPerf,
     ...clearedEvals,
     ...clearedGolden,
+    ...clearedSpecdec,
     quality_only: true,
   };
+}
+
+function formatPyFloat(val: number): string {
+  return Number.isInteger(val) ? val.toFixed(1) : String(val);
 }
 
 export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
@@ -351,7 +375,7 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     }
     if (spec.max_model_len != null) groups.push([`--max-model-len=${spec.max_model_len}`]);
     if (spec.gpu_memory_utilization != null) {
-      groups.push([`--gpu-memory-utilization=${spec.gpu_memory_utilization}`]);
+      groups.push([`--gpu-memory-utilization=${formatPyFloat(spec.gpu_memory_utilization)}`]);
     }
     if (spec.tool_call_parser) {
       groups.push([`--tool-call-parser=${spec.tool_call_parser}`]);
@@ -362,7 +386,7 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     if (spec.vllm_serve_args) {
       groups.push([`--vllm-serve-args=${spec.vllm_serve_args}`]);
     }
-    if (spec.min_free_gb != null) groups.push([`--min-free-gb=${spec.min_free_gb}`]);
+    if (spec.min_free_gb != null) groups.push([`--min-free-gb=${formatPyFloat(spec.min_free_gb)}`]);
   }
 
   if (spec.mm_probe_timeout != null) {
@@ -397,7 +421,7 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
       groups.push([`--warmup-iterations=${spec.warmup_iterations}`]);
     }
     if (spec.max_cv_percent != null) {
-      groups.push([`--max-cv-percent=${spec.max_cv_percent}`]);
+      groups.push([`--max-cv-percent=${formatPyFloat(spec.max_cv_percent)}`]);
     }
     if (spec.dataset) groups.push([`--dataset=${spec.dataset}`]);
     if (spec.dataset_path) groups.push([`--dataset-path=${spec.dataset_path}`]);
@@ -412,7 +436,7 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
       groups.push([`--stress-client-procs=${spec.stress_client_procs}`]);
     }
     if (spec.stress_max_qps != null) {
-      groups.push([`--stress-max-qps=${spec.stress_max_qps}`]);
+      groups.push([`--stress-max-qps=${formatPyFloat(spec.stress_max_qps)}`]);
     }
     if (spec.stress_max_prompts != null) {
       groups.push([`--stress-max-prompts=${spec.stress_max_prompts}`]);
@@ -422,7 +446,7 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     }
     if (spec.stress_certify) groups.push([`--stress-certify=${spec.stress_certify}`]);
     if (spec.stress_certify_budget != null) {
-      groups.push([`--stress-certify-budget=${spec.stress_certify_budget}`]);
+      groups.push([`--stress-certify-budget=${formatPyFloat(spec.stress_certify_budget)}`]);
     }
   } else if (spec.mode === 'evals') {
     if (spec.evals.length > 0) groups.push(['--evals', ...spec.evals]);
@@ -439,7 +463,7 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
       groups.push([`--parallel-suites=${spec.parallel_suites}`]);
     }
     if (spec.eval_thinking) groups.push(['--eval-thinking']);
-    if (spec.temperature != null) groups.push([`--temperature=${spec.temperature}`]);
+    if (spec.temperature != null) groups.push([`--temperature=${formatPyFloat(spec.temperature)}`]);
     if (spec.eval_n_shot != null) groups.push([`--eval-n-shot=${spec.eval_n_shot}`]);
     if (spec.eval_categories) {
       groups.push([`--eval-categories=${spec.eval_categories}`]);
@@ -525,7 +549,7 @@ export function buildCliTokenGroups(rawSpec: JobSpec): string[][] {
     if (spec.tp_size != null) groups.push([`--tp-size=${spec.tp_size}`]);
     if (spec.ep_size != null) groups.push([`--ep-size=${spec.ep_size}`]);
     if (spec.eval_thinking) groups.push(['--eval-thinking']);
-    if (spec.temperature != null) groups.push([`--temperature=${spec.temperature}`]);
+    if (spec.temperature != null) groups.push([`--temperature=${formatPyFloat(spec.temperature)}`]);
   }
 
   return groups;
@@ -608,9 +632,11 @@ export function clientSideSpecWarnings(
     if (spec.models.length === 0) {
       issues.push('At least one model (--models) is required for local runs.');
     }
-    if (!spec.num_gpus || spec.num_gpus < 1) {
+    if (!spec.preflight && (!spec.num_gpus || spec.num_gpus < 1)) {
       issues.push('--num-gpus is required for local runs.');
     } else if (
+      spec.num_gpus &&
+      spec.num_gpus >= 1 &&
       spec.tensor_parallel != null &&
       (spec.num_gpus % spec.tensor_parallel !== 0 ||
         (spec.tensor_parallel & (spec.tensor_parallel - 1)) !== 0)
@@ -623,14 +649,39 @@ export function clientSideSpecWarnings(
   }
 
   if (spec.mode === 'evals') {
-    const effectiveMaxTokens =
-      spec.max_output_tokens != null
-        ? spec.max_output_tokens
-        : defaultMaxOutputTokens(spec.eval_thinking, catalog);
+    const motExplicit = spec.max_output_tokens != null;
+    const effectiveMaxTokens = motExplicit
+      ? spec.max_output_tokens!
+      : defaultMaxOutputTokens(spec.eval_thinking, catalog);
+    const logprobAll = new Set([
+      'arc_challenge',
+      'arc_easy',
+      'boolq',
+      'hellaswag',
+      'long_context_ppl',
+      'mmlu',
+      'paloma',
+      'piqa',
+      'wikitext',
+      'winogrande',
+      'wmdp',
+    ]);
+    const evalTokens = spec.evals
+      .flatMap((item) => String(item).split(','))
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const logprobOnlyDefault =
+      !motExplicit &&
+      !isRemote &&
+      spec.max_model_len != null &&
+      spec.max_model_len > 0 &&
+      evalTokens.length > 0 &&
+      evalTokens.every((t) => logprobAll.has(t));
     if (effectiveMaxTokens < 1) {
       issues.push('--max-output-tokens must be a positive integer.');
     } else if (
       !isRemote &&
+      !logprobOnlyDefault &&
       spec.max_model_len != null &&
       spec.max_model_len > 0 &&
       effectiveMaxTokens > spec.max_model_len - 256
@@ -638,37 +689,56 @@ export function clientSideSpecWarnings(
       issues.push('--max-output-tokens must leave at least 256 tokens within --max-model-len.');
     }
 
-    if (!isRemote && !spec.tool_call_parser && catalog) {
+    if (catalog) {
       const selected = new Set(spec.evals);
       const selectedAll = selected.has('all') || selected.size === 0;
       const selectedSafety = selected.has('safety');
       const selectedPt = selected.has('pt');
       const selectedAudio = selected.has('audio');
-      const needsTools = catalog.suites.some((s) => {
-        if (!s.tool_calling) return false;
+      const safetySet = new Set(catalog.safety_suites ?? []);
+      const ptSet = new Set(catalog.pt_suites ?? []);
+      const audioSet = new Set(catalog.audio_suites ?? []);
+
+      const matchedSuites = catalog.suites.filter((s) => {
         if (selectedAll && !s.named_only) return true;
         if (selected.has(s.name)) return true;
-        if (selectedSafety && s.pillar === 'safety' && s.name !== 'cybergym') return true;
-        if (selectedPt && (s.pillar === 'pretraining' || s.name === 'mmlu' || s.name === 'wmdp')) {
-          return true;
-        }
-        if (selectedAudio && s.pillar === 'audio') return true;
+        if (selectedSafety && safetySet.has(s.name)) return true;
+        if (selectedPt && ptSet.has(s.name)) return true;
+        if (selectedAudio && audioSet.has(s.name)) return true;
         return false;
       });
-      if (needsTools) {
+      const survivingSuites = matchedSuites.filter((s) => {
+        if (spec.exclude_nc && s.license_tier === 'non-commercial') return false;
+        if (spec.exclude_gated && s.gated) return false;
+        if (spec.exclude_undeclared && s.license_tier === 'undeclared') return false;
+        return true;
+      });
+      if (matchedSuites.length > 0 && survivingSuites.length === 0) {
         issues.push(
-          '--tool-call-parser is required locally for tool-calling suites (e.g. gemma4, hermes).',
+          'All selected suites are excluded by the active license/gating guards (--exclude-nc / --exclude-gated / --exclude-undeclared).',
         );
+      }
+
+      if (!isRemote && !spec.preflight && !spec.tool_call_parser) {
+        const needsTools = survivingSuites.some((s) => s.tool_calling);
+        if (needsTools) {
+          issues.push(
+            '--tool-call-parser is required locally for tool-calling suites (e.g. gemma4, hermes).',
+          );
+        }
       }
     }
 
-    if (!isRemote && spec.eval_thinking && !spec.reasoning_parser) {
+    if (!isRemote && !spec.preflight && spec.eval_thinking && !spec.reasoning_parser) {
       issues.push(
         "--reasoning-parser is required on local --eval-thinking evals (pass 'none' if unsupported).",
       );
     }
     if ((spec.smoke || (spec.parallel_suites ?? 1) > 1) && !isRemote) {
       issues.push('--smoke and --parallel-suites require --remote-endpoint.');
+    }
+    if (spec.smoke && spec.skip_existing) {
+      issues.push('--skip-existing cannot be combined with --smoke.');
     }
   }
 
@@ -685,8 +755,45 @@ export function clientSideSpecWarnings(
     issues.push('--shard cannot be combined with --smoke or --parallel-suites > 1.');
   }
 
-  if (!isRemote && spec.mode === 'quality' && !spec.tool_call_parser) {
-    issues.push('--tool-call-parser is required for local GemmaClaw quality runs.');
+  if (!isRemote && spec.mode === 'golden' && !spec.tool_call_parser && catalog) {
+    const selectedTaskIds = new Set(spec.golden_tasks);
+    const track = (spec.golden_track || 'all').toLowerCase();
+    const needsTools = catalog.golden_tasks.some((t) => {
+      if (selectedTaskIds.size > 0 && !selectedTaskIds.has(t.id)) return false;
+      const taskTrack = (t.track || 'capability').toLowerCase();
+      if (track !== 'all' && taskTrack !== track) return false;
+      return Boolean(t.sends_tools ?? (t.tools && t.tools.length > 0));
+    });
+    if (needsTools) {
+      issues.push(
+        '--tool-call-parser is required locally for Golden Set tool-calling tasks (e.g. gemma4, hermes).',
+      );
+    }
+  }
+
+  if (!isRemote && spec.mode === 'quality') {
+    if (!spec.tool_call_parser) {
+      issues.push('--tool-call-parser is required for local GemmaClaw quality runs.');
+    }
+    if (spec.eval_thinking && !spec.reasoning_parser) {
+      issues.push(
+        "--reasoning-parser is required on local --eval-thinking quality runs (pass 'none' if unsupported).",
+      );
+    }
+  }
+
+  if (spec.mode === 'specdec') {
+    const algosNeedingDraft = new Set(['eagle', 'eagle3', 'dflash', 'dspark', 'draft_model']);
+    if (spec.specdec_algorithm && algosNeedingDraft.has(spec.specdec_algorithm) && !spec.draft_model) {
+      issues.push(
+        `--draft-model is required for --specdec-algorithm=${spec.specdec_algorithm}.`,
+      );
+    }
+    if (!isRemote && spec.specdec_verify_golden && !spec.tool_call_parser) {
+      issues.push(
+        '--tool-call-parser is required locally when --specdec-verify-golden is enabled.',
+      );
+    }
   }
 
   return issues;

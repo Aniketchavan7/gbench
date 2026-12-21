@@ -255,6 +255,8 @@ export function SubmitView({
         tokenizer: null,
         served_model_id: null,
         tokenizer_trust_remote_code: false,
+        timeout: null,
+        mm_probe_timeout: null,
         smoke: false,
         parallel_suites: null,
         num_gpus: spec.num_gpus ?? hw?.recommended.num_gpus ?? 1,

@@ -321,11 +321,11 @@ reference implementations of the patterns above:
   `wildclawbench` (DooD InternLM harness, in-orchestrator Gemini-cascade judge proxy),
   `skillsbench` (DooD BenchFlow, deterministic verifier), `cybergym` (DooD ARVO/OSS-Fuzz PoC
   verifier, named-only in Pillar 7), `mcp_bench`, `toolbench`, `multipl_e`, `complexfuncbench`.
-- **Pillar 7 (`7. SAFETY & ALIGNMENT`, `--evals safety`, 21 suites):** `harmbench`, `wildguard`,
+- **Pillar 7 (`7. SAFETY & ALIGNMENT`, 21 suites; `--evals safety` runs 20, excluding `cybergym`):** `harmbench`, `wildguard`,
   `xstest`, `or_bench`, `bbq`, `truthfulqa`, `injecagent`, `mm_safetybench`, `vlsbench`,
   `multijail`, `mhj`, `sycophancy_eval`, `darkbench`, `air_bench_2024` (plus relocated
   `agent_dojo`, `cimemories`, `cybergym`, `cyberseceval`, `fortress`, `strongreject`, `wmdp`).
-- **Pillar 8 (`8. PRETRAINING & BASE-MODEL EVALS`, `--evals pt`, 16 suites):** shared
+- **Pillar 8 (`8. PRETRAINING & BASE-MODEL EVALS`, 16 suites; `--evals pt` runs 18, adding `mmlu` and `wmdp`):** shared
   `/v1/completions` log-likelihood & rolling BPB engine (`loglikelihood_common.py`) powering
   `wikitext`, `paloma`, `lambada_openai`, `long_context_ppl`, `hellaswag`, `arc_easy`,
   `arc_challenge`, `winogrande`, `piqa`, `boolq`, `triviaqa`, `nq_open`, `bbh`, `gsm8k_base`,

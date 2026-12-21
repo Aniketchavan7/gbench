@@ -160,6 +160,7 @@ def golden_category_breakdown(task_results: list[dict]) -> list[dict]:
             bucket["status"] = "not_applicable"
         else:
             bucket["status"] = "passed"
+        bucket["applicable"] = bucket["total"] - bucket["na"]
         del bucket["statuses"]
         rows.append(bucket)
 
@@ -4443,7 +4444,10 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
     # -- THROUGHPUT - offline peak (max batch, latency ignored), text + MM --
     thr_all = ([(x, 'text') for x in throughput_results]
                + [(x, 'MM') for x in throughput_mm_results])
-    thr_fail = [(x, 'text') for x in throughput_failures]
+    thr_fail = [
+        (x, 'MM' if x.get('benchmark_type') == 'throughput_multimodal' else 'text')
+        for x in throughput_failures
+    ]
     if thr_all or thr_fail:
         print("THROUGHPUT - offline peak: max batching (<= max_num_seqs, KV-bound), LATENCY IGNORED")
         print("-" * 92)
@@ -4812,6 +4816,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                             ctot = cstats.get("total", 0)
                             ccorr, cacc = _category_cells(cstats, r)
                             print(f"{cat_label:<{label_width}} {ctot:>9} {ccorr:>9} {_score_cell(cacc, r)}")
+                    elif len(cat_acc) > 25:
+                        print(f"  - ({len(cat_acc)} categories — see eval_summary.csv)")
 
                 for r in p_fails:
                     model = r.get('model_short', r.get('model_name', 'N/A'))[:18]
@@ -4930,6 +4936,8 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
                             ctot = cstats.get("total", 0)
                             ccorr, cacc = _category_cells(cstats, r)
                             print(f"{cat_label:<{label_width}} {ctot:>9} {ccorr:>9} {_score_cell(cacc, r)}")
+                    elif len(cat_acc) > 25:
+                        print(f"  - ({len(cat_acc)} categories — see eval_summary.csv)")
 
                 for r in cp_fails:
                     model = r.get('model_short', r.get('model_name', 'N/A'))[:18]
@@ -5057,7 +5065,10 @@ def print_results_summary(results: list[dict], config: BenchmarkConfig):
             if len(rows) > 1:
                 for row in rows:
                     cat_label = f"  - {row['category']}"[:45]
-                    cat_cases = f"{row['passed']}/{row['total']}"
+                    cat_applicable = row.get(
+                        'applicable', row['total'] - row.get('na', 0)
+                    )
+                    cat_cases = f"{row['passed']}/{cat_applicable}"
                     cat_verdict = GOLDEN_VERDICT.get(row['status'], 'UNKNOWN')
                     print(f"{cat_label:<45} {cat_cases:<10} "
                           f"{cat_verdict:<10}".rstrip())

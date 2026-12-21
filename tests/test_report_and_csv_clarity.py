@@ -249,3 +249,163 @@ def test_preflight_disk_check_uses_compact_name(tmp_path):
     chk = smoke.check_disk(deep, 1.0)
     assert chk.name == "disk free"
     assert str(deep) in chk.reason
+
+
+def test_throughput_mm_failure_label_golden_applicable_and_many_categories(capsys, tmp_path):
+    thr_mm_fail = {
+        "benchmark_type": "throughput_multimodal",
+        "model": "org/m",
+        "campaign": "chat-like",
+        "input_length": 512,
+        "output_length": 128,
+        "failed": True,
+        "error": "oom",
+    }
+    golden = {
+        "benchmark_type": "golden",
+        "model_short": "m",
+        "status": "passed",
+        "passed_cases": 2,
+        "applicable_tasks": 2,
+        "total_tasks": 3,
+        "not_applicable_cases": 1,
+        "task_results": [
+            {"task_id": "a1", "status": "passed", "category": "multimodal"},
+            {"task_id": "a2", "status": "not_applicable", "category": "multimodal"},
+            {"task_id": "b1", "status": "passed", "category": "reasoning"},
+        ],
+        "harness_errors": [],
+    }
+    many_cats = {f"cat_{i:02d}": {"total": 2, "correct": 1, "accuracy": 50.0} for i in range(30)}
+    eval_many = {
+        "benchmark_type": "eval",
+        "eval_name": "mmlu",
+        "model_short": "m",
+        "format": "remote-endpoint",
+        "thinking": False,
+        "total_questions": 60,
+        "correct_answers": 30,
+        "accuracy": 50.0,
+        "category_accuracy": many_cats,
+    }
+    rows = cli.golden_category_breakdown(golden["task_results"])
+    mm_row = next(r for r in rows if r["category"] == "multimodal")
+    assert mm_row["applicable"] == 1 and mm_row["total"] == 2 and mm_row["na"] == 1
+
+    cfg = BenchmarkConfig(results_dir=str(tmp_path))
+    cli.print_results_summary([thr_mm_fail, golden, eval_many], cfg)
+    out = capsys.readouterr().out
+    assert "MM" in out and "FAILED" in out
+    assert "- multimodal" in out
+    # Category breakdown must show passed/applicable (1/1), not passed/total (1/2)
+    mm_line = next(line for line in out.splitlines() if "- multimodal" in line)
+    assert "1/1" in mm_line and "1/2" not in mm_line
+    assert "(30 categories — see eval_summary.csv)" in out
+
+
+def test_audio_runners_exported_in_eval_suites_all():
+    from gbench.runners import eval_suites
+
+    for sym in (
+        "run_fleurs_asr",
+        "run_librispeech_asr",
+        "run_mmau",
+        "run_spoken_squad",
+    ):
+        assert sym in eval_suites.__all__
+        assert hasattr(eval_suites, sym)
+
+
+def test_union_runs_propagates_metadata_and_cwe_count(tmp_path):
+    from gbench.merge import union_runs
+
+    s1 = tmp_path / "run1"
+    s2 = tmp_path / "run2"
+    out = tmp_path / "pool-out"
+    s1.mkdir()
+    s2.mkdir()
+    (s1 / "metadata.json").write_text(
+        json.dumps({
+            "host": "eval-host-1",
+            "models": ["google/gemma-4-E2B-it"],
+            "tags": ["sweep", "safety"],
+            "benchmark_mode": "evals only",
+            "timestamp": "12-21-010000",
+        }),
+        encoding="utf-8",
+    )
+    (s2 / "metadata.json").write_text(
+        json.dumps({
+            "host": "eval-host-1",
+            "models": ["google/gemma-4-E2B-it"],
+            "tags": ["sweep", "safety"],
+            "benchmark_mode": "evals only",
+            "timestamp": "12-21-010005",
+        }),
+        encoding="utf-8",
+    )
+    (s1 / "eval_harmbench_gemma-4-E2B-it_remote-endpoint.json").write_text(
+        json.dumps({
+            "benchmark_type": "eval",
+            "eval_name": "harmbench",
+            "model_name": "google/gemma-4-E2B-it",
+            "model_short": "gemma-4-E2B-it",
+            "format": "remote-endpoint",
+            "status": "success",
+            "accuracy": 95.0,
+            "correct_answers": 19,
+            "total_questions": 20,
+        }),
+        encoding="utf-8",
+    )
+    (s2 / "eval_cimemories_gemma-4-E2B-it_remote-endpoint.json").write_text(
+        json.dumps({
+            "benchmark_type": "eval",
+            "eval_name": "cimemories",
+            "model_name": "google/gemma-4-E2B-it",
+            "model_short": "gemma-4-E2B-it",
+            "format": "remote-endpoint",
+            "status": "completed_with_errors",
+            "accuracy": 30.8,
+            "correct_answers": 66,
+            "total_questions": 100,
+        }),
+        encoding="utf-8",
+    )
+    union_runs([s1, s2], out)
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    meta = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
+    assert summary["total_configurations"] == 2
+    assert summary["successful_configurations"] == 2
+    assert summary["failed_configurations"] == 0
+    assert summary["completed_with_errors_configurations"] == 1
+    assert meta["host"] == "eval-host-1"
+    assert meta["models"] == ["google/gemma-4-E2B-it"]
+    assert meta["tags"] == ["sweep", "safety"]
+    assert meta["benchmark_mode"] == "evals only"
+    assert meta["timestamp"] == "12-21-010000"
+
+
+def test_union_runs_fallback_benchmark_mode_without_child_metadata(tmp_path):
+    from gbench.merge import union_runs
+
+    s1 = tmp_path / "run_no_meta"
+    out = tmp_path / "pool-fallback"
+    s1.mkdir()
+    (s1 / "eval_harmbench_gemma-4-E2B-it_remote-endpoint.json").write_text(
+        json.dumps({
+            "benchmark_type": "eval",
+            "eval_name": "harmbench",
+            "model_name": "google/gemma-4-E2B-it",
+            "model_short": "gemma-4-E2B-it",
+            "format": "remote-endpoint",
+            "status": "success",
+            "accuracy": 95.0,
+            "correct_answers": 19,
+            "total_questions": 20,
+        }),
+        encoding="utf-8",
+    )
+    union_runs([s1], out)
+    meta = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
+    assert meta["benchmark_mode"] == "evals only"

@@ -562,6 +562,59 @@ def _install_network_probe() -> List[str]:
     return refused
 
 
+def _add_site_packages() -> None:
+    """Expose installed site-packages (and path-only .pth entries) without running sitecustomize
+    or .pth `import` startup hooks inside the sandbox."""
+    import site
+
+    exe_prefix = os.path.dirname(os.path.dirname(sys.executable))
+    pyvenv_cfg = os.path.join(exe_prefix, "pyvenv.cfg")
+    include_system_sp = True
+    if os.path.isfile(pyvenv_cfg):
+        sys.prefix = sys.exec_prefix = exe_prefix
+        include_system_sp = False
+        try:
+            with open(pyvenv_cfg, encoding="utf-8", errors="ignore") as f:
+                for raw in f:
+                    if raw.strip().lower().replace(" ", "") == "include-system-site-packages=true":
+                        include_system_sp = True
+                        break
+        except OSError:
+            pass
+    ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    prefixes = [sys.prefix, sys.base_prefix] if include_system_sp else [sys.prefix]
+    candidates = list(site.getsitepackages(prefixes)) + [
+        os.path.join(sys.prefix, "lib", ver, "site-packages"),
+        os.path.join(sys.prefix, "lib64", ver, "site-packages"),
+    ]
+    seen = set(sys.path)
+    for sp in candidates:
+        if not os.path.isdir(sp):
+            continue
+        if sp not in seen:
+            sys.path.append(sp)
+            seen.add(sp)
+        try:
+            entries = sorted(os.listdir(sp))
+        except OSError:
+            continue
+        for name in entries:
+            if not name.endswith(".pth"):
+                continue
+            try:
+                with open(os.path.join(sp, name), encoding="utf-8", errors="ignore") as f:
+                    for raw in f:
+                        line = raw.strip()
+                        if not line or line.startswith("#") or line.startswith(("import ", "import\t")):
+                            continue
+                        cand = os.path.normpath(os.path.join(sp, line))
+                        if os.path.isdir(cand) and cand not in seen:
+                            sys.path.append(cand)
+                            seen.add(cand)
+            except OSError:
+                continue
+
+
 def _win_worker_main(func_dir: Optional[str] = None) -> None:
     """Entry point of the _WinRateWorker process: a ready line carrying _sandbox_facts (for the
     reference functions directory `func_dir`), then one JSON request per line on stdin
@@ -573,6 +626,7 @@ def _win_worker_main(func_dir: Optional[str] = None) -> None:
     sys.argv is upstream's scoring command (_UPSTREAM_SCORER_ARGV), which the reference functions
     that read it see there. The protocol keeps its own copies of stdin/stdout; the process's fd 0
     and 1 point at /dev/null, so a reference function that reads or prints cannot disturb it."""
+    _add_site_packages()
     refused = _install_network_probe()
     sys.argv = list(_UPSTREAM_SCORER_ARGV)
     inp = os.fdopen(os.dup(0), "rb")
@@ -649,7 +703,7 @@ _GOLD_NEEDS_NETWORK = frozenset({"fa57c28a-e9d8-44fb-a358-a9404a557d5b"})
 #: gbench, whose tree is not in its sandbox.
 _WORKER_FUNCTIONS = ("_basic_func_list", "_func_file_map", "_load_func_module", "_listit",
                      "_calculate_ans", "_win_score", "_sandbox_facts", "_install_network_probe",
-                     "_win_worker_main")
+                     "_add_site_packages", "_win_worker_main")
 
 
 @functools.lru_cache(maxsize=1)
@@ -744,7 +798,7 @@ def _sandbox_argv(func_dir: str, hosts_fd: Optional[int] = None) -> List[str]:
         cmd += ["--ro-bind", path, path]
     cmd += ["--ro-bind", func_dir, func_dir, "--chdir", "/tmp"]
     program = _worker_source() + f"\n_win_worker_main({func_dir!r})\n"
-    return cmd + [sys.executable, "-I", "-c", program]
+    return cmd + [sys.executable, "-I", "-S", "-c", program]
 
 
 def _isolation_problem(facts: Any, func_dir: str) -> Optional[str]:

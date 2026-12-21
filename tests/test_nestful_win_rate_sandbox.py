@@ -189,6 +189,7 @@ def test_sandbox_argv_binds_only_the_interpreter_and_the_functions(tmp_path):
     allowed |= set(N._interpreter_dirs())
     assert set(b for b in binds if not b.startswith("/etc/ld.so")) <= allowed
     assert argv.index("--tmpfs") < argv.index(fd)                # functions bound after /tmp
+    assert argv[-5:-1] == [sys.executable, "-I", "-S", "-c"]
     env = {argv[i + 1]: argv[i + 2] for i, a in enumerate(argv) if a == "--setenv"}
     assert env == N._SANDBOX_ENV
 

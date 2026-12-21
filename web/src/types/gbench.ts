@@ -183,6 +183,7 @@ export interface GoldenTaskItem {
   version?: string | null;
   messages?: GoldenTaskMessage[];
   tools?: unknown[];
+  sends_tools?: boolean;
 }
 
 export interface GoldenGroupBreakdown {

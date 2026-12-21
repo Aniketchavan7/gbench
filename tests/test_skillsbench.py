@@ -264,3 +264,10 @@ def test_skillsbench_run_defaults_bfx_delivery_volume_and_makes_jobs_readable(mo
     assert reward == 1.0
     assert seen_env.get("BENCHFLOW_BFX_DELIVERY") == "volume"
     assert (os.stat(result_file).st_mode & 0o444) == 0o444
+
+
+def test_benchflow_model_id_prefixes_vllm_once():
+    assert S._benchflow_model_id("google/gemma-4-E2B-it") == "vllm/google/gemma-4-E2B-it"
+    assert S._benchflow_model_id("vllm/google/gemma-4-E2B-it") == "vllm/google/gemma-4-E2B-it"
+    assert S._benchflow_model_id("Qwen/Qwen2.5-7B-Instruct") == "vllm/Qwen/Qwen2.5-7B-Instruct"
+    assert S._benchflow_model_id("") == ""
