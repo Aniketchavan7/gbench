@@ -38,9 +38,9 @@ try:                                    # Windows byte-range advisory locking
 except ImportError:                     # pragma: no cover - POSIX
     msvcrt = None
 
-#: Byte offset locked by Windows msvcrt.locking (well past the ~60-byte holder note at byte 0 so
-#: _lock_holder_text can always read the holder note without hitting a mandatory-lock violation).
-_WIN_LOCK_OFFSET = 4096
+#: Byte offset locked by Windows msvcrt.locking (64 KiB, well past the 256-byte holder note at
+#: byte 0 and past default stdio read buffers so _lock_holder_text never hits a lock violation).
+_WIN_LOCK_OFFSET = 65536
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,8 @@ class _RunLock:
 def _lock_holder_text(path: Path) -> str:
     """Who holds `path` (what the holder wrote into it), for the message."""
     try:
-        with open(path, "rb") as fh:
+        # buffering=0: avoid Python's 8 KiB BufferedReader reading into Windows' locked byte range.
+        with open(path, "rb", buffering=0) as fh:
             text = fh.read(512).decode("utf-8", errors="replace").strip()
     except OSError:
         text = ""
