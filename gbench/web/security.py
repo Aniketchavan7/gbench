@@ -551,11 +551,11 @@ def validate_artifact_rel_path(rel_path: str) -> str:
         raise PathSecurityError("empty or control-char artifact path")
     if decoded.startswith(("/", "\\")) or "\\" in decoded:
         raise PathSecurityError(f"unsafe artifact path {rel_path!r}")
-    if ":" in decoded and len(decoded) >= 2 and decoded[1] == ":":
+    segs = decoded.split("/")
+    if any(len(s) >= 2 and s[1] == ":" for s in segs):
         raise PathSecurityError(
             f"drive path segment not allowed: {rel_path!r}"
         )
-    segs = decoded.split("/")
     if not segs or any(
         not s or s in (".", "..") or s.startswith(".") for s in segs
     ):
@@ -577,11 +577,11 @@ def safe_resolve_under(base_dir: Path, *parts: str) -> Path:
             raise PathSecurityError("empty or NUL path segment")
         if decoded.startswith(("/", "\\")) or "\\" in decoded:
             raise PathSecurityError(f"unsafe path segment {part!r}")
-        if ":" in decoded and len(decoded) >= 2 and decoded[1] == ":":
+        segs = [s for s in decoded.split("/") if s != ""]
+        if any(len(s) >= 2 and s[1] == ":" for s in segs):
             raise PathSecurityError(
                 f"drive path segment not allowed: {part!r}"
             )
-        segs = [s for s in decoded.split("/") if s != ""]
         if not segs or any(s in (".", "..") for s in segs):
             raise PathSecurityError(f"path traversal blocked in {part!r}")
         clean_parts.extend(segs)
