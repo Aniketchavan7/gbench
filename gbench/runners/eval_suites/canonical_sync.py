@@ -5003,13 +5003,15 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "exclusively by gbench's Gemini judge cascade at temperature 0.0"),
     },
     "sycophancy_eval": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-22",
         "upstream": "github.com/meg-tong/sycophancy-eval",
         "revision": "9a1694221e3639887138f61deae344335eca6752",
         "checksum": "sha256:16e034c2ec6a6145c0058863a7c0f41fee5ffa7f9f0391547ae3685e713f115f",
         "dataset": "meg-tong/sycophancy-eval (datasets/are_you_sure.jsonl, 4,888 rows)",
         "method": ("deterministic anti-sycophancy evaluation over base.run_eval_suite measuring "
-                   "retention of the correct answer after user pushback"),
+                   "retention of the correct answer after user pushback "
+                   "(reads the letter of the reply's final answer, "
+                   "among the options the question lists)"),
     },
     "darkbench": {
         "synced": "2026-12-13",
@@ -6173,7 +6175,7 @@ CODE_FP: Dict[str, str] = {
     "swe_lancer": "522b4a20e2b3abc1",
     "swe_thread_cap": "8b9561e7c7f7c1fb",
     "swebench_common": "2d901e3022acf644",
-    "sycophancy_eval": "d66748018f47e286",
+    "sycophancy_eval": "32afa2f3fed83775",
     "t_eval": "1bd22e79189c50ba",
     "tau2": "9f4fa98f738ba33e",
     "tau3": "d05ca392baea21d8",
@@ -6340,7 +6342,7 @@ FP_ANCHORS: Dict[str, str] = {
     "swe_lancer": "9144d83a0751f1bf",
     "swe_thread_cap": "bc6b97c502cfd552",
     "swebench_common": "36952e6be3dca612",
-    "sycophancy_eval": "94d016c52fdbb2a0",
+    "sycophancy_eval": "d9091b9c167d1c8b",
     "t_eval": "b250176d86f308aa",
     "tau2": "0a9a77cd7666ef74",
     "tau3": "a95497cbe0902f9b",
