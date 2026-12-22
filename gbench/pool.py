@@ -428,7 +428,7 @@ def _docker_run_argvs(pgid: int) -> List[List[str]]:
         return out
     for pid in pids:
         try:
-            if os.getpgid(pid) != pgid:
+            if not hasattr(os, "getpgid") or os.getpgid(pid) != pgid:
                 continue
             with open(f"/proc/{pid}/cmdline", "rb") as f:
                 argv = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
@@ -630,15 +630,18 @@ class _Signals:
         self._old: Dict[int, Any] = {}
 
     def _send(self, sig: int) -> None:
+        from .utils.proc_compat import terminate_process_group
+        sigkill = getattr(signal, "SIGKILL", None)
+        force = sigkill is not None and sig == sigkill
         for c in self._children():
             if c.proc.poll() is None:
-                try:
-                    os.killpg(c.proc.pid, sig)
-                except (OSError, ProcessLookupError):
+                if hasattr(os, "killpg"):
                     try:
-                        c.proc.send_signal(sig)
-                    except OSError:
+                        os.killpg(c.proc.pid, sig)
+                        continue
+                    except (OSError, ProcessLookupError):
                         pass
+                terminate_process_group(c.proc.pid, force=force, proc=c.proc)
 
     def _handler(self, signum, _frame) -> None:
         if self.stop is None:
@@ -651,7 +654,7 @@ class _Signals:
             self.killed = True
             logger.warning("[pool] second signal %d: killing every running suite's process "
                            "group", signum)
-            self._send(signal.SIGKILL)
+            self._send(getattr(signal, "SIGKILL", signal.SIGTERM))
 
     def __enter__(self) -> "_Signals":
         for sig in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", None)):
@@ -879,7 +882,7 @@ def run_pool(plan: Plan, base_argv: Any, root: Path, opts: PoolOptions, *,
                 if (c.term_sent is not None and not c.kill_sent
                         and now - c.term_sent >= KILL_GRACE_S):
                     c.kill_sent = True
-                    _signal_group(c, signal.SIGKILL)
+                    _signal_group(c, getattr(signal, "SIGKILL", signal.SIGTERM))
             stopping = (sig.stop is not None if install_signals else False) or deadline_hit
             while not stopping and pending and len(running) < opts.parallel:
                 s = next_suite(pending, [c.suite for c in running], plan)
@@ -1015,7 +1018,11 @@ def _start(suite: str, plan: Plan, base_argv: Sequence[str], root: Path, running
         env.update(child_env(suite, others))
     log_path = d / "gbench.log"
     log = open(log_path, "ab")
-    proc = spawn(argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env)
+    from .utils.proc_compat import new_process_group_kwargs
+    proc = spawn(
+        argv, stdout=log, stderr=subprocess.STDOUT,
+        env=env, **new_process_group_kwargs(),
+    )
     now = clock()
     logger.info("[pool] %s started (pid %s, %d running beside it): log %s", suite,
                 getattr(proc, "pid", "?"), len(others), log_path)
@@ -1028,13 +1035,16 @@ def _start(suite: str, plan: Plan, base_argv: Sequence[str], root: Path, running
 
 
 def _signal_group(c: Child, sig: int) -> None:
-    try:
-        os.killpg(c.proc.pid, sig)
-    except (OSError, ProcessLookupError, AttributeError, TypeError):
+    from .utils.proc_compat import terminate_process_group
+    if hasattr(os, "killpg"):
         try:
-            c.proc.send_signal(sig)
-        except (OSError, AttributeError):
+            os.killpg(c.proc.pid, sig)
+            return
+        except (OSError, ProcessLookupError, AttributeError, TypeError):
             pass
+    sigkill = getattr(signal, "SIGKILL", None)
+    force = sigkill is not None and sig == sigkill
+    terminate_process_group(getattr(c.proc, "pid", 0), force=force, proc=c.proc)
 
 
 def _stop_child(c: Child, why: str, now: float) -> None:

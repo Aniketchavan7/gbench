@@ -73,6 +73,10 @@ from gbench.runners.evals import (
 )
 from gbench.utils import calibrate as gbench_calibrate
 from gbench.utils.calibrate import PER_TASK_NETWORK_SUITES
+from gbench.utils.proc_compat import (
+    new_process_group_kwargs,
+    terminate_process_group,
+)
 from gbench.web.schemas import JobSpec
 from gbench.web.security import redact_log_line
 
@@ -783,9 +787,10 @@ def build_subprocess_env(
     if sys.prefix != sys.base_prefix:
         env["VIRTUAL_ENV"] = sys.prefix
         env.pop("PYTHONHOME", None)
-        venv_bin = Path(sys.prefix) / "bin"
-        if venv_bin.is_dir():
-            bin_dirs.append(str(venv_bin))
+        for sub in ("bin", "Scripts"):
+            venv_bin = Path(sys.prefix) / sub
+            if venv_bin.is_dir() and str(venv_bin) not in bin_dirs:
+                bin_dirs.append(str(venv_bin))
     exe_bin = Path(sys.executable).parent
     if exe_bin.is_dir() and str(exe_bin) not in bin_dirs:
         bin_dirs.append(str(exe_bin))
@@ -810,7 +815,7 @@ async def _run_cli_probe(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
         env=build_subprocess_env(),
-        start_new_session=True,
+        **new_process_group_kwargs(),
     )
     try:
         stdout_bytes, _ = await asyncio.wait_for(
@@ -818,10 +823,7 @@ async def _run_cli_probe(
         )
         timed_out = False
     except asyncio.TimeoutError:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        terminate_process_group(proc.pid, force=True, proc=proc)
         await proc.wait()
         stdout_bytes = b""
         timed_out = True

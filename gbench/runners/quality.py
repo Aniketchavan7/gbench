@@ -34,7 +34,10 @@ test. Failed relay, endpoint or container calls are harness errors: the scenario
 reported apart and not scored. See docs/quality.md.
 """
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: advisory flock is POSIX-only
+    fcntl = None  # type: ignore[assignment]
 import hashlib
 import hmac
 import http.client
@@ -786,9 +789,14 @@ class _RelayHandler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _dispatch
 
 
-class _UnixRelayServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
-    request_queue_size = 128
+if hasattr(socketserver, "UnixStreamServer"):
+    class _UnixRelayServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+        daemon_threads = True
+        request_queue_size = 128
+else:
+    class _UnixRelayServer:  # type: ignore[no-redef]
+        def __init__(self, *_args, **_kwargs):
+            raise RuntimeError("AF_UNIX relay server is unsupported on this platform")
 
 
 def _path_shape(path: str) -> str:
@@ -1526,12 +1534,14 @@ class FileLock:
 
     def __enter__(self):
         self.lock_file = open(self.lock_path, "w")
-        fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_EX)
+        if fcntl is not None:
+            fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_EX)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         if self.lock_file:
-            fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_UN)
+            if fcntl is not None:
+                fcntl.flock(self.lock_file.fileno(), fcntl.LOCK_UN)
             self.lock_file.close()
 
 

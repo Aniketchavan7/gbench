@@ -119,13 +119,8 @@ def _paths(key: str):
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    from .proc_compat import pid_alive
+    return pid_alive(pid)
 
 
 def _update_holders(path: str, add: Optional[dict] = None, remove_pid: Optional[int] = None) -> List[dict]:

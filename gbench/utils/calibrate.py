@@ -84,9 +84,37 @@ def _cpu_cores() -> int:
         return max(1, os.cpu_count() or 1)
 
 
+def _windows_ram_gb() -> Tuple[float, float]:
+    """(total_gb, available_gb) via GlobalMemoryStatusEx on Windows."""
+    import ctypes
+
+    class _MemoryStatusEx(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    kernel32 = getattr(ctypes, "windll", None)
+    if kernel32 is None:
+        return 0.0, 0.0
+    stat = _MemoryStatusEx()
+    stat.dwLength = ctypes.sizeof(_MemoryStatusEx)
+    if not kernel32.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+        return 0.0, 0.0
+    gib = 1024 ** 3
+    return stat.ullTotalPhys / gib, stat.ullAvailPhys / gib
+
+
 def _ram_gb() -> Tuple[float, float]:
-    """(total_gb, available_gb). Reads Linux /proc/meminfo; falls back to sysconf for total and
-    assumes ~80% available when MemAvailable is missing."""
+    """(total_gb, available_gb). Reads Linux /proc/meminfo; falls back to GlobalMemoryStatusEx on
+    Windows and os.sysconf on POSIX, assuming ~80% available when MemAvailable is missing."""
     total = avail = 0.0
     try:
         with open("/proc/meminfo", encoding="utf-8") as f:
@@ -97,7 +125,12 @@ def _ram_gb() -> Tuple[float, float]:
                     avail = int(line.split()[1]) / (1024 * 1024)
     except (OSError, ValueError, IndexError):
         pass
-    if total <= 0:
+    if total <= 0 and os.name == "nt":
+        try:
+            total, avail = _windows_ram_gb()
+        except (OSError, AttributeError, ValueError):
+            total = avail = 0.0
+    if total <= 0 and hasattr(os, "sysconf"):
         try:
             total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / (1024 ** 3)
         except (ValueError, OSError):

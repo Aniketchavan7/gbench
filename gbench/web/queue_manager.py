@@ -36,6 +36,11 @@ from gbench.core.config import (
     port_is_free,
 )
 from gbench.utils.calibrate import _docker_networks
+from gbench.utils.proc_compat import (
+    get_process_group,
+    new_process_group_kwargs,
+    terminate_process_group,
+)
 from gbench.web.cli_contract import (
     build_argv,
     build_subprocess_env,
@@ -763,25 +768,16 @@ class QueueManager:
         expected_ticks = job.get("proc_start_ticks")
         if proc is not None and proc.returncode is None:
             target_pgid = pgid or proc.pid
-            try:
-                os.killpg(target_pgid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            terminate_process_group(target_pgid, force=False, proc=proc)
             try:
                 await asyncio.wait_for(
                     proc.wait(), timeout=self._cancel_grace
                 )
             except asyncio.TimeoutError:
-                try:
-                    os.killpg(target_pgid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                terminate_process_group(target_pgid, force=True, proc=proc)
                 await proc.wait()
         elif pgid is not None and is_gbench_process_alive(pid, expected_ticks):
-            try:
-                os.killpg(int(pgid), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            terminate_process_group(int(pgid), force=False)
             loop = asyncio.get_running_loop()
             deadline = loop.time() + self._cancel_grace
             while loop.time() < deadline:
@@ -789,10 +785,7 @@ class QueueManager:
                     break
                 await asyncio.sleep(0.05)
             if is_gbench_process_alive(pid, expected_ticks):
-                try:
-                    os.killpg(int(pgid), signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                terminate_process_group(int(pgid), force=True)
                 kill_deadline = loop.time() + 1.0
                 while loop.time() < kill_deadline:
                     if not is_gbench_process_alive(pid, expected_ticks):
@@ -1226,15 +1219,12 @@ class QueueManager:
                     stdout=log_fh,
                     stderr=asyncio.subprocess.STDOUT,
                     env=env,
-                    start_new_session=True,
+                    **new_process_group_kwargs(),
                 )
             finally:
                 log_fh.close()
             self._procs[job_id] = proc
-            try:
-                pgid = os.getpgid(proc.pid)
-            except ProcessLookupError:
-                pgid = proc.pid
+            pgid = get_process_group(proc.pid)
             start_ticks = read_proc_start_ticks(proc.pid)
             self.db.update_pid(
                 job_id, proc.pid, pgid, proc_start_ticks=start_ticks
@@ -1342,10 +1332,7 @@ class QueueManager:
         finally:
             if proc is not None and proc.returncode is None:
                 target_pgid = pgid or proc.pid
-                try:
-                    os.killpg(target_pgid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                terminate_process_group(target_pgid, force=True, proc=proc)
                 try:
                     await proc.wait()
                 except Exception:  # noqa: BLE001

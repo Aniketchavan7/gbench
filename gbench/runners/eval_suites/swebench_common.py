@@ -1836,9 +1836,14 @@ class _ClientWatch:
             fd = self._conn.fileno()
             if fd < 0:                      # the connection was closed: the request is over
                 return False
-            poller = select.poll()
-            poller.register(fd, select.POLLIN | select.POLLERR | select.POLLHUP)
-            ready = poller.poll(int(self.POLL_S * 1000))
+            if hasattr(select, "poll"):
+                poller = select.poll()
+                poller.register(fd, select.POLLIN | select.POLLERR | select.POLLHUP)
+                ready = poller.poll(int(self.POLL_S * 1000))
+            else:
+                # Windows has no select.poll, and WinSock handles are not bounded by FD_SETSIZE.
+                rlist, _, xlist = select.select([fd], [], [fd], self.POLL_S)
+                ready = bool(rlist or xlist)
         except (OSError, ValueError):      # the connection was closed: the request is over
             return False
         if not ready:

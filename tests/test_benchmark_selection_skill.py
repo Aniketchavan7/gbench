@@ -238,11 +238,11 @@ def test_skill_warns_that_list_plugins_executes_files():
     assert "--list-plugins" not in safe_list
     warning = _list_plugins_paragraph()
     for claim in ("imports, and so executes", "recursively", "GBENCH_EVAL_PLUGINS_PATH",
-                  "skips only", "defaults to the current directory", "Never run it"):
+                  "skips only", "PATH is required", "Never run it"):
         assert claim in warning, f"--list-plugins warning lost: {claim!r}"
     _, parser = _option_strings()
     action = next(a for a in parser._actions if "--list-plugins" in a.option_strings)
-    assert action.const == ".", "--list-plugins no longer defaults to the working directory"
+    assert action.const is None, "--list-plugins should require an explicit PATH"
 
 
 @pytest.fixture
@@ -279,13 +279,17 @@ def _executed(marker):
     return sorted(marker.read_text(encoding="utf-8").split()) if marker.exists() else []
 
 
-def test_list_plugins_executes_files_under_the_current_directory(plugin_canaries, monkeypatch,
+def test_list_plugins_requires_path_and_executes_files_under_dot(plugin_canaries, monkeypatch,
                                                                   capsys):
-    """Backs the skill's warning: with no PATH, files under the working directory run."""
+    """Backs the skill's warning: PATH is required, and passing '.' executes files under cwd."""
     from gbench.cli import main
     root, marker = plugin_canaries
     monkeypatch.chdir(root)
-    assert main(["--list-plugins"]) == 0
+    with pytest.raises(SystemExit) as exc:
+        main(["--list-plugins"])
+    assert exc.value.code == 2
+    assert _executed(marker) == []
+    assert main(["--list-plugins", "."]) == 0
     assert _executed(marker) == ["deep_canary.py", "top_canary.py"]
 
 

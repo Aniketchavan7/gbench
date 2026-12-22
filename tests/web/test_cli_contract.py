@@ -472,14 +472,25 @@ def test_cli_probe_timeout_kills_process_group(monkeypatch):
     import signal
     import sys
 
-    killed: list[tuple[int, int]] = []
-    orig_killpg = os.killpg
+    from gbench.web import cli_contract as cc
 
-    def spy_killpg(pgid, sig):
-        killed.append((pgid, sig))
-        return orig_killpg(pgid, sig)
+    killed: list[tuple[int, object]] = []
+    if hasattr(os, "killpg"):
+        orig_killpg = os.killpg
 
-    monkeypatch.setattr(os, "killpg", spy_killpg)
+        def spy_killpg(pgid, sig):
+            killed.append((pgid, sig))
+            return orig_killpg(pgid, sig)
+
+        monkeypatch.setattr(os, "killpg", spy_killpg)
+    else:
+        orig_term = cc.terminate_process_group
+
+        def spy_term(pgid, *, force=False, proc=None):
+            killed.append((pgid, "force" if force else "graceful"))
+            return orig_term(pgid, force=force, proc=proc)
+
+        monkeypatch.setattr(cc, "terminate_process_group", spy_term)
 
     orig_exec = asyncio.create_subprocess_exec
 
@@ -500,7 +511,10 @@ def test_cli_probe_timeout_kills_process_group(monkeypatch):
     res = asyncio.run(_run_cli_probe([], "--dry-run", timeout_s=0.2))
     assert res["timed_out"] is True
     assert res["ok"] is False
-    assert any(sig == signal.SIGKILL for _, sig in killed)
+    if hasattr(os, "killpg"):
+        assert any(sig == signal.SIGKILL for _, sig in killed)
+    else:
+        assert any(sig == "force" for _, sig in killed)
 
 
 def test_validate_job_spec_catches_cli_contract_violations():

@@ -32,13 +32,13 @@ present, or the user says the plugins are trusted. Otherwise read the plugin
 files statically. If `gbench` is not installed, or may not match this checkout,
 read the sources instead and say so.
 
-`gbench --list-plugins [PATH]` is not a read-only listing either. It imports, and
+`gbench --list-plugins PATH` is not a read-only listing either. It imports, and
 so executes, the Python files under PATH, recursively, and under every
 `GBENCH_EVAL_PLUGINS_PATH` entry. It skips only files whose name starts with
 "_", "." or "test_", files named "dataset_utils.py", and files under a directory
-whose name starts with "." or "__". PATH defaults to the current directory
-(`discover_and_register_plugins` in `gbench/runners/eval_suites/loader.py`), so
-run from a checkout it executes the repository's own scripts. Never run it to
+whose name starts with "." or "__". PATH is required
+(`discover_and_register_plugins` in `gbench/runners/eval_suites/loader.py`), and
+passing "." from a checkout executes the repository's own scripts. Never run it to
 choose a suite: read the plugin files statically instead.
 
 `--dry-run` validates a full command as the real run would. It also loads

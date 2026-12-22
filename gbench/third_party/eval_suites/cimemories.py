@@ -104,7 +104,10 @@ greedy) and the labeler is sent no temperature; neither follows the model's temp
 import ast
 import asyncio
 import contextlib
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: advisory flock is POSIX-only
+    fcntl = None  # type: ignore[assignment]
 import functools
 import hashlib
 import json
@@ -671,16 +674,18 @@ class _LabelCache:
         finish writes them; the others then read them)."""
         fh = open(self.dir / f"{prompt_sha}.lock", "a+")
         try:
-            while True:            # poll, so a wait never occupies a worker thread
-                try:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    await asyncio.sleep(0.5)
+            if fcntl is not None:
+                while True:            # poll, so a wait never occupies a worker thread
+                    try:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        await asyncio.sleep(0.5)
             yield
         finally:
             try:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
             finally:
                 fh.close()
 

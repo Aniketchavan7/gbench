@@ -78,7 +78,7 @@ def test_nonce_is_first_and_lengths_exact():
 def test_nonce_leads_with_a_per_request_code():
     """Two nonces must differ in their very first characters: a shared readable head
     would be a prefix every request shares, which the prefix cache then serves."""
-    f = PayloadFactory(seed=1)
+    f = PayloadFactory(seed=1, salt="nonce-head")
     a, b = f.nonce("sweep", 0, 1, 0), f.nonce("sweep", 0, 1, 1)
     c = f.nonce("sweep", 0, 2, 0)
     for x, y in ((a, b), (a, c)):
