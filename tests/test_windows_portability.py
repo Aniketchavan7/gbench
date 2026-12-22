@@ -154,3 +154,18 @@ def test_log_manager_windows_msvcrt_lock_cycle(tmp_path, monkeypatch):
     assert lock2 is None and err2.startswith("in use by pid ")
     lock.release()
     assert log_manager.run_dir_in_use(run_dir) == ""
+
+
+def test_endpoint_key_loopback_fast_path_skips_dns(monkeypatch):
+    """Loopback URLs must resolve without calling getaddrinfo (avoids macOS .local mDNS stalls)."""
+    def _no_dns(*_args, **_kwargs):
+        raise AssertionError("socket.getaddrinfo must not be called for loopback URLs")
+
+    monkeypatch.setattr(endpoint_lock.socket, "getaddrinfo", _no_dns)
+    for url, expected in (
+        ("http://127.0.0.1:18000/v1", "local:18000"),
+        ("http://localhost:8000/v1", "local:8000"),
+        ("http://0.0.0.0:8080/v1", "local:8080"),
+        ("http://[::1]:9000/v1", "local:9000"),
+    ):
+        assert endpoint_lock.endpoint_key(url) == expected

@@ -32,6 +32,7 @@ perf pillar holds the server. Holders (pid, start time, argv) are recorded next 
 lock file. POSIX only (fcntl.flock); elsewhere the lock is a no-op that says so.
 """
 
+import functools
 import json
 import os
 import socket
@@ -51,23 +52,30 @@ class EndpointBusy(RuntimeError):
     """The server's lock is held in a conflicting mode by another gbench process."""
 
 
-def _local_addresses() -> set:
-    addrs = {"127.0.0.1", "::1", "0.0.0.0", "::", "localhost"}
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "0.0.0.0", "::", "localhost"})
+
+
+@functools.lru_cache(maxsize=1)
+def _local_addresses() -> frozenset:
+    addrs = set(_LOOPBACK_HOSTS)
     try:
         host = socket.gethostname()
         addrs.add(host)
-        for info in socket.getaddrinfo(host, None):
-            addrs.add(info[4][0])
+        addrs.add(host.lower())
+        # macOS mDNS resolution of *.local hostnames can block 30-75s when Bonjour is unavailable.
+        if not (sys.platform == "darwin" and host.lower().endswith(".local")):
+            for info in socket.getaddrinfo(host, None):
+                addrs.add(info[4][0])
     except OSError:
         pass
-    try:                                          # every interface address (Linux)
-        import fcntl                              # noqa: F401  (POSIX check)
-        import subprocess
-        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2)
-        addrs.update(out.stdout.split())
-    except Exception:                             # noqa: BLE001
-        pass
-    return addrs
+    if sys.platform.startswith("linux"):
+        try:                                          # every interface address (Linux)
+            import subprocess
+            out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2)
+            addrs.update(out.stdout.split())
+        except Exception:                             # noqa: BLE001
+            pass
+    return frozenset(addrs)
 
 
 def endpoint_key(url: str) -> str:
@@ -76,6 +84,8 @@ def endpoint_key(url: str) -> str:
     p = urlparse(url if "://" in url else "http://" + url)
     host = (p.hostname or "localhost").lower()
     port = p.port or (443 if p.scheme == "https" else 80)
+    if host in _LOOPBACK_HOSTS or host.startswith("127."):
+        return f"local:{port}"
     try:
         resolved = {info[4][0] for info in socket.getaddrinfo(host, None)}
     except OSError:
