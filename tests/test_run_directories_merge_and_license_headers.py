@@ -153,6 +153,7 @@ def test_a_second_log_manager_of_one_process_is_a_second_run(run_dir):
 def test_without_file_locks_no_run_directory_is_shared(run_dir, monkeypatch):
     from gbench.utils import log_manager
     monkeypatch.setattr(log_manager, "fcntl", None)
+    monkeypatch.setattr(log_manager, "msvcrt", None)
     lm = log_manager.LogManager(run_dir)
     assert lm.results_dir.parent == run_dir and lm.results_dir != run_dir
     assert lm.shared_dir_note.startswith("cannot lock")

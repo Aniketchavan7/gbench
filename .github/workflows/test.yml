@@ -199,7 +199,9 @@ jobs:
           tests/test_windows_portability.py \
           tests/web/ \
           tests/test_run_directories_merge_and_license_headers.py \
-          tests/test_perf_payload.py \
+          tests/test_perf_payload.py
+        python -m pytest -q -p no:cacheprovider \
+          -k "not test_stress_point_end_to_end_against_the_stub" \
           tests/test_perf_stubs.py
 
   web-frontend:

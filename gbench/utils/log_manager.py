@@ -143,11 +143,17 @@ def lock_run_dir(run_dir: Path) -> Tuple[Optional[_RunLock], str]:
     lock = _RunLock(run_dir, fd, win_locked=win_locked)
     try:
         os.lseek(fd, 0, os.SEEK_SET)
-        os.ftruncate(fd, 0)
         # the short host name only (the node, not its domain)
         host = socket.gethostname().split(".", 1)[0] or "an unnamed host"
-        os.write(fd, (f"pid {os.getpid()} on {host}, started "
-                      f"{datetime.now().isoformat(timespec='seconds')}\n").encode("utf-8"))
+        note = (f"pid {os.getpid()} on {host}, started "
+                f"{datetime.now().isoformat(timespec='seconds')}\n")
+        if win_locked:
+            # Windows forbids ftruncate(0) while byte _WIN_LOCK_OFFSET is locked;
+            # overwrite a fixed 256-byte header at offset 0 instead.
+            os.write(fd, (note.rstrip("\n").ljust(255) + "\n").encode("utf-8")[:256])
+        else:
+            os.ftruncate(fd, 0)
+            os.write(fd, note.encode("utf-8"))
     except OSError:
         pass                            # the lock holds; only the holder's note is missing
     return lock, ""
