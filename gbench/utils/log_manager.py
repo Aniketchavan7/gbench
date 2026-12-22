@@ -28,10 +28,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-try:                                    # POSIX; without it no run directory is shared (see below)
+try:                                    # POSIX; without it, fall back to msvcrt on Windows
     import fcntl
-except ImportError:                     # pragma: no cover - gbench runs on Linux
+except ImportError:                     # pragma: no cover - non-POSIX
     fcntl = None
+
+try:                                    # Windows byte-range advisory locking
+    import msvcrt
+except ImportError:                     # pragma: no cover - POSIX
+    msvcrt = None
+
+#: Byte offset locked by Windows msvcrt.locking (well past the ~60-byte holder note at byte 0 so
+#: _lock_holder_text can always read the holder note without hitting a mandatory-lock violation).
+_WIN_LOCK_OFFSET = 4096
 
 logger = logging.getLogger(__name__)
 
@@ -61,17 +70,30 @@ def create_unique_dir(parent: Path | str, name: str,
                        f"({attempts} names taken)")
 
 
+def _close_run_lock(fd: int, win_locked: bool = False) -> None:
+    if win_locked and msvcrt is not None:
+        try:
+            os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+    try:
+        os.close(fd)
+    except OSError:
+        pass
+
+
 class _RunLock:
-    """One run's exclusive flock on a run directory's RUN_LOCK_NAME file (a descriptor of its
+    """One run's exclusive lock on a run directory's RUN_LOCK_NAME file (a descriptor of its
     own: a second LogManager, in this process or another, is a second run and conflicts). The
     descriptor is closed (and the lock released) when the LogManager holding it is
     garbage-collected or released, or by the OS when the process ends, however it ends: a
     crashed run leaves no stale lock."""
 
-    def __init__(self, run_dir: Path, fd: int):
+    def __init__(self, run_dir: Path, fd: int, *, win_locked: bool = False):
         self.run_dir = run_dir
         self.fd = fd
-        self._finalizer = weakref.finalize(self, os.close, fd)
+        self._finalizer = weakref.finalize(self, _close_run_lock, fd, win_locked)
 
     def release(self) -> None:
         self._finalizer()
@@ -80,7 +102,8 @@ class _RunLock:
 def _lock_holder_text(path: Path) -> str:
     """Who holds `path` (what the holder wrote into it), for the message."""
     try:
-        text = path.read_text(encoding="utf-8", errors="replace").strip()
+        with open(path, "rb") as fh:
+            text = fh.read(512).decode("utf-8", errors="replace").strip()
     except OSError:
         text = ""
     return text or "a run that did not record itself"
@@ -92,23 +115,34 @@ def lock_run_dir(run_dir: Path) -> Tuple[Optional[_RunLock], str]:
     run holds it (another LogManager, of this process or any other), and (None, "cannot lock:
     <why>") when the filesystem cannot lock files (no one can then tell whether a run is still
     writing there)."""
-    if fcntl is None:
-        return None, "cannot lock: this platform has no fcntl.flock"
+    if fcntl is None and msvcrt is None:
+        return None, "cannot lock: this platform has no file locking backend"
     path = run_dir / RUN_LOCK_NAME
     try:
         fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o644)
     except OSError as e:
         return None, f"cannot lock: {path} cannot be opened ({e})"
+    win_locked = False
+    if fcntl is not None:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None, f"in use by {_lock_holder_text(path)}"
+        except OSError as e:
+            os.close(fd)
+            return None, f"cannot lock: {path} ({e})"
+    else:
+        try:
+            os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            win_locked = True
+        except OSError:
+            os.close(fd)
+            return None, f"in use by {_lock_holder_text(path)}"
+    lock = _RunLock(run_dir, fd, win_locked=win_locked)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        return None, f"in use by {_lock_holder_text(path)}"
-    except OSError as e:
-        os.close(fd)
-        return None, f"cannot lock: {path} ({e})"
-    lock = _RunLock(run_dir, fd)
-    try:
+        os.lseek(fd, 0, os.SEEK_SET)
         os.ftruncate(fd, 0)
         # the short host name only (the node, not its domain)
         host = socket.gethostname().split(".", 1)[0] or "an unnamed host"
@@ -124,23 +158,41 @@ def run_dir_in_use(run_dir: Path) -> str:
     or "" when it could. Creates nothing (for a dry run): a directory without a lock file was
     never locked, and a lock file that cannot be probed read-only (some network filesystems)
     reads as free."""
-    if fcntl is None:
-        return "cannot lock: this platform has no fcntl.flock"
+    if fcntl is None and msvcrt is None:
+        return "cannot lock: this platform has no file locking backend"
     path = run_dir / RUN_LOCK_NAME
     if not path.is_file():
         return ""
+    if fcntl is not None:
+        try:
+            fd = os.open(str(path), os.O_RDONLY)
+        except OSError:
+            return ""
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            return ""
+        except BlockingIOError:
+            return f"in use by {_lock_holder_text(path)}"
+        except OSError:
+            return ""
+        finally:
+            os.close(fd)
     try:
-        fd = os.open(str(path), os.O_RDONLY)
+        fd = os.open(str(path), os.O_RDWR)
     except OSError:
         return ""
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        try:
+            os.lseek(fd, _WIN_LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
         return ""
-    except BlockingIOError:
+    except OSError:
         return f"in use by {_lock_holder_text(path)}"
-    except OSError:
-        return ""
     finally:
         os.close(fd)
 

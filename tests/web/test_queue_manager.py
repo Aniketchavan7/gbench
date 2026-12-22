@@ -356,7 +356,11 @@ def test_crash_recovery_detects_dead_and_recycled_pids(tmp_path):
         # Mark both as running with orphaned leases
         db.mark_running(j_dead["id"], pid=99999999, pgid=99999999)
         db.acquire_lease(j_dead["id"], ["GPU-111"], 8000, 0)
-        db.mark_running(j_recycled["id"], pid=os.getpid(), pgid=os.getpgrp())
+        from gbench.utils.proc_compat import get_process_group
+
+        db.mark_running(
+            j_recycled["id"], pid=os.getpid(), pgid=get_process_group(os.getpid())
+        )
         db.acquire_lease(j_recycled["id"], ["GPU-222"], 8001, 0)
 
         # Fake /proc reader: current PID is python/pytest, not gbench.cli
@@ -444,12 +448,9 @@ def test_long_stdout_line_and_pre_spawn_cancel_and_finally_kill(tmp_path):
             except asyncio.CancelledError:
                 pass
             assert db.list_leases() == []
-            try:
-                os.kill(child_pid, 0)
-                still_alive = True
-            except OSError:
-                still_alive = False
-            assert still_alive is False
+            from gbench.utils.proc_compat import pid_alive
+
+            assert pid_alive(child_pid) is False
         finally:
             await qm.stop()
             db.close()

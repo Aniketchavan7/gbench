@@ -420,6 +420,7 @@ def test_first_signal_sends_sigterm_to_each_child_group_and_the_second_kills(tmp
     assert procs[1].wait(timeout=10) == -signal.SIGKILL
 
 
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="reads Linux /proc/<pid>/cmdline")
 def test_docker_run_names_are_read_from_the_child_process_group(tmp_path):
     import subprocess
     import sys

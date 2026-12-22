@@ -152,15 +152,15 @@ jobs:
     - name: Install gbench with evals and web extras on Apple Silicon
       run: |
         python -m pip install --upgrade pip
-        python -m pip install -e ".[evals,web]" pytest-asyncio pytest-xdist transformers
+        python -m pip install -e ".[evals,web]" pytest-asyncio transformers
 
     - name: Check the installed set is consistent
       run: python -m pip check
 
-    - name: Run macOS client-orchestration, merge, perf, web, and sandbox tests
+    - name: Run macOS client-orchestration, merge, perf, web, and Seatbelt sandbox tests
       run: |
         set -euo pipefail
-        python -m pytest -n auto --dist worksteal -q -p no:cacheprovider \
+        python -m pytest -q -p no:cacheprovider \
           tests/web/ \
           tests/test_windows_portability.py \
           tests/test_run_directories_merge_and_license_headers.py \
@@ -169,6 +169,7 @@ jobs:
           tests/test_suite_pool.py \
           tests/test_cli_config_and_base_interfaces.py \
           tests/test_sandbox_credentials.py
+        GBENCH_SANDBOX=seatbelt python -m pytest -q -rs -p no:cacheprovider tests/test_sandbox_seatbelt.py
 
   pytest-windows:
     runs-on: windows-latest
@@ -185,7 +186,7 @@ jobs:
     - name: Install gbench Client Orchestration extras on Windows
       run: |
         python -m pip install --upgrade pip
-        python -m pip install -e ".[web]" pytest pytest-asyncio transformers
+        python -m pip install -e ".[web]" pytest pytest-asyncio scipy transformers
 
     - name: Check the installed set is consistent
       run: python -m pip check

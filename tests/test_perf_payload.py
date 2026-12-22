@@ -46,11 +46,16 @@ TOK = _CharTok()
 
 
 def test_stable_seed_is_the_same_in_another_interpreter():
+    import os
     here = stable_u32(83, "tok", "sweep", 0, 1, 2)
     code = ("from gbench.runners.perf_payload import stable_u32;"
             "print(stable_u32(83, 'tok', 'sweep', 0, 1, 2))")
+    env = {"PYTHONHASHSEED": "12345", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    for win_key in ("SYSTEMROOT", "WINDIR", "COMSPEC"):
+        if win_key in os.environ:
+            env[win_key] = os.environ[win_key]
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                         env={"PYTHONHASHSEED": "12345", "PATH": "/usr/bin:/bin"},
+                         env=env,
                          cwd=str(__import__("pathlib").Path(__file__).resolve().parents[1]))
     assert out.returncode == 0, out.stderr
     assert int(out.stdout.strip()) == here

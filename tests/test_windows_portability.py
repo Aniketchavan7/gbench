@@ -121,3 +121,36 @@ def test_windows_imports_and_web_app_bootstrap(tmp_path):
         )
         assert hw.status_code == 200
         assert "hardware" in hw.json()
+
+
+def test_log_manager_windows_msvcrt_lock_cycle(tmp_path, monkeypatch):
+    """Simulated Windows msvcrt byte-range lock takes, detects contention, and releases."""
+    from types import SimpleNamespace
+
+    from gbench.utils import log_manager
+
+    held: set[str] = set()
+
+    def _fake_locking(fd, mode, nbytes):
+        assert nbytes == 1
+        key = str((tmp_path / "run" / log_manager.RUN_LOCK_NAME).resolve())
+        if mode == 2:  # LK_NBLCK
+            if key in held:
+                raise PermissionError("locked")
+            held.add(key)
+        elif mode == 0:  # LK_UNLCK
+            held.discard(key)
+
+    fake_msvcrt = SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=_fake_locking)
+    monkeypatch.setattr(log_manager, "fcntl", None)
+    monkeypatch.setattr(log_manager, "msvcrt", fake_msvcrt)
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    lock, err = log_manager.lock_run_dir(run_dir)
+    assert lock is not None and err == ""
+    assert log_manager.run_dir_in_use(run_dir).startswith("in use by pid ")
+    lock2, err2 = log_manager.lock_run_dir(run_dir)
+    assert lock2 is None and err2.startswith("in use by pid ")
+    lock.release()
+    assert log_manager.run_dir_in_use(run_dir) == ""
