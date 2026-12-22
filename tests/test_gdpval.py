@@ -94,6 +94,76 @@ def test_reference_render_of_an_image_only_reference_is_excluded():
     assert text is None and "image" in note.lower()
 
 
+_OOXML = "http://schemas.openxmlformats.org"
+_DIAGRAM_TYPE = "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml"
+_DIAGRAM = (f'<d:dataModel xmlns:d="{_OOXML}/drawingml/2006/diagram" '
+            f'xmlns:a="{_OOXML}/drawingml/2006/main"><d:ptLst>'
+            '<d:pt><d:t><a:p><a:r><a:t>Step </a:t></a:r><a:r><a:t>one</a:t></a:r></a:p></d:t></d:pt>'
+            '<d:pt><d:t><a:p/></d:t></d:pt></d:ptLst></d:dataModel>').encode()
+
+
+def _diagram_graphic(rel_id):
+    return (f'<a:graphic xmlns:a="{_OOXML}/drawingml/2006/main"><a:graphicData '
+            f'uri="{_OOXML}/drawingml/2006/diagram"><d:relIds '
+            f'xmlns:d="{_OOXML}/drawingml/2006/diagram" '
+            f'xmlns:r="{_OOXML}/officeDocument/2006/relationships" r:dm="{rel_id}"/>'
+            '</a:graphicData></a:graphic>')
+
+
+def test_a_slide_renders_its_tables_groups_and_smartart(tmp_path):
+    """None of the three has `.text`. One expert deck of the pinned dataset keeps all its numbers
+    in tables, so the judge compared the model's answer with four slide titles."""
+    pptx = pytest.importorskip("pptx")
+    from pptx.opc.package import Part
+    from pptx.opc.packuri import PackURI
+    from pptx.oxml import parse_xml
+    deck = pptx.Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "Fees"
+    table = slide.shapes.add_table(2, 2, 0, 0, 100, 100).table
+    for row, texts in enumerate([("Fee", "Rate"), ("Rider", "0.9%")]):
+        for col, text in enumerate(texts):
+            table.cell(row, col).text = text
+    group = slide.shapes.add_group_shape().shapes.add_group_shape()
+    group.shapes.add_textbox(0, 0, 100, 100).text_frame.text = "In a nested group"
+    rel_id = slide.part.relate_to(
+        Part(PackURI("/ppt/diagrams/data1.xml"), _DIAGRAM_TYPE, deck.part.package, _DIAGRAM),
+        f"{_OOXML}/officeDocument/2006/relationships/diagramData")
+    slide.shapes._spTree.append(parse_xml(
+        f'<p:graphicFrame xmlns:p="{_OOXML}/presentationml/2006/main"><p:nvGraphicFramePr>'
+        '<p:cNvPr id="99" name="Diagram"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>'
+        f'<p:xfrm/>{_diagram_graphic(rel_id)}</p:graphicFrame>'))
+    deck.save(tmp_path / "deck.pptx")
+    text, note = G.render_local_file(str(tmp_path / "deck.pptx"), "deck.pptx")
+    assert note is None
+    assert text == "### slide 1\nFees\nFee | Rate\nRider | 0.9%\nIn a nested group\nStep one"
+
+
+def test_a_word_file_renders_its_text_boxes_once_and_its_smartart(tmp_path):
+    """A flowchart drawn with text boxes is a real expert deliverable, and `paragraphs` has none of
+    them. Word stores each box twice: the second copy is for versions that cannot read the first."""
+    docx = pytest.importorskip("docx")
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+    from docx.oxml import parse_xml
+    doc = docx.Document()
+    run = doc.add_paragraph("Roadmap").add_run()._r
+    w = f"{_OOXML}/wordprocessingml/2006/main"
+    box = ("<w:txbxContent><w:p><w:r><w:t>Call the patient</w:t></w:r></w:p></w:txbxContent>")
+    run.append(parse_xml(
+        f'<mc:AlternateContent xmlns:mc="{_OOXML}/markup-compatibility/2006" xmlns:w="{w}">'
+        f'<mc:Choice Requires="wps"><w:drawing>{box}</w:drawing></mc:Choice>'
+        f'<mc:Fallback><w:pict>{box}</w:pict></mc:Fallback></mc:AlternateContent>'))
+    rel_id = doc.part.relate_to(
+        Part(PackURI("/word/diagrams/data1.xml"), _DIAGRAM_TYPE, _DIAGRAM, doc.part.package),
+        f"{_OOXML}/officeDocument/2006/relationships/diagramData")
+    run.append(parse_xml(f'<w:drawing xmlns:w="{w}">{_diagram_graphic(rel_id)}</w:drawing>'))
+    doc.save(tmp_path / "roadmap.docx")
+    text, note = G.render_local_file(str(tmp_path / "roadmap.docx"), "roadmap.docx")
+    assert note is None
+    assert text == "Roadmap\nCall the patient\nStep one"
+
+
 # --------------------------------------------------------------------------- #
 # the loader
 # --------------------------------------------------------------------------- #

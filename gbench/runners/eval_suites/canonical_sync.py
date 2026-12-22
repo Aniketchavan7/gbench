@@ -4193,7 +4193,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
     # Cross-pillar: economic knowledge work + sandboxed terminal.
     "gdpval": {
         "upstream": "openai/gdpval",
-        "synced": "2026-10-11",
+        "synced": "2026-12-22",
         "revision": "11e7900cdcac61bc4daf59e65feb238acda98fbf",
         "dataset": ("openai/gdpval@11e7900cdcac61bc4daf59e65feb238acda98fbf (train + "
                     "reference_files + deliverable_files)"),
@@ -4211,7 +4211,8 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "effective_n = distinct tasks scored; gbench pairwise prompt (OpenAI autograder"
                    " not public); .zip files rendered member by member (text/code, documents via "
                    "the same converters, input images and audio as parts; archives without a "
-                   "central directory read from local headers); audio inputs sent as input_audio "
+                   "central directory read from local headers); .docx and .pptx tables, SmartArt, "
+                   "text boxes and grouped shapes rendered as text; audio inputs sent as input_audio "
                    "parts; a missing converter package or failed download is infra_required; "
                    "NO_REFERENCE for 39 tasks (35 no deliverable, 4 no text rendering); input PDFs"
                    " without a text layer sent as page images; the rendered reference carries no "
@@ -5403,8 +5404,6 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'additive helper container_resource_args (DEFAULT_CONTAINER_NOFILE, DEFAULT_CONTAINER_SHM_SIZE) for --init / --ulimit nofile / --shm-size flags; no metadata-probe, request or score changes'},
     'fleurs_asr': {"code_fp": '6e48bba50268e1e8',
         "reason": 'result schema metadata only: populate explicit leaderboard_comparable (False when limited, sharded, subset, or non-success) and reason; no prompt or scoring changes'},
-    'gdpval': {"code_fp": 'e6c5db984a92d41c',
-        "reason": 'result schema metadata only: populate metric field on returned result dict; no prompt, task, or scoring changes'},
     'gemini_relay': {"code_fp": '6b4618a84c2485bf',
         "reason": 'additive native_base_url property (origin + /v1beta) for LiteLLM GEMINI_API_BASE wiring; no relay routing, security allowlist, or score changes'},
     'ifeval': {"code_fp": '36baabf70a59be06',
@@ -6089,7 +6088,7 @@ CODE_FP: Dict[str, str] = {
     "frames": "20dcffbd0d6f74ea",
     "gaia": "0aaf177a759f7d84",
     "gaia2": "37072783f181fcc3",
-    "gdpval": "e6c5db984a92d41c",
+    "gdpval": "801ef2e444d1b168",
     "gemini_budget": "19b005ca590fa821",
     "gemini_relay": "6b4618a84c2485bf",
     "gorilla_apibench": "19da6709cca43087",
@@ -6256,7 +6255,7 @@ FP_ANCHORS: Dict[str, str] = {
     "frames": "8e55a2d508e70957",
     "gaia": "9d50d45cea029a04",
     "gaia2": "368a19c4d7a86102",
-    "gdpval": "5feba355102c6721",
+    "gdpval": "e0232b4545445fb9",
     "gemini_budget": "6ba2582d8ad0ba69",
     "gemini_relay": "8ea8ee6755e2694f",
     "gorilla_apibench": "5c37682fdb357908",

@@ -369,7 +369,8 @@ rendered as text (a notebook as its cell sources and text outputs).
 
 1. **Input ingestion** (the 125 file-input tasks). The loader resolves each `reference_files`
    path and converts it: pdf -> text (PyMuPDF), or page images when it has no text layer;
-   xlsx -> CSV (pandas + openpyxl); docx -> text (python-docx); pptx -> text (python-pptx);
+   xlsx -> CSV (pandas + openpyxl); docx -> text (python-docx), with its tables, text boxes and
+   SmartArt; pptx -> text (python-pptx), with its tables, SmartArt and grouped shapes;
    png/jpg/webp -> an image part; wav/mp3 -> an `input_audio` part; zip -> its text members as
    text, its images as image parts and its audio as `input_audio` parts. An unrenderable input
    attaches an explicit note so the task does not read as a model failure.

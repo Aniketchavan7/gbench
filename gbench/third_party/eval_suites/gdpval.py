@@ -99,7 +99,8 @@ import struct
 import tempfile
 import zipfile
 import zlib
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from xml.etree import ElementTree
 
 from .base import (OfficialSampling, apply_shard, finalize_shard_fields, gemini_required_skip,
                    judge_cascade, judge_generate_cascade, run_eval_suite, strip_thinking_tags)
@@ -437,6 +438,32 @@ def _media_part(member: str, content: bytes) -> Dict[str, Any]:
     return {"type": "image_url", "image_url": {"url": f"data:{_guess_mime(member)};base64,{b64}"}}
 
 
+def _smartart_text(data_xml: bytes) -> str:
+    """The lines of a SmartArt diagram, from the data part that a slide or document points to."""
+    a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    lines = ("".join(t.text or "" for t in p.iter(a + "t"))
+             for p in ElementTree.fromstring(data_xml).iter(a + "p"))
+    return "\n".join(line for line in lines if line.strip())
+
+
+def _slide_texts(shapes: Iterable[Any]) -> Iterator[str]:
+    """The text of each shape on a slide, in order.
+
+    A table, a SmartArt diagram and a group have no `.text` of their own. Skipping them can leave
+    the judge an expert slide with nothing but its title.
+    """
+    for sh in shapes:
+        if hasattr(sh, "shapes"):                                   # a group
+            yield from _slide_texts(sh.shapes)
+        elif getattr(sh, "has_table", False):
+            yield "\n".join(" | ".join(c.text for c in row.cells) for row in sh.table.rows)
+        elif getattr(sh, "text", ""):
+            yield sh.text
+        else:
+            for rel_id in sh._element.xpath(".//*[local-name()='relIds']/@r:dm"):
+                yield _smartart_text(sh.part.related_part(rel_id).blob)
+
+
 def render_local_file(local: str, name: str) -> Tuple[Optional[str], Optional[str]]:
     """Convert an already-materialised file to text. Returns (text, note).
 
@@ -485,6 +512,14 @@ def render_local_file(local: str, name: str) -> Tuple[Optional[str], Optional[st
                 for t in d.tables:
                     parts.append("\n".join(" | ".join(c.text for c in row.cells)
                                            for row in t.rows))
+                # d.paragraphs leaves out text boxes and SmartArt. Word stores a second copy of
+                # each text box for old versions (mc:Fallback); that copy is skipped.
+                body = d.element.body
+                parts += [p.text for p in body.xpath(
+                    ".//w:txbxContent//w:p[not(ancestor::*[local-name()='Fallback'])]")
+                    if p.text.strip()]
+                parts += [_smartart_text(d.part.related_parts[rel_id].blob)
+                          for rel_id in body.xpath(".//*[local-name()='relIds']/@r:dm")]
                 text = "\n".join(parts)
             except Exception:
                 # python-docx raises XMLSyntaxError on some real-but-nonstandard docx
@@ -502,8 +537,7 @@ def render_local_file(local: str, name: str) -> Tuple[Optional[str], Optional[st
             pr = Presentation(local)
             slides = []
             for i, s in enumerate(pr.slides, 1):
-                txt = "\n".join(sh.text for sh in s.shapes if hasattr(sh, "text") and sh.text)
-                slides.append(f"### slide {i}\n{txt}")
+                slides.append(f"### slide {i}\n" + "\n".join(_slide_texts(s.shapes)))
             text = "\n".join(slides)
         elif ext == "ipynb":
             text = _render_ipynb(local)
