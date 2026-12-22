@@ -45,6 +45,7 @@ type PartialPartKind =
   | 'serving'
   | 'throughput'
   | 'stress'
+  | 'specdec'
   | 'eval'
   | 'golden'
   | 'quality';
@@ -142,6 +143,7 @@ function classifyPartialRecord(rec: SummaryRecord): PartialPartKind | null {
   if (SERVING_PART_TYPES.has(bt)) return 'serving';
   if (THROUGHPUT_PART_TYPES.has(bt)) return 'throughput';
   if (STRESS_PART_TYPES.has(bt)) return 'stress';
+  if (bt === 'specdec') return 'specdec';
   if (bt === 'eval' || (typeof rec.eval_name === 'string' && rec.eval_name.trim().length > 0)) {
     return 'eval';
   }
@@ -183,6 +185,83 @@ function classifyPartialRecord(rec: SummaryRecord): PartialPartKind | null {
   }
   if (rec.accuracy !== undefined) return 'eval';
   return null;
+}
+
+// Model plus full configuration: the same record can sit in results and in summary.failures.
+function specdecIdentity(rec: SummaryRecord): string {
+  return JSON.stringify([
+    rec.model_name ?? rec.model_short ?? rec.model,
+    rec.format,
+    rec.specdec_config,
+  ]);
+}
+
+function SpecDecPartCard({ rec }: { rec: SummaryRecord }) {
+  const cfg = rec.specdec_config;
+  const status = String(rec.status ?? '').toLowerCase();
+  // A failed Golden verification keeps valid metrics, so failure never hides them.
+  const failed =
+    rec.failed === true || ['error', 'failed', 'timeout', 'skipped'].includes(status);
+  const reason = rec.error || rec.skip_reason || rec.status_reason;
+  const withheld = rec.accuracy_withheld_reason;
+  const points = rec.runs?.length
+    ? rec.runs
+    : rec.overall || cfg
+      ? [
+          {
+            draft_length: cfg?.draft_length,
+            concurrency: cfg?.concurrency,
+            overall: rec.overall,
+            speedup: rec.speedup,
+          },
+        ]
+      : [];
+  const metric = (value: unknown, decimals: number, unit = '') => {
+    const text = formatMetric(typeof value === 'number' ? value : null, decimals);
+    if (text !== '—') return `${text}${unit}`;
+    return withheld ? 'withheld' : text;
+  };
+
+  return (
+    <div className="panel-elevated rounded-md px-2.5 py-2 space-y-1 text-[11px] font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-[var(--ink-primary)] break-all">
+          SpecDec · {cfg ? (cfg.algorithm ?? 'baseline') : '—'} ·{' '}
+          {rec.model_short ?? rec.model_name ?? rec.model ?? '—'}
+        </span>
+        {failed && (
+          <span className="px-1.5 py-0.5 rounded text-[10px] bg-[var(--rose-soft)] text-[var(--rose)]">
+            {status === 'skipped' ? 'skipped' : 'failed'}
+          </span>
+        )}
+      </div>
+      {points.map((point, idx) => (
+        <div
+          key={idx}
+          className="flex flex-wrap justify-between gap-x-3 tabular-nums text-[var(--ink-secondary)]"
+        >
+          <span>
+            draft_len={point.draft_length ?? '—'} · concurrency={point.concurrency ?? '—'}
+          </span>
+          <span className="flex flex-wrap gap-x-3">
+            <span className="font-semibold text-[var(--ink-primary)]">
+              {metric(point.overall?.output_tok_s, 1, ' tok/s')}
+            </span>
+            <span>speedup {metric(point.speedup?.output_tok_s_speedup, 2, 'x')}</span>
+            <span>tau {metric(point.overall?.mean_acceptance_length, 2)}</span>
+          </span>
+        </div>
+      ))}
+      {(failed || reason) && (
+        <div className="text-[var(--rose)] break-words">
+          {reason || 'No error message recorded'}
+        </div>
+      )}
+      {withheld && (
+        <div className="text-[var(--ink-secondary)] break-words">Withheld: {withheld}</div>
+      )}
+    </div>
+  );
 }
 
 function MilestoneIcon({ level }: { level: TelemetryLevel }) {
@@ -339,12 +418,21 @@ export function LogViewer({ job, onOpenRun }: LogViewerProps) {
     const summaryFailures = Array.isArray(partialDetail.summary?.failures)
       ? partialDetail.summary.failures
       : [];
+    // A SpecDec pillar that raised writes no result file; only summary.failures has it.
     const raw =
-      results.length > 0 ? results : [...summaryModels, ...summaryFailures];
+      results.length > 0
+        ? [...results, ...summaryFailures.filter((r) => r.benchmark_type === 'specdec')]
+        : [...summaryModels, ...summaryFailures];
+    const seenSpecdec = new Set<string>();
     return raw
       .map((rec, idx) => {
         const kind = classifyPartialRecord(rec);
         if (!kind) return null;
+        if (kind === 'specdec') {
+          const identity = specdecIdentity(rec);
+          if (seenSpecdec.has(identity)) return null;
+          seenSpecdec.add(identity);
+        }
         const idHint =
           rec.eval_name ??
           rec.campaign ??
@@ -1090,6 +1178,10 @@ export function LogViewer({ job, onOpenRun }: LogViewerProps) {
                             </span>
                           </div>
                         );
+                      }
+
+                      if (kind === 'specdec') {
+                        return <SpecDecPartCard key={key} rec={rec} />;
                       }
 
                       if (kind === 'golden') {

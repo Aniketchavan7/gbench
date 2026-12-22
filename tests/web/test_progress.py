@@ -18,6 +18,7 @@
 import json
 import sys
 
+import pytest
 from fastapi.testclient import TestClient
 
 from gbench.core.config import GpuInfo
@@ -499,3 +500,67 @@ def test_api_jobs_returns_progress_for_queued_and_finished_jobs(tmp_path):
             "phase": None,
             "unit": "configs",
         }
+
+
+def _specdec_tracker(run_dir, models=("org/model-a", "org/model-b")):
+    spec = JobSpec(mode="specdec", models=list(models), num_gpus=1)
+    tracker = ProgressTracker(spec)
+    tracker.set_run_dir(run_dir)
+    return tracker
+
+
+def _write_artifact(run_dir, text):
+    path = run_dir / "specdec_org_model-a.json"
+    path.write_text(text, encoding="utf-8")
+
+
+def test_specdec_counts_models_and_recovers_from_artifacts(tmp_path):
+    tracker = _specdec_tracker(tmp_path)
+    (tmp_path / "summary.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "eval_mmlu_model-a.json").write_text("{}", encoding="utf-8")
+    snap = tracker.snapshot()
+    assert (snap.completed, snap.total, snap.unit) == (0, 2, "models")
+
+    for line, phase in [
+        ("Running Speculative Decoding / MTP benchmark...", "running specdec"),
+        (
+            "Auto-detected speculative decoding algorithm 'eagle3'",
+            "detected eagle3",
+        ),
+        ("Launching managed vLLM server for specdec", "starting vLLM server"),
+        ("specdec for org/model-a failed: OOM", "starting vLLM server"),
+    ]:
+        tracker.feed_line(line)
+        assert tracker.snapshot().phase == phase
+    assert tracker.snapshot().completed == 0
+
+    # A finished artifact counts even if its log line was never seen.
+    _write_artifact(tmp_path, json.dumps({"benchmark_type": "specdec"}))
+    assert _specdec_tracker(tmp_path).snapshot().completed == 1
+
+    for _ in range(5):
+        tracker.feed_line("Saved specdec results to /tmp/specdec_x.json")
+    snap = tracker.snapshot()
+    assert snap.completed <= snap.total
+
+    remote = JobSpec(
+        mode="specdec",
+        models=[],
+        remote_endpoint="http://127.0.0.1:8000/v1",
+        tokenizer="org/model-a",
+    )
+    assert ProgressTracker(remote).snapshot().total == 1
+
+
+@pytest.mark.xfail(strict=True, reason="repeated save lines count twice")
+def test_specdec_repeated_save_line_counts_once(tmp_path):
+    tracker = _specdec_tracker(tmp_path)
+    for _ in range(2):
+        tracker.feed_line("Saved specdec results to /tmp/specdec_x.json")
+    assert tracker.snapshot().completed == 1
+
+
+@pytest.mark.xfail(strict=True, reason="unreadable specdec_*.json counts")
+def test_specdec_unreadable_artifact_is_not_counted(tmp_path):
+    _write_artifact(tmp_path, "{bad")
+    assert _specdec_tracker(tmp_path).snapshot().completed == 0

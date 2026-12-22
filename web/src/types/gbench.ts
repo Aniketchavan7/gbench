@@ -376,7 +376,41 @@ export interface RunSummary {
   [key: string]: unknown;
 }
 
+export type SpecDecOverall = {
+  output_tok_s?: number | null;
+  mean_acceptance_length?: number | null;
+  [key: string]: unknown;
+};
+
+export type SpecDecSpeedup = {
+  output_tok_s_speedup?: number | null;
+  [key: string]: unknown;
+};
+
+export type SpecDecSweepPoint = {
+  draft_length?: number | null;
+  concurrency?: number | null;
+  overall?: SpecDecOverall | null;
+  speedup?: SpecDecSpeedup | null;
+  [key: string]: unknown;
+};
+
 export interface SummaryRecord {
+  // Speculative Decoding / MTP (benchmark_type "specdec")
+  specdec_config?: {
+    algorithm?: string | null;
+    draft_model?: string | null;
+    draft_length?: number | null;
+    draft_lengths?: number[] | null;
+    concurrency?: number | null;
+    concurrencies?: number[] | null;
+    dataset?: string | null;
+    speed_split?: string | null;
+    [key: string]: unknown;
+  } | null;
+  overall?: SpecDecOverall | null;
+  speedup?: SpecDecSpeedup | null;
+  runs?: SpecDecSweepPoint[] | null;
   benchmark_type?: string;
   eval_name?: string;
   model?: string;
