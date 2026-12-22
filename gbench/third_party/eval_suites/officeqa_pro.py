@@ -27,10 +27,9 @@ Architecture:
 * In-process `base.ToolLoopProtocol` + `base.run_eval_suite` with read-only corpus tools
   (`list_files`, `search_corpus`, `read_file`) strictly path-confined to
   `GBENCH_OFFICEQA_CORPUS_DIR`, plus an AST-validated `python_calc` arithmetic tool.
-* 100% deterministic scoring (`score_answer(gt, pred, tolerance=0.05)` matching
-  `databricks/officeqa` `reward.py`: `<FINAL_ANSWER>` extraction, numeric/currency/percent/
-  unit-scale tolerance, accounting-parenthesis negatives, list comparison, and normalized
-  string fallback), with no LLM judge.
+* 100% deterministic scoring by upstream's own `reward.py`, vendored byte for byte in
+  `_officeqa_vendor`, with no LLM judge. The relative tolerance is 0.0, the one the paper reports
+  its results at (arXiv:2603.08655, section 2.4 and table 1).
 * Registered in `NAMED_ONLY_SUITES` (omitted from `--evals all`; run explicitly via
   `--evals officeqa_pro`). Fails closed (`infra_required`) when the gated dataset or local
   corpus directory is unavailable.
@@ -47,10 +46,10 @@ import logging
 import math
 import operator
 import os
-import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from ._officeqa_vendor import reward
 from .base import OfficialSampling, ToolLoopProtocol, apply_shard, run_eval_suite
 from .sampling import presharded_for_base, stratified_sample
 from .swebench_common import infra_required
@@ -73,12 +72,12 @@ MAX_ROUNDS_ENV = "GBENCH_OFFICEQA_MAX_ROUNDS"
 
 VALID_SPLITS = ("pro", "full", "pro_v2")
 DEFAULT_SPLIT = "pro"
-DEFAULT_TOLERANCE = 0.05
+DEFAULT_TOLERANCE = 0.0  # the paper's default (arXiv:2603.08655, section 2.4)
 DEFAULT_MAX_ROUNDS = 25
 
 OFFICEQA_SAMPLING = OfficialSampling(
     reference=(f"{SCORING_REPO}@{SCORING_COMMIT} (officeqa_pro.csv, 133 hard questions, "
-               "deterministic reward.py tolerance=0.05; temperature=0.0 default, no max_tokens)"),
+               "deterministic reward.py tolerance=0.0; temperature=0.0 default, no max_tokens)"),
     temperature=0.0,
     send_max_tokens=False,
 )
@@ -154,132 +153,11 @@ SYSTEM_PROMPT = (
 
 
 # --------------------------------------------------------------------------- #
-# Deterministic OfficeQA reward.py scoring (tolerance=0.05)
+# Deterministic OfficeQA scoring (upstream's reward.py)
 # --------------------------------------------------------------------------- #
-_UNIT_SCALES = {
-    "thousand": 1e3,
-    "thousands": 1e3,
-    "k": 1e3,
-    "million": 1e6,
-    "millions": 1e6,
-    "m": 1e6,
-    "mn": 1e6,
-    "billion": 1e9,
-    "billions": 1e9,
-    "b": 1e9,
-    "bn": 1e9,
-    "trillion": 1e12,
-    "trillions": 1e12,
-    "t": 1e12,
-    "tn": 1e12,
-}
-
-_NUM_RE = re.compile(
-    r"^\s*(?P<neg>\()?\s*[$€£¥]?\s*(?P<sign>[+-])?\s*(?P<num>\d[\d,]*(?:\.\d+)?|\.\d+)"
-    r"\s*(?P<pct>%)?\s*(?P<unit>thousands?|millions?|billions?|trillions?|mn|bn|tn|[kmbt])?\s*(?P<close>\))?\s*$",
-    re.IGNORECASE,
-)
-
-
-def extract_final_answer(text: str) -> str:
-    """Extract `<FINAL_ANSWER>...</FINAL_ANSWER>` (or fallback to last non-empty line)."""
-    if not text:
-        return ""
-    matches = re.findall(r"<FINAL_ANSWER>(.*?)</FINAL_ANSWER>", text, flags=re.IGNORECASE | re.DOTALL)
-    if matches:
-        return matches[-1].strip()
-    m = re.search(r"FINAL\s*ANSWER\s*:\s*(.+)", text, flags=re.IGNORECASE)
-    if m:
-        return m.group(1).strip()
-    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
-    return lines[-1] if lines else ""
-
-
-def parse_numeric_value(raw: str) -> Tuple[Optional[float], bool]:
-    """Parse a numeric/currency/percentage/scaled string into `(value, is_percent)`."""
-    if raw is None:
-        return None, False
-    s = str(raw).strip().rstrip(".")
-    # Strip leading/trailing quotes or markdown bold
-    s = s.strip("`*_\"' ")
-    m = _NUM_RE.match(s)
-    if not m:
-        return None, False
-    num_str = m.group("num").replace(",", "")
-    try:
-        val = float(num_str)
-    except ValueError:
-        return None, False
-    if m.group("sign") == "-" or (m.group("neg") and m.group("close")):
-        val = -val
-    unit = (m.group("unit") or "").lower()
-    if unit in _UNIT_SCALES:
-        val *= _UNIT_SCALES[unit]
-    is_pct = bool(m.group("pct"))
-    return val, is_pct
-
-
-def _normalize_text(s: str) -> str:
-    s = re.sub(r"[\s]+", " ", str(s or "").strip().lower())
-    s = re.sub(r"^[\"'`*_]+|[\"'`*_.,;]+$", "", s)
-    return s
-
-
-def _numbers_match(gt_val: float, gt_pct: bool, pred_val: float, pred_pct: bool, tolerance: float) -> bool:
-    candidates = [pred_val]
-    # Allow 0.05 vs 5% equivalence when one side carries '%' and the other is a ratio
-    if gt_pct != pred_pct:
-        candidates.append(pred_val * 100.0)
-        candidates.append(pred_val / 100.0)
-    for cand in candidates:
-        if gt_val == 0.0:
-            if abs(cand) <= 1e-6:
-                return True
-        else:
-            if abs(cand - gt_val) / abs(gt_val) <= tolerance + 1e-12:
-                return True
-    return False
-
-
-def _split_list(s: str) -> List[str]:
-    stripped = s.strip()
-    if stripped.startswith("[") and stripped.endswith("]"):
-        stripped = stripped[1:-1]
-    if ";" in stripped:
-        parts = [p.strip() for p in stripped.split(";") if p.strip()]
-    elif ", " in stripped and not _NUM_RE.match(stripped):
-        parts = [p.strip() for p in stripped.split(",") if p.strip()]
-    else:
-        return [stripped] if stripped else []
-    return parts
-
-
 def score_answer(ground_truth: str, prediction: str, tolerance: float = DEFAULT_TOLERANCE) -> bool:
-    """Deterministic OfficeQA `reward.py` scorer with default `tolerance=0.05` (±5%)."""
-    pred_extracted = extract_final_answer(prediction)
-    gt_clean = str(ground_truth or "").strip()
-    if not gt_clean or not pred_extracted:
-        return False
-
-    gt_num, gt_pct = parse_numeric_value(gt_clean)
-    pred_num, pred_pct = parse_numeric_value(pred_extracted)
-    if gt_num is not None and pred_num is not None:
-        return _numbers_match(gt_num, gt_pct, pred_num, pred_pct, tolerance)
-
-    gt_items = _split_list(gt_clean)
-    pred_items = _split_list(pred_extracted)
-    if len(gt_items) > 1 and len(gt_items) == len(pred_items):
-        for g_item, p_item in zip(gt_items, pred_items):
-            gn, gp = parse_numeric_value(g_item)
-            pn, pp = parse_numeric_value(p_item)
-            if gn is not None and pn is not None:
-                if not _numbers_match(gn, gp, pn, pp, tolerance):
-                    return False
-            elif _normalize_text(g_item) != _normalize_text(p_item):
-                return False
-        return True
-
-    return _normalize_text(gt_clean) == _normalize_text(pred_extracted)
+    """Upstream `reward.py`'s verdict on a full reply (it reads the last `<FINAL_ANSWER>` tag)."""
+    return reward.score_answer(ground_truth, prediction, tolerance) == 1.0
 
 
 # --------------------------------------------------------------------------- #

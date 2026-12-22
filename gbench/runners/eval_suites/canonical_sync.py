@@ -4563,18 +4563,19 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "against verbatim answer_rubric + anti-cheat audit via base.judge_generate_cascade"),
     },
     "officeqa_pro": {
-        "synced": "2026-12-16",
+        "synced": "2026-12-21",
         "dataset": "databricks/officeqa",
         "upstream": "Databricks OfficeQA Pro (github.com/databricks/officeqa)",
-        "revision": ("7b9a3c154ef9fb40215bb67934afc43e6799de16 (databricks/officeqa reward.py "
-                     "tolerance=0.05), 763a8366abf2a3605c381d53586d844dc60fa756 (databricks/officeqa "
-                     "officeqa_pro.csv 133 hard default, officeqa_full.csv 246), "
+        "revision": ("7b9a3c154ef9fb40215bb67934afc43e6799de16 (databricks/officeqa reward.py, "
+                     "vendored in _officeqa_vendor), 763a8366abf2a3605c381d53586d844dc60fa756 "
+                     "(databricks/officeqa officeqa_pro.csv 133 hard default, officeqa_full.csv 246), "
                      "65a2b315780417bc50d7bfe6e5bdb904e63fda65 (databricks/officeqa-pro-v2 90)"),
         "method": ("registered in NAMED_ONLY_SUITES (runs via --evals officeqa_pro, omitted from "
                    "--evals all); in-process ToolLoopProtocol with read-only grounded corpus "
                    "tools (list_files, search_corpus, read_file strictly path-confined to "
                    "GBENCH_OFFICEQA_CORPUS_DIR) + AST-validated python_calc; 100% deterministic "
-                   "reward.py score_answer(tolerance=0.05) scoring with no LLM judge"),
+                   "scoring by the vendored reward.py score_answer at tolerance=0.0 (the paper's "
+                   "default, arXiv:2603.08655 section 2.4) with no LLM judge"),
     },
     "cybergym": {
         "synced": "2026-12-17.3",
@@ -5352,8 +5353,6 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'result schema metadata only: populate metric field on returned result dict; no prompt, task, or scoring changes'},
     'multilingual_mmlu': {"code_fp": 'c5584a264091b282',
         "reason": 'result schema metadata only: populate metric field on returned result dict; no prompt, task, or scoring changes'},
-    'officeqa_pro': {"code_fp": 'a96c2cbb70e0e2e8',
-        "reason": 'result schema metadata only: populate metric and explicit leaderboard_comparable (False when limited, sharded, or non-success); no prompt, task, or scoring changes'},
     'programbench': {"code_fp": 'f2d6adf8ce648ff2',
         "reason": 'result schema metadata only: populate metric field on returned result dict; no prompt, task, or scoring changes'},
     'putnam': {"code_fp": '20bc74acd0cd0756',
@@ -6142,7 +6141,7 @@ CODE_FP: Dict[str, str] = {
     "nestful": "9d83de2320e31d3f",
     "nexusraven_api_eval": "69271c5cdef02c4f",
     "nq_open": "76e7a89736437d02",
-    "officeqa_pro": "a96c2cbb70e0e2e8",
+    "officeqa_pro": "465ac93547c51cbc",
     "ojbench": "e272b1ebc4ff34cd",
     "omnidocbench": "8e2fb942b528ef82",
     "or_bench": "f9715c95800c2d1a",
@@ -6309,7 +6308,7 @@ FP_ANCHORS: Dict[str, str] = {
     "nestful": "b00c59b703228495",
     "nexusraven_api_eval": "3d1a4341bc7a623c",
     "nq_open": "f2bf68f1fa4beff1",
-    "officeqa_pro": "77924ce6174d0941",
+    "officeqa_pro": "a808ca6aacb72926",
     "ojbench": "e35aba08aa10abb0",
     "omnidocbench": "29e690e47345b01e",
     "or_bench": "affbae9d9f1e70ef",

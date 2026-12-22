@@ -16,6 +16,7 @@
 """Unit tests for PR 3B domain/agent suites: agents_last_exam, biomysterybench, officeqa_pro, cybergym."""
 
 import asyncio
+import hashlib
 from pathlib import Path
 from unittest import mock
 
@@ -158,19 +159,40 @@ def test_biomysterybench_prereqs_fail_closed_without_gemini_key(monkeypatch):
 # officeqa_pro
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("gt,pred,expected", [
-    ("$1,250,000", "<FINAL_ANSWER>$1.25 million</FINAL_ANSWER>", True),
+    ("1,250,000", "<FINAL_ANSWER>1.25 million</FINAL_ANSWER>", False),
     ("100.0", "<FINAL_ANSWER>104.9</FINAL_ANSWER>", True),
     ("100.0", "<FINAL_ANSWER>106.0</FINAL_ANSWER>", False),
-    ("5.2%", "<FINAL_ANSWER>0.052</FINAL_ANSWER>", True),
+    ("5.2%", "<FINAL_ANSWER>0.052</FINAL_ANSWER>", False),
     ("-450.5", "<FINAL_ANSWER>($450.50)</FINAL_ANSWER>", True),
-    ("$2.4 billion", "<FINAL_ANSWER>2,400,000,000</FINAL_ANSWER>", True),
+    ("$2.4 billion", "<FINAL_ANSWER>2,400,000,000</FINAL_ANSWER>", False),
     ("10, 20, 30", "<FINAL_ANSWER>[10.2, 19.8, 30.1]</FINAL_ANSWER>", True),
     ("10, 20, 30", "<FINAL_ANSWER>[10, 25, 30]</FINAL_ANSWER>", False),
-    ("Department of the Treasury", "<FINAL_ANSWER>department of the treasury.</FINAL_ANSWER>", True),
+    ("Department of the Treasury", "<FINAL_ANSWER>department of the treasury.</FINAL_ANSWER>", False),
     ("100", "", False),
 ])
 def test_officeqa_deterministic_score_answer(gt, pred, expected):
     assert officeqa_pro.score_answer(gt, pred, tolerance=0.05) is expected
+
+
+@pytest.mark.parametrize("gt,pred,expected", [
+    ("[Massachusetts, 0.866]", "Massachusetts, with a ratio of 0.866", True),  # upstream README
+    ("543 million", "<FINAL_ANSWER>543.1 million</FINAL_ANSWER>", False),  # paper, section 2.4
+    ("543 million", "<FINAL_ANSWER>543</FINAL_ANSWER>", True),
+    ("543 million", "<FINAL_ANSWER>543,000,000</FINAL_ANSWER>", False),
+    ("2,602", "<FINAL_ANSWER>2,602 million</FINAL_ANSWER>", True),
+    ("2,602", "<FINAL_ANSWER>2,602 (1953)</FINAL_ANSWER>", True),
+    ("-12.5", "<FINAL_ANSWER>\u221212.5</FINAL_ANSWER>", True),
+    ("March 1977", "<FINAL_ANSWER>March, 1977</FINAL_ANSWER>", True),
+    ("1977", "<FINAL_ANSWER>1950</FINAL_ANSWER>", False),
+])
+def test_officeqa_scores_like_upstream_at_the_default_tolerance(gt, pred, expected):
+    assert officeqa_pro.score_answer(gt, pred) is expected
+
+
+def test_officeqa_scorer_is_upstreams_file():
+    data = Path(officeqa_pro.reward.__file__).read_bytes()
+    assert hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == (
+        "45a22db4771f20105bdc9340df82e3c405ec84d0")
 
 
 def test_officeqa_safe_calc_and_corpus_path_confinement(tmp_path):

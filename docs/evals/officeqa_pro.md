@@ -1,12 +1,20 @@
 # OfficeQA Pro (`officeqa_pro`)
 
 * **Pillar:** 5. Tool Use & Agentic Workflows (`NAMED_ONLY_SUITES`)
-* **Scoring reference:** [`databricks/officeqa`](https://github.com/databricks/officeqa) (`7b9a3c154ef9fb40215bb67934afc43e6799de16`, deterministic `reward.py`, `tolerance=0.05`, no LLM judge)
+* **Scoring reference:** [`databricks/officeqa`](https://github.com/databricks/officeqa) (`7b9a3c154ef9fb40215bb67934afc43e6799de16`, upstream's own `reward.py`, `tolerance=0.0`, no LLM judge)
 * **Datasets (gated `auto`):**
   * `pro` (default): `databricks/officeqa` @ `763a8366abf2a3605c381d53586d844dc60fa756` (`officeqa_pro.csv`, 133 hard questions)
   * `full`: `databricks/officeqa` @ `763a8366abf2a3605c381d53586d844dc60fa756` (`officeqa_full.csv`, 246 questions)
   * `pro_v2`: `databricks/officeqa-pro-v2` @ `65a2b315780417bc50d7bfe6e5bdb904e63fda65` (90 questions)
 * **Tools:** In-process read-only grounded corpus tools (`list_files`, `search_corpus`, `read_file`) + AST-validated `python_calc`
+
+## Scoring
+
+Each reply is scored by upstream's `reward.py`, vendored unchanged in `_officeqa_vendor`. The relative
+tolerance is 0.0, the one the paper reports its results at
+([arXiv:2603.08655](https://arxiv.org/abs/2603.08655), section 2.4). The scorer reads the last
+`<FINAL_ANSWER>` tag and expects only the answer in it. It compares units and never converts them:
+for the key `543 million`, `543` is right and `543,000,000` is wrong.
 
 ## Prerequisites
 

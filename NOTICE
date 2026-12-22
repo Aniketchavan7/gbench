@@ -36,8 +36,8 @@ license and the copyright holder. The permission notices the MIT and BSD
 licenses require are reproduced at the end of this file (and, where noted, in
 the source file too). The Apache-2.0 sources are covered by the Apache License
 2.0 text in LICENSE; none of those upstream repositories carries a NOTICE file
-(checked on their default branches, 2026-09-25). Modifications are described in
-the files.
+(checked on their default branches, 2026-09-25) except databricks/officeqa, whose
+notice is in its entry below. Modifications are described in the files.
 
 ------------------------------------------------------------------------------
 MIT License (permission notice: see "MIT License text" below)
@@ -207,6 +207,12 @@ Apache License 2.0 (license text: LICENSE)
     instruction_following_eval/ of github.com/google-research/google-research
     at commit e6890f85, verbatim except the imports. Copyright The Google
     Research Authors (each file keeps its license header).
+
+* gbench/third_party/eval_suites/_officeqa_vendor/
+    reward.py, byte for byte from github.com/databricks/officeqa at commit
+    7b9a3c15. Copyright (2025) Databricks, Inc. From its NOTICE file: "This
+    repository includes materials developed by Databricks, Inc.
+    (https://www.databricks.com/)".
 
 * gbench/third_party/_teval_vendor/ and gbench/third_party/eval_suites/t_eval.py
     T-Eval evaluators and templates, and test.py split_special_tokens, from

@@ -273,6 +273,8 @@ gbench = [
     "third_party/eval_suites/*.py",
     "third_party/eval_suites/_ifeval_vendor/LICENSE",
     "third_party/eval_suites/_ifeval_vendor/*.py",
+    "third_party/eval_suites/_officeqa_vendor/LICENSE",
+    "third_party/eval_suites/_officeqa_vendor/*.py",
     "third_party/eval_suites/_swelancer_adapter/*.py",
     # SciCode's 3 supplied sub-steps (context for later steps), vendored Apache-2.0.
     "third_party/eval_suites/scicode_data/LICENSE",
