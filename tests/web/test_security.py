@@ -28,6 +28,7 @@ from gbench.web.security import (
     redact_log_line,
     safe_resolve_under,
     security_headers_for_path,
+    validate_artifact_rel_path,
     validate_remote_endpoint,
     validate_run_id,
 )
@@ -189,9 +190,30 @@ def test_safe_resolve_under_blocks_traversal_and_symlinks(tmp_path):
             safe_resolve_under(base, bad)
 
     symlink = base / "04-12-100000" / "escape.txt"
-    symlink.symlink_to(outside)
+    try:
+        symlink.symlink_to(outside)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("symlink creation requires elevated privilege")
+        raise
     with pytest.raises(PathSecurityError):
         safe_resolve_under(base, "04-12-100000", "escape.txt")
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "D:secret.txt",
+        "sub/D:secret.txt",
+        "sub/C:/Windows/win.ini",
+        "04-12-100000/D:secret.txt",
+    ],
+)
+def test_nested_drive_letter_segments_blocked(tmp_path, bad_path):
+    with pytest.raises(PathSecurityError):
+        validate_artifact_rel_path(bad_path)
+    with pytest.raises(PathSecurityError):
+        safe_resolve_under(tmp_path, bad_path)
 
 
 def test_session_manager_csprng_and_csrf():
