@@ -54,6 +54,9 @@ pip install -e ".[evals]"
 # OR install the local Web UI (`gbench-web`)
 pip install -e ".[web]"
 
+# OR install the read-only MCP server (`gbench-mcp`, see mcp.md)
+pip install -e ".[mcp]"
+
 # OR install what the unit tests need, in a test environment (then run `pytest`; see
 # "Developer guide" in ../README.md and tests/README.md)
 pip install -e ".[dev,evals,omnidocbench]" transformers

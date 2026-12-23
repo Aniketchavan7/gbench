@@ -846,8 +846,14 @@ class GcsSyncManager:
         entries: List[Dict[str, Any]] = []
         for run_dir in self._discover_local_run_dirs():
             run_id = run_dir.name
-            meta = _read_json_safe(run_dir / "metadata.json")
-            summary = _read_json_safe(run_dir / "summary.json")
+            def read_run_json(name: str) -> Optional[Dict[str, Any]]:
+                path = run_dir / name
+                if path.is_symlink():
+                    return None
+                return _read_json_safe(path)
+
+            meta = read_run_json("metadata.json")
+            summary = read_run_json("summary.json")
             host = (meta or {}).get("host")
             started_at = (meta or {}).get("timestamp") or (summary or {}).get(
                 "timestamp"
@@ -1214,9 +1220,17 @@ class GcsSyncManager:
             raise FileNotFoundError(f"file {rel_path!r} not found")
         return target
 
-    def compare_runs(self, run_ids: List[str]) -> Dict[str, Any]:
+    def compare_runs(
+        self,
+        run_ids: List[str],
+        *,
+        entries: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         """Compare multiple runs, surfacing scaffold and run_shape diffs."""
-        details = [d for rid in run_ids if (d := self.get_run_detail(rid))]
+        if entries is None:
+            details = [d for rid in run_ids if (d := self.get_run_detail(rid))]
+        else:
+            details = [dict(entry) for entry in entries]
         loaded_ids = [str(d["run_id"]) for d in details]
         commits = {
             d.get("gbench_commit") for d in details if d.get("gbench_commit")
