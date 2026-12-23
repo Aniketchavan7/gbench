@@ -998,6 +998,7 @@ class SmokeTap:
         class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
             daemon_threads = True
             allow_reuse_address = True
+            request_queue_size = 128
 
         self.record_path.parent.mkdir(parents=True, exist_ok=True)
         self._server = Server((self.bind_host, 0), Handler)

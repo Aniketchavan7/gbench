@@ -1102,6 +1102,7 @@ class CredentialedServersRelay:
         class _Server(socketserver.ThreadingTCPServer):
             daemon_threads = True
             allow_reuse_address = True
+            request_queue_size = 128
             address_family = socket.AF_INET6 if ":" in self.bind_host else socket.AF_INET
 
         try:

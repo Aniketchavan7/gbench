@@ -280,3 +280,39 @@ def test_a_reply_cut_off_on_a_re_ask_is_counted_too():
     src = inspect.getsource(C)
     assert "if tries == 0 and self._cut_off_match(data):" not in src
     assert "if self._cut_off_match(data):" in src
+
+
+def test_production_and_test_relays_raise_listen_backlog(tmp_path):
+    """Concurrent bursts must not hit Python socketserver's default listen backlog of 5."""
+    from pathlib import Path
+    from gbench import smoke
+    from gbench.runners.eval_suites import gaia2, mcp_bench
+
+    up = _Upstream(lambda req: ({"content": "ok"}, "stop", [1]))
+    try:
+        assert up.srv.request_queue_size >= 128
+    finally:
+        up.close()
+
+    detok = gaia2.DetokenizeRelay("127.0.0.1", decode=lambda ids: "ok").start()
+    try:
+        assert detok._server.request_queue_size >= 128
+    finally:
+        detok.stop()
+
+    cred = mcp_bench.CredentialedServersRelay("dummy", "127.0.0.1", servers={}).start()
+    try:
+        assert cred._server.request_queue_size >= 128
+    finally:
+        cred.stop()
+
+    tap = smoke.SmokeTap("http://127.0.0.1:1", tmp_path / "tap.jsonl", bind_host="127.0.0.1").start()
+    try:
+        assert tap._server.request_queue_size >= 128
+    finally:
+        tap.stop()
+
+    docker_dir = Path(__file__).resolve().parents[1] / "gbench" / "docker"
+    for name in ("gaia2_cascade_judge.py", "wildclawbench_cascade_judge.py"):
+        src = (docker_dir / name).read_text(encoding="utf-8")
+        assert "request_queue_size = 128" in src

@@ -242,8 +242,13 @@ def main():
         logger.error("GBENCH_JUDGE_MODELS is not set (gbench passes its judge cascade); the judge "
                      "proxy does not start.")
         return 9
+    class _Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+        request_queue_size = 128
+
     port = int(os.environ.get("GAIA2_JUDGE_PORT", "18790"))
-    server = ThreadingHTTPServer((LISTEN_HOST, port), _Handler)
+    server = _Server((LISTEN_HOST, port), _Handler)
     logger.info("gaia2 Gemini judge proxy listening on %s:%d (judge cascade=%s, rounds=%d)",
                 LISTEN_HOST, port, ",".join(cascade._cascade()), cascade._rounds())
     try:

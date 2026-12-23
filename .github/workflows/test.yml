@@ -222,6 +222,9 @@ jobs:
     - name: Lint and type-check frontend
       run: npm --prefix web run lint
 
+    - name: Run frontend unit tests
+      run: npm --prefix web test
+
     - name: Build frontend and verify committed static bundle is fresh
       run: |
         npm --prefix web run build

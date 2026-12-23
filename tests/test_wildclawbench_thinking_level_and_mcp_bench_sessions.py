@@ -535,11 +535,21 @@ class _CutRelay:
                 c, _ = self.srv.accept()
             except OSError:
                 return
-            BRIDGE._readline(c)
-            c.sendall(b"OK\n" + (self.http_line or b""))
-            if self.data:
-                c.sendall(b"D%x\n" % len(self.data) + self.data)
-            c.close()
+            try:
+                BRIDGE._readline(c)
+                c.sendall(b"OK\n" + (self.http_line or b""))
+                if self.data:
+                    c.sendall(b"D%x\n" % len(self.data) + self.data)
+                # Half-close and drain unread client bytes so close() sends a clean FIN
+                # rather than a TCP RST when the bridge's stdin frame is already in SO_RCVBUF.
+                c.shutdown(socket.SHUT_WR)
+                c.settimeout(5.0)
+                while c.recv(4096):
+                    pass
+            except OSError:
+                pass
+            finally:
+                c.close()
 
     def close(self):
         self.srv.close()

@@ -1461,9 +1461,14 @@ def main():
     except GeminiEndpointRefused as e:
         logger.error("%s; the proxy does not start.", e)
         return 7
+    class _Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+        request_queue_size = 128
+
     host = os.environ.get("WILDCLAW_JUDGE_HOST", "127.0.0.1")
     port = int(os.environ.get("WILDCLAW_JUDGE_PORT", "18795"))
-    server = ThreadingHTTPServer((host, port), _Handler)
+    server = _Server((host, port), _Handler)
     logger.info("wildclawbench Gemini proxy listening on %s:%d (judge cascade=%s, rounds=%d; "
                 "agent web_search on %s from Gemini Google Search grounding; model relay on %s)",
                 host, port, ",".join(_cascade()), _rounds(), BRAVE_WEB_SEARCH_PATH,

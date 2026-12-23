@@ -465,8 +465,12 @@ class DetokenizeRelay:
                 relay.counts["refused"] += 1
                 return self._reply(404, {"text": None})
 
-        self._server = http.server.ThreadingHTTPServer((self.bind_host, 0), Handler)
-        self._server.daemon_threads = True
+        class _Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+            allow_reuse_address = True
+            request_queue_size = 128
+
+        self._server = _Server((self.bind_host, 0), Handler)
         self._thread = threading.Thread(target=self._server.serve_forever, name=self.name,
                                         daemon=True)
         self._thread.start()
