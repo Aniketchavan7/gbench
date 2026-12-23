@@ -107,6 +107,41 @@ name cannot be detected.
 A resumed run is not a reproduction of an uninterrupted one at temperature > 0. The requests in
 flight at the interruption are drawn again, and long replies are the likeliest to be among them.
 
+### Comparing two runs (`--compare`)
+
+```bash
+gbench --compare ./results/07-31-160229 ./results/08-01-090512 --results-dir ./results
+```
+
+pairs the samples of the two runs (A, then B) by question and prints, per suite, both scores, the
+difference B-A with a 95% interval, the questions B wins, loses and ties, a p-value and a verdict:
+`B higher`, `A higher` or `no clear difference`. The same report is written to
+`compared-<timestamp>/comparison.json`. Nothing is re-scored and no saved headline changes.
+
+- **Pairing.** A sample is its `sample_key` at its `global_idx`, as in `--merge`. The attempts of
+  one question (`--attempt-count`) are averaged first and count as one observation.
+- **Test.** When every question scores 0 or 1: the exact two-sided McNemar test with the
+  Bonett-Price interval. Otherwise: a sign-flip test and a bootstrap interval over questions (10,000
+  seeded draws each; no interval when every question differs by the same amount). p-values are
+  Holm-adjusted over the suites compared (`p Holm`); intervals are not adjusted. A verdict of
+  `higher` needs an adjusted p below 0.05, and an interval, where there is one, without 0.
+- **Unscored and lost samples** count as 0 and are counted (`unscored_*`, `missing_*`). A saved
+  headline leaves unscored samples out, so the two numbers can differ; a note then gives both. A
+  difference that disappears when those samples are left out is reported as `no clear difference`.
+- **What is compared.** `is_correct`, or the graded field that makes the headline of `textvqa`,
+  `spoken_squad` and `graphwalks`. For a suite whose headline is something else (a macro average, a
+  rubric mean, pass@2, ...) a note says that the verdict is not about the headline.
+- **Not comparable**, with the reason: a different `run_shape` (the served model id aside),
+  `canonical_sync` or scaffold (the endpoint address aside; the list of suites a run selected is
+  part of the scaffold); different questions; a single shard; a failed or smoke result; a suite
+  whose headline is lower-is-better (word error rate, bits per byte); a suite that saves no traces
+  or no `sample_key` in them (for example `gaia2`, `tau2`, `tau3`, `mcp_bench`, `toolbench`,
+  `wildclawbench`). Merged shards record no single `scaffold_id`, so a merged run is not
+  comparable yet.
+
+`no clear difference` does not show that two runs are equal; the interval says how large a
+difference the data still allow.
+
 ### Summary table (`eval_summary.csv`) and console reporting
 
 When eval suites run, `eval_summary.csv` writes an `OVERALL` row plus per-category rows whenever `category_accuracy` is present, with 16 columns:

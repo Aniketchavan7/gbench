@@ -48,7 +48,7 @@ It works with any OpenAI-compatible `/v1` server through `--remote-endpoint` (va
 - [CLI argument reference](https://github.com/google-deepmind/gbench/blob/main/docs/cli-reference.md): every command-line flag.
 - [Environment variables](https://github.com/google-deepmind/gbench/blob/main/docs/environment-variables.md), and every per-suite knob in [docs/evals/env-knobs.md](https://github.com/google-deepmind/gbench/blob/main/docs/evals/env-knobs.md).
 - [Remote endpoint mode](https://github.com/google-deepmind/gbench/blob/main/docs/remote-endpoints.md): benchmarking any OpenAI-compatible `/v1` server, plus the preflight, smoke and parallel-suite modes ([docs/smoke.md](https://github.com/google-deepmind/gbench/blob/main/docs/smoke.md)).
-- [Results](https://github.com/google-deepmind/gbench/blob/main/docs/results.md): output layout, result schemas, provenance and exit codes.
+- [Results](https://github.com/google-deepmind/gbench/blob/main/docs/results.md): output layout, result schemas, provenance, comparing two runs (`--compare`) and exit codes.
 - [Distributed runs](https://github.com/google-deepmind/gbench/blob/main/docs/distributed-gbench.md): splitting a sweep across nodes (`--shard`) and merging the results (`--merge`).
 - [Web UI (`gbench-web`)](https://github.com/google-deepmind/gbench/blob/main/docs/web-ui.md): local loopback web interface, job queue, live logs, and results explorer (plus [Cloud Run deployment](https://github.com/google-deepmind/gbench/blob/main/docs/cloud-run.md)).
 - [Deployment modes](https://github.com/google-deepmind/gbench/blob/main/docs/deployment.md): CLI, local `gbench-web` UI, and Cloud Run container deployment today; CLI container and Kubernetes modes on the roadmap.

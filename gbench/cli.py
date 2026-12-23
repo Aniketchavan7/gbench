@@ -1688,6 +1688,23 @@ raised, an unreachable endpoint): not a verdict on the model.
              "exits (2 when the shards are incomplete or inconsistent).",
     )
     output_group.add_argument(
+        "--compare",
+        nargs=2,
+        type=Path,
+        default=None,
+        metavar=("A", "B"),
+        help="Say whether two finished eval runs really differ: A and B are "
+             "run directories. The samples of each suite are paired by "
+             "question, and the table gives both scores, the difference B-A "
+             "with a 95%% interval, wins / losses / ties, a p-value "
+             "(Holm-adjusted over the suites) and a verdict; suites measured "
+             "under different conditions or on different questions are not "
+             "compared, with the reason. Also written as comparison.json "
+             "under a new --results-dir/compared-<timestamp>/ (not with "
+             "--dry-run). Runs nothing else, then exits (2 when no suite can "
+             "be compared).",
+    )
+    output_group.add_argument(
         "--no-skip-existing",
         action="store_false",
         dest="skip_existing",
@@ -2725,6 +2742,25 @@ def main(argv: Optional[list[str]] = None):
             print(f"  - {path.name}")
         print()
         return 0
+
+    if getattr(args, "compare", None):
+        setup_logging(args.verbose)
+        from . import compare
+        try:
+            report = compare.compare_runs(*args.compare)
+        except compare.CompareError as e:
+            logger.error(f"compare refused: {e}")
+            return EXIT_HARNESS_ERROR
+        print("\n" + compare.format_table(report))
+        if getattr(args, "dry_run", False):
+            print("\nDRY RUN: nothing was written.\n")
+        else:
+            stamp = time.strftime("%m-%d-%H%M%S")
+            path = compare.write_report(
+                report, Path(args.results_dir) / f"compared-{stamp}")
+            print(f"\nWritten to {path}\n")
+        compared = any(r["comparable"] for r in report["suites"])
+        return 0 if compared else EXIT_HARNESS_ERROR
 
     if getattr(args, "calibrate", False):
         # Read-only (no server). calibration_report takes the selected models and suites when it

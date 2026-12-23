@@ -1,0 +1,364 @@
+# -*- coding: utf-8 -*-
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""`gbench --compare A B` (gbench/compare.py): two finished runs paired by question.
+
+* the statistics, against values worked out by hand;
+* what the comparison counts and what it refuses, on result files the evals runner itself wrote
+  (only the model's HTTP reply is replaced);
+* the command: table, JSON, exit codes."""
+
+import json
+import math
+import random
+import re
+
+import pytest
+
+from gbench import cli, compare
+from gbench.compare import Paired, compare_runs, holm, mcnemar_exact_p, mcnemar_interval
+from gbench.core.config import BenchmarkConfig
+from gbench.core.models import ModelConfig, ModelFormat
+from gbench.core.scaffold import Pillar, build_condition
+from gbench.runners import evals as E
+from gbench.runners.eval_suites import base
+
+N = 40
+
+
+# --------------------------------------------------------------------------- #
+# Statistics
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("wins, losses, expected", [
+    (5, 0, 2 / 32),
+    (6, 0, 2 / 64),
+    (10, 2, 2 * (1 + 12 + 66) / 4096),              # C(12,0) + C(12,1) + C(12,2)
+    (3, 3, 1.0),
+    (0, 0, 1.0),
+])
+def test_the_exact_mcnemar_p(wins, losses, expected):
+    assert mcnemar_exact_p(wins, losses) == pytest.approx(expected)
+    assert mcnemar_exact_p(losses, wins) == pytest.approx(expected)
+
+
+def test_the_mcnemar_interval():
+    # 10 wins, 2 losses, 100 questions: p+ = 11/102, p- = 3/102, difference 8/102 = 0.07843,
+    # SE = sqrt((14/102 - (8/102)^2) / 102) = 0.03585
+    low, high = mcnemar_interval(10, 2, 100)
+    assert low == pytest.approx(0.07843 - 1.96 * 0.03585, abs=1e-4)
+    assert high == pytest.approx(0.07843 + 1.96 * 0.03585, abs=1e-4)
+    # agreement on every question is not certainty: 0 +- 1.96 * sqrt((2/12) / 12)
+    low, high = mcnemar_interval(0, 0, 10)
+    assert high == -low == pytest.approx(1.96 * math.sqrt(1 / 72), abs=1e-4)
+
+
+def test_holm():
+    # sorted 0.01, 0.03, 0.04: x3, x2, x1 = 0.03, 0.06, 0.04 -> 0.06 (never below the one before)
+    assert holm([0.04, 0.01, 0.03]) == pytest.approx([0.06, 0.03, 0.06])
+    assert holm([0.7, 0.8]) == [1.0, 1.0] and holm([]) == []
+
+
+def test_the_sign_flip_test_is_mcnemars_on_0_1_scores():
+    diffs = [1.0] * 10 + [-1.0] * 2 + [0.0] * 30
+    assert compare.sign_flip_p(diffs) == pytest.approx(158 / 4096, abs=0.008)
+    assert compare.sign_flip_p([0.0] * 9) == 1.0
+
+
+def test_the_bootstrap_interval():
+    # differences 0 and 1 in equal parts: mean 0.5, SE = 0.5 / sqrt(400) = 0.025
+    low, high = compare.bootstrap_interval([0.0, 1.0] * 200)
+    assert low == pytest.approx(0.5 - 1.96 * 0.025, abs=0.006)
+    assert high == pytest.approx(0.5 + 1.96 * 0.025, abs=0.006)
+    assert compare.bootstrap_interval([0.25] * 50) is None      # no spread is not certainty
+
+
+def test_false_positives_under_the_null(monkeypatch):
+    rng = random.Random(7)
+
+    def rate(draw, runs):
+        hits = 0
+        for _ in range(runs):
+            stats = compare.paired_statistics([draw() for _ in range(150)])
+            hits += compare._verdict(stats, stats["p_value"]) != compare.NO_DIFFERENCE
+        return hits / runs
+
+    def one_attempt():
+        p = rng.choice((0.2, 0.5, 0.9))                         # the question's difficulty
+        return Paired(float(rng.random() < p), float(rng.random() < p), True)
+
+    def four_attempts():                                        # attempts that mostly agree
+        def mean():
+            p = rng.choice((0.05, 0.95))
+            return sum(rng.random() < p for _ in range(4)) / 4
+        return Paired(mean(), mean(), True)
+
+    # the exact test is conservative: at most 5%, and not far below it
+    assert 0.02 <= rate(one_attempt, 2000) <= 0.055
+    monkeypatch.setattr(compare, "_RESAMPLES", 300)
+    assert 0.025 <= rate(four_attempts, 600) <= 0.08
+
+
+# --------------------------------------------------------------------------- #
+# Runs written by the evals runner
+# --------------------------------------------------------------------------- #
+class _Log:
+    def __init__(self, root):
+        self.results_dir = self.base_dir = root
+
+    def save_result(self, path, data):
+        from gbench.utils.log_manager import write_redacted_json
+        write_redacted_json(path, data)
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    """run(name, wrong=..., dead=...) -> the directory of one custom_jsonl run of N questions:
+    `wrong` questions get a wrong answer and `dead` ones no reply (each a set of questions, or a
+    function of the question and the attempt). `port` moves the endpoint; other keywords are config fields."""
+    monkeypatch.setattr(E, "_server_max_model_len", lambda url: 32768)
+
+    def _run(name, wrong=(), dead=(), port=8000, questions=range(N), **config):
+        data = tmp_path / f"q{min(questions)}-{max(questions)}.jsonl"
+        data.write_text("".join(json.dumps({"question": f"q{i} = ?", "answer": 1000 + i,
+                                            "eval_type": "numeric"}) + "\n" for i in questions))
+        seen = {}
+
+        async def reply(**kw):
+            i = int(re.match(r"q(\d+)", kw["messages"][-1]["content"]).group(1))
+            seen[i] = seen.get(i, 0) + 1
+            if dead(i, seen[i] - 1) if callable(dead) else i in dead:
+                return base.Reply(None, None, error="connection refused")
+            bad = wrong(i, seen[i] - 1) if callable(wrong) else i in wrong
+            return base.Reply(f"The answer is {0 if bad else 1000 + i}.", None, "stop",
+                              completion_tokens=5)
+
+        monkeypatch.setattr(base, "_send_single_request", reply)
+        monkeypatch.setattr(E, "_resolve_remote_model_id", lambda url, fallback: f"org/{name}")
+        out = tmp_path / name
+        out.mkdir()
+        cfg = BenchmarkConfig(eval_custom_jsonl=data, tokenizer="t",
+                              remote_endpoint=f"http://127.0.0.1:{port}/v1", **config)
+        cfg.log_manager = _Log(out)
+        model = ModelConfig(name=f"org/{name}", short_name=name, hf_model_id=f"org/{name}")
+        [result] = E.EvalsBenchmarkRunner(cfg).run(model, ModelFormat.REMOTE)
+        assert result["eval_name"] == "custom_jsonl" and result.get("accuracy") is not None
+        cond = build_condition(Pillar.EVALS, model, ModelFormat.REMOTE, config=cfg)
+        (out / "metadata.json").write_text(json.dumps({"conditions": [cond.to_dict()]}))
+        return out
+    return _run
+
+
+def _edit(directory, change):
+    [path] = directory.glob("eval_*.json")
+    result = json.loads(path.read_text())
+    change(result)
+    path.write_text(json.dumps(result))
+
+
+def _only(report):
+    [row] = report["suites"]
+    return row
+
+
+def test_two_runs_are_paired_by_question(run):
+    # A misses 0-9, B misses 8-10: 0-7 are B's wins, 10 its loss.
+    a, b = run("a", wrong=range(10)), run("b", wrong=range(8, 11))
+    row = _only(compare_runs(a, b))
+    assert (row["b_wins"], row["b_losses"], row["ties"]) == (8, 1, 31)
+    assert (row["score_a"], row["score_b"], row["difference"]) == (75.0, 92.5, 17.5)
+    assert (row["headline_a"], row["headline_b"]) == (75.0, 92.5) and row["score_is_headline"]
+    assert row["p_value"] == row["p_holm"] == pytest.approx(2 * (1 + 9) / 512)
+    assert row["verdict"] == "B higher" and row["notes"] == []
+
+    back = _only(compare_runs(b, a))
+    assert back["difference"] == -17.5 and back["verdict"] == "A higher"
+    assert back["ci95"] == [-row["ci95"][1], -row["ci95"][0]]
+    assert (back["b_wins"], back["b_losses"]) == (1, 8) and back["p_value"] == row["p_value"]
+
+
+def test_equal_runs_and_five_to_nothing_show_no_difference(run):
+    a = run("a", wrong=range(5))
+    same = _only(compare_runs(a, a))
+    assert same["difference"] == 0 and same["p_value"] == 1.0
+    assert same["verdict"] == "no clear difference" and same["ci95"][0] < 0 < same["ci95"][1]
+    row = _only(compare_runs(a, run("b")))
+    assert row["difference"] == 12.5 and row["p_value"] == 0.0625
+    assert row["verdict"] == "no clear difference"
+
+
+def test_a_sample_with_no_reply_counts_as_0_and_makes_no_verdict(run):
+    # The saved headline of `b` leaves its 12 dead questions out: 28 of 28.
+    a, b = run("a"), run("b", dead=range(12))
+    row = _only(compare_runs(a, b))
+    assert row["headline_b"] == 100.0 and row["score_b"] == 70.0
+    assert (row["unscored_a"], row["unscored_b"]) == (0, 12)
+    assert row["p_value"] < 0.001 and row["scored_only"]["difference"] == 0
+    assert row["verdict"] == "no clear difference"
+    notes = " ".join(row["notes"])
+    assert "0 in A, 12 in B" in notes and "saved headlines are 100.0 and 100.0" in notes
+    assert "A higher only because of unscored" in notes
+    # a real difference stays one
+    row = _only(compare_runs(run("c", wrong=range(10, 30)), run("d", dead=range(2))))
+    assert row["verdict"] == "B higher" and row["unscored_b"] == 2
+
+
+def test_a_missing_sample_counts_as_0_or_is_another_question_set(run):
+    a, b = run("a", wrong=range(20)), run("b", wrong=range(20))
+    whole = _only(compare_runs(a, b))["score_b"]
+    # `b` says it ran 40 questions and saved 37 traces: the lost ones (two right, one wrong) are 0
+    _edit(b, lambda r: r.update(sample_traces=[t for t in r["sample_traces"]
+                                               if t["global_idx"] not in (0, 30, 31)]))
+    row = _only(compare_runs(a, b))
+    assert row["comparable"] and row["questions"] == 40 and row["missing_b"] == 3
+    assert row["score_b"] == whole - 5.0
+    assert len(row["only_in_a"]) == 3 and row["only_in_a"][0].endswith("(global_idx 0)")
+    # `b` says it ran 37: then the runs asked different questions
+    _edit(b, lambda r: r.update(total_questions=37))
+    row = _only(compare_runs(a, b))
+    assert row["verdict"] == "not comparable"
+    assert "3 question(s) of run A are not in run B" in row["reason"]
+    assert "global_idx 30" in row["reason"]
+
+
+def test_attempts_of_one_question_are_one_observation(run):
+    # Both attempts at 0-4 fail in A only: 10 discordant samples, but 5 questions.
+    a = run("a", wrong=lambda i, k: i < 5, attempt_count=2)
+    row = _only(compare_runs(a, run("b", attempt_count=2)))
+    assert row["questions"] == 40 and (row["b_wins"], row["b_losses"]) == (5, 0)
+    assert row["p_value"] == 0.0625 and row["verdict"] == "no clear difference"
+    # one attempt of two right is half a point: a graded score, no McNemar test
+    half = _only(compare_runs(a, run("c", wrong=lambda i, k: i < 5 and k == 0, attempt_count=2)))
+    assert half["difference"] == 6.25 and half["test"] == "sign_flip"
+    assert half["ci95"][0] >= 0 and half["verdict"] == "no clear difference"
+
+
+def test_a_lost_attempt_is_half_of_a_question(run):
+    a = run("a", attempt_count=2)
+    b = run("b", dead=lambda i, k: i < 4 and k == 1, attempt_count=2)
+    row = _only(compare_runs(a, b))
+    assert row["score_b"] == 95.0 and row["headline_b"] == 100.0       # 36 + 4 halves, of 40
+    assert row["unscored_b"] == 4 and row["questions_not_fully_scored"] == 4
+    # an attempt `b` counted but saved no trace for is the same half
+    _edit(b, lambda r: r["sample_traces"].remove(
+        next(t for t in r["sample_traces"] if t["global_idx"] == 9 and t["attempt_idx"] == 1)))
+    row = _only(compare_runs(a, b))
+    assert row["score_b"] == 93.75 and row["missing_b"] == 1
+
+
+def test_a_graded_headline_uses_its_trace_field(run):
+    dirs = run("a"), run("b")
+    for d, soft in zip(dirs, (0.5, 0.75)):
+        def change(r, soft=soft):
+            for t in r["sample_traces"]:
+                t["vqa_soft_score"] = soft if t["global_idx"] % 2 else 1.0
+            r.update(eval_name="textvqa", accuracy=(soft + 1) * 50)
+        _edit(d, change)
+    row = _only(compare_runs(*dirs))
+    assert row["score"] == "vqa_soft_score" and row["score_is_headline"]
+    assert row["difference"] == 12.5 and row["verdict"] == "B higher"
+    # a field that does not give the saved headline is not used, and the report says so
+    _edit(dirs[1], lambda r: r.update(accuracy=61.0))
+    row = _only(compare_runs(*dirs))
+    assert row["score"] == "is_correct" and not row["score_is_headline"]
+    assert "not this suite's saved headline (75.0 and 61.0)" in " ".join(row["notes"])
+
+
+def test_the_endpoint_address_is_not_a_condition(run):
+    a, b = run("a"), run("b", port=9000)
+    ids = [json.loads(next(d.glob("eval_*.json")).read_text())["scaffold_id"] for d in (a, b)]
+    assert ids[0] != ids[1]
+    assert _only(compare_runs(a, b))["comparable"]
+    (b / "metadata.json").unlink()                              # nothing shows why they differ
+    assert "different scaffold ids" in _only(compare_runs(a, b))["reason"]
+
+
+@pytest.mark.parametrize("other, reason", [
+    ({"temperature": 0.7}, "run_shape.temperature"),
+    ({"temperature": 0.7}, "scaffold.decode.temperature"),
+    ({"attempt_count": 2}, "run_shape.attempt_count"),
+    ({"eval_limit": 10}, "30 question(s) of run A are not in run B"),
+    ({"questions": range(5, 45)}, "run_shape.custom_jsonl_sha256"),
+])
+def test_runs_under_different_conditions_are_not_compared(run, other, reason):
+    row = _only(compare_runs(run("a"), run("b", **other)))
+    assert row["verdict"] == "not comparable" and reason in row["reason"]
+    assert "p_value" not in row
+
+
+@pytest.mark.parametrize("change, reason", [
+    (dict(status="error"), "its status is 'error'"),
+    (dict(shard="1/2"), "shard 1/2 of a run, not a whole run"),
+    (dict(smoke=True), "smoke result"),
+    (dict(higher_is_better=False), "lower-is-better"),
+    (dict(sample_traces=[]), "no per-sample traces"),
+    (dict(canonical_sync={"synced": "2026-01-01"}), "different canonical_sync"),
+    (dict(run_shape=None), "no run_shape"),
+    (dict(scaffold_id=None), "no scaffold_id"),
+])
+def test_results_that_cannot_be_paired_are_refused(run, change, reason):
+    a, b = run("a"), run("b")
+    _edit(b, lambda r: r.update(change))
+    row = _only(compare_runs(a, b))
+    assert row["verdict"] == "not comparable" and reason in row["reason"]
+
+
+def test_samples_that_share_an_identity_or_have_none_are_refused(run):
+    a, b, c = run("a"), run("b"), run("c")
+    _edit(b, lambda r: r["sample_traces"].append(r["sample_traces"][0]))
+    _edit(c, lambda r: r["sample_traces"][3].pop("sample_key"))
+    assert "share one sample identity" in _only(compare_runs(a, b))["reason"]
+    assert "no sample_key" in _only(compare_runs(a, c))["reason"]
+
+
+def test_p_values_are_adjusted_over_the_suites(run, tmp_path):
+    # 6 to 0 is p = 0.03125 alone, 0.0625 as one of two suites
+    a, b = run("a", wrong=range(6)), run("b")
+    assert _only(compare_runs(a, b))["verdict"] == "B higher"
+    for d in (a, b):
+        r = json.loads(next(d.glob("eval_*.json")).read_text())
+        r["eval_name"] = "other"
+        (d / "eval_other_m_hf.json").write_text(json.dumps(r))
+    report = compare_runs(a, b)
+    assert [r["p_holm"] for r in report["suites"]] == [0.0625, 0.0625]
+    assert {r["verdict"] for r in report["suites"]} == {"no clear difference"}
+    assert report["p_adjustment"] == "Holm over 2 suite(s)"
+
+
+def test_a_suite_only_one_run_has_is_named(run):
+    a, b = run("a"), run("b")
+    _edit(b, lambda r: r.update(eval_name="other"))
+    rows = compare_runs(a, b)["suites"]
+    assert [r["suite"] for r in rows] == ["custom_jsonl", "other"]
+    assert "1 result(s) in run A and 0 in run B" in rows[0]["reason"]
+
+
+# --------------------------------------------------------------------------- #
+# The command
+# --------------------------------------------------------------------------- #
+def test_the_command(run, tmp_path, capsys):
+    a, b = run("a", wrong=range(10)), run("b", wrong=range(8, 11))
+    out = tmp_path / "out"
+    argv = ["--compare", str(a), str(b), "--results-dir", str(out)]
+    assert cli.main(argv + ["--dry-run"]) == 0
+    assert "nothing was written" in capsys.readouterr().out and not out.exists()
+    assert cli.main(argv) == 0
+    text = capsys.readouterr().out
+    assert re.search(r"custom_jsonl +40 +75\.00 +92\.50 +\+17\.50 .* 8/1/31 .* B higher", text)
+    assert text.isascii()
+    [path] = out.glob("compared-*/comparison.json")
+    assert json.loads(path.read_text()) == compare_runs(a, b)
+    _edit(b, lambda r: r.update(shard="1/2"))
+    assert cli.main(argv) == 2                                  # nothing could be compared
+    assert cli.main(["--compare", str(a), str(tmp_path / "none"), "--results-dir", str(out)]) == 2

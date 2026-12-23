@@ -1,0 +1,624 @@
+# -*- coding: utf-8 -*-
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Do two eval runs really differ? (`gbench --compare A B --results-dir OUT`)
+
+Reads the saved results of two finished runs, pairs the samples of each suite
+by the identity `--merge` uses (merge._trace_identity: sample_key, global_idx,
+attempt) and reports, per suite, both scores, the paired difference with a 95%
+interval, wins / losses / ties, a p-value and a verdict. Nothing is re-scored
+and no saved headline is changed.
+
+* The unit is the question. The attempts of one question (--attempt-count) are
+  averaged first: they are not independent samples.
+* A sample left unscored (base.is_scored) or lost by a run counts as 0
+  (docs/evals_roadmap.md, rule 6) and is counted in the report. Saved headlines
+  leave unscored samples out, so a note says when the two numbers differ.
+* Every question 0 or 1 in both runs: the exact two-sided McNemar test and the
+  Bonett-Price interval. Otherwise: a sign-flip test and a percentile bootstrap
+  over questions, both seeded.
+* p-values are Holm-adjusted over the suites compared. "A higher" / "B higher"
+  needs an adjusted p below 0.05 and an interval (if there is one) without 0,
+  also with the unscored samples left out. "no clear difference" is not proof
+  of equality: the interval says which differences the data still allow.
+* Suites measured under different conditions, or on different questions, are
+  reported as not comparable, with the reason.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
+
+import numpy as np
+
+from .merge import (
+    MergeError,
+    _evals_condition,
+    _trace_identity,
+    load_shard_results,
+)
+
+ALPHA = 0.05
+_Z95 = 1.959963984540054
+_RESAMPLES = 10_000
+_SEED = 83
+_NAMED = 5  # sample names quoted in a reason (the JSON lists them all)
+
+A_HIGHER, B_HIGHER = "A higher", "B higher"
+NO_DIFFERENCE, NOT_COMPARABLE = "no clear difference", "not comparable"
+
+#: Suites whose headline is the plain mean of a graded 0..1 trace field. The
+#: field is used only when it reproduces both saved headlines (_score_path);
+#: every other suite is compared on `is_correct`.
+GRADED_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "graphwalks": ("graphwalks_metrics", "f1"),
+    "spoken_squad": ("token_f1",),
+    "textvqa": ("vqa_soft_score",),
+}
+
+Result = Dict[str, Any]
+Entry = Tuple[Result, Dict[str, Any], Path]
+Question = Tuple[str, Optional[int]]
+
+
+class CompareError(ValueError):
+    """The two directories cannot be compared at all."""
+
+
+class Paired(NamedTuple):
+    """One question: its mean score in each run, and whether every attempt was
+    scored in both."""
+
+    a: float
+    b: float
+    scored: bool
+
+
+# --------------------------------------------------------------------------- #
+# Statistics
+# --------------------------------------------------------------------------- #
+def mcnemar_exact_p(wins: int, losses: int) -> float:
+    """Exact two-sided McNemar p: twice the smaller Binomial(n, 1/2) tail over
+    the n = wins + losses questions the runs disagree on, at most 1."""
+    n = wins + losses
+    term, tail = 1, 1
+    for k in range(min(wins, losses)):
+        term = term * (n - k) // (k + 1)
+        tail += term
+    return min(1.0, 2 * tail / 2**n)
+
+
+def mcnemar_interval(wins: int, losses: int, n: int) -> Tuple[float, float]:
+    """95% Bonett-Price (2012) interval of a paired difference of proportions:
+    a Wald interval with one question added to each discordant cell, so it
+    keeps a width when the runs agree on every question."""
+    up, down = (wins + 1) / (n + 2), (losses + 1) / (n + 2)
+    half = _Z95 * math.sqrt((up + down - (up - down) ** 2) / (n + 2))
+    return max(-1.0, up - down - half), min(1.0, up - down + half)
+
+
+def _batches(n: int) -> List[Tuple[int, int]]:
+    """_RESAMPLES draws of n values as array shapes of about 1M values each."""
+    rows = max(1, 1_000_000 // n)
+    full, rest = divmod(_RESAMPLES, rows)
+    return [(rows, n)] * full + ([(rest, n)] if rest else [])
+
+
+def sign_flip_p(diffs: Sequence[float]) -> float:
+    """Two-sided sign-flip p of a zero mean difference (seeded Monte Carlo)."""
+    d = np.asarray([x for x in diffs if x], dtype=float)
+    if not d.size:
+        return 1.0
+    rng = np.random.default_rng(_SEED)
+    observed = abs(float(d.sum())) - 1e-9
+    hits = sum(
+        int(
+            (np.abs((2 * rng.integers(0, 2, shape) - 1) @ d) >= observed).sum()
+        )
+        for shape in _batches(d.size)
+    )
+    return (hits + 1) / (_RESAMPLES + 1)
+
+
+def bootstrap_interval(
+    diffs: Sequence[float],
+) -> Optional[Tuple[float, float]]:
+    """95% percentile bootstrap interval of the mean difference, resampling
+    questions (seeded). None when all differences are the same: resampling
+    then shows no spread, which is not a zero uncertainty."""
+    d = np.asarray(diffs, dtype=float)
+    if d.size < 2 or float(np.ptp(d)) < 1e-12:
+        return None
+    rng = np.random.default_rng(_SEED)
+    means = [
+        d[rng.integers(0, d.size, shape)].mean(axis=1)
+        for shape in _batches(d.size)
+    ]
+    low, high = np.percentile(np.concatenate(means), [2.5, 97.5])
+    return float(low), float(high)
+
+
+def holm(p_values: Sequence[float]) -> List[float]:
+    """Holm step-down adjusted p-values, in the order given."""
+    out = [0.0] * len(p_values)
+    running = 0.0
+    order = sorted(range(len(p_values)), key=lambda i: p_values[i])
+    for rank, i in enumerate(order):
+        running = max(running, min(1.0, (len(p_values) - rank) * p_values[i]))
+        out[i] = running
+    return out
+
+
+def paired_statistics(pairs: Sequence[Paired]) -> Dict[str, Any]:
+    """The paired comparison of B with A over `pairs` (at least one), scores
+    and differences in points out of 100."""
+    diffs = [p.b - p.a for p in pairs]
+    wins = sum(d > 1e-9 for d in diffs)
+    losses = sum(d < -1e-9 for d in diffs)
+    n = len(pairs)
+    interval: Optional[Tuple[float, float]]
+    if all(x in (0.0, 1.0) for p in pairs for x in (p.a, p.b)):
+        test, p_value = "mcnemar_exact", mcnemar_exact_p(wins, losses)
+        interval = mcnemar_interval(wins, losses, n)
+    else:
+        test, p_value = "sign_flip", sign_flip_p(diffs)
+        interval = bootstrap_interval(diffs)
+    return {
+        "questions": n,
+        "score_a": round(sum(p.a for p in pairs) / n * 100.0, 2),
+        "score_b": round(sum(p.b for p in pairs) / n * 100.0, 2),
+        "difference": round(sum(diffs) / n * 100.0, 2),
+        "ci95": [round(x * 100.0, 2) for x in interval] if interval else None,
+        "b_wins": wins,
+        "b_losses": losses,
+        "ties": n - wins - losses,
+        "test": test,
+        "p_value": p_value,
+    }
+
+
+def _verdict(stats: Dict[str, Any], p_adjusted: float) -> str:
+    ci = stats["ci95"]
+    if p_adjusted >= ALPHA or (ci and ci[0] <= 0 <= ci[1]):
+        return NO_DIFFERENCE
+    return B_HIGHER if stats["difference"] > 0 else A_HIGHER
+
+
+# --------------------------------------------------------------------------- #
+# May the two results be compared?
+# --------------------------------------------------------------------------- #
+def _differing(a: Any, b: Any, prefix: str) -> List[str]:
+    """Dotted names of the fields in which two JSON values differ."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [
+            name
+            for key in sorted(set(a) | set(b))
+            for name in _differing(a.get(key), b.get(key), f"{prefix}.{key}")
+        ]
+    return [] if a == b else [prefix]
+
+
+def _pinned(entry: Entry) -> Optional[Dict[str, Any]]:
+    """What the run's evals scaffold pinned, without the endpoint address
+    (where the server listened is not how the model was asked). None when
+    metadata.json does not hold the condition the result names."""
+    result, metadata, _path = entry
+    names = (
+        str(result.get("model_name")),
+        str(result.get("model_short")),
+    )
+    cond = _evals_condition(metadata, names, str(result.get("format")))
+    scaffold = (cond or {}).get("scaffold") or {}
+    pinned = scaffold.get("pinned")
+    if scaffold.get("scaffold_id") != result.get("scaffold_id") or not (
+        isinstance(pinned, dict)
+    ):
+        return None
+    pinned = copy.deepcopy(pinned)
+    if isinstance(pinned.get("serving_environment"), dict):
+        pinned["serving_environment"].pop("endpoint", None)
+    return pinned
+
+
+def _result_problem(result: Result) -> Optional[str]:
+    """Why one result cannot be compared sample by sample, or None."""
+    from .runners.evals import REUSABLE_STATUSES
+
+    status = result.get("status")
+    if result.get("failed") or status not in REUSABLE_STATUSES:
+        return f"its status is {status!r}"
+    if result.get("smoke"):
+        return "it is a smoke result, never a score"
+    if result.get("shard"):
+        return f"it is shard {result['shard']} of a run, not a whole run"
+    if result.get("higher_is_better") is False:
+        return "its headline is a lower-is-better corpus metric"
+    traces = result.get("sample_traces")
+    if not isinstance(traces, list) or not traces:
+        return "it saved no per-sample traces"
+    if not all(
+        isinstance(t, dict) and t.get("sample_key") and "is_correct" in t
+        for t in traces
+    ):
+        return "its traces carry no sample_key or no is_correct"
+    if len({_trace_identity(t) for t in traces}) != len(traces):
+        return "several of its traces share one sample identity"
+    return None
+
+
+def _condition_problems(a: Entry, b: Entry) -> List[str]:
+    """The conditions in which the two results differ (empty: comparable). As
+    in the web run comparison, the served model id is not one of them."""
+    problems = []
+    shapes = [e[0].get("run_shape") for e in (a, b)]
+    if not all(isinstance(s, dict) for s in shapes):
+        problems.append("a result records no run_shape")
+    else:
+        fields = _differing(shapes[0], shapes[1], "run_shape")
+        fields = [f for f in fields if f != "run_shape.served_model_id"]
+        if fields:
+            problems.append("different " + ", ".join(fields))
+    if a[0].get("canonical_sync") != b[0].get("canonical_sync"):
+        problems.append("different canonical_sync (the suite's code or data)")
+    ids = [e[0].get("scaffold_id") for e in (a, b)]
+    if not all(ids):
+        problems.append("a result records no scaffold_id")
+    elif ids[0] != ids[1]:
+        pinned = [_pinned(e) for e in (a, b)]
+        fields = (
+            ["scaffold_id"]
+            if None in pinned
+            else _differing(pinned[0], pinned[1], "scaffold")
+        )
+        if fields:
+            problems.append(
+                f"different scaffold ids ({ids[0]}, {ids[1]}): "
+                + ", ".join(fields)
+            )
+    return problems
+
+
+# --------------------------------------------------------------------------- #
+# Pairing
+# --------------------------------------------------------------------------- #
+def _trace_score(trace: Dict[str, Any], path: Tuple[str, ...]) -> Any:
+    value: Any = trace
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value
+
+
+def _recount(result: Result, path: Tuple[str, ...]) -> Optional[float]:
+    """The mean of `path` over the scored traces, in points; None when a value
+    is not in 0..1 or nothing was scored."""
+    from .runners.eval_suites.base import is_scored
+
+    values = [
+        _trace_score(t, path) for t in result["sample_traces"] if is_scored(t)
+    ]
+    if not values or not all(
+        isinstance(v, (bool, int, float)) and 0 <= v <= 1 for v in values
+    ):
+        return None
+    return sum(values) / len(values) * 100.0
+
+
+def _is_headline(result: Result, path: Tuple[str, ...]) -> bool:
+    """Whether the mean of `path` is the saved headline (merge's tolerance)."""
+    mine, saved = _recount(result, path), result.get("accuracy")
+    return (
+        mine is not None
+        and isinstance(saved, (int, float))
+        and abs(mine - saved) <= 0.011
+    )
+
+
+def _score_path(a: Result, b: Result) -> Tuple[str, ...]:
+    path = GRADED_FIELDS.get(str(a.get("eval_name")))
+    if path and _is_headline(a, path) and _is_headline(b, path):
+        return path
+    return ("is_correct",)
+
+
+def _by_question(
+    result: Result, path: Tuple[str, ...]
+) -> Dict[Question, Dict[Any, Optional[float]]]:
+    """{question: {attempt: score, None when it was left unscored}}."""
+    from .runners.eval_suites.base import is_scored
+
+    out: Dict[Question, Dict[Any, Optional[float]]] = {}
+    for t in result["sample_traces"]:
+        key, position, attempt = _trace_identity(t)
+        score = float(_trace_score(t, path) or 0.0) if is_scored(t) else None
+        out.setdefault((key, position), {})[attempt] = score
+    return out
+
+
+def _label(question: Question) -> str:
+    key, position = question
+    return key if position is None else f"{key} (global_idx {position})"
+
+
+def _lost(result: Result) -> int:
+    """Samples the run counts in total_questions but saved no trace for."""
+    total = result.get("total_questions")
+    count = len(result["sample_traces"])
+    return max(0, total - count) if isinstance(total, int) else 0
+
+
+def compare_results(a: Entry, b: Entry) -> Dict[str, Any]:
+    """The comparison of one suite's two results (no verdict yet: that needs
+    the p-values of every suite, see compare_runs)."""
+    ra, rb = a[0], b[0]
+    row: Dict[str, Any] = {
+        "suite": ra.get("eval_name"),
+        "model_a": ra.get("model_name"),
+        "model_b": rb.get("model_name"),
+        "file_a": str(a[2]),
+        "file_b": str(b[2]),
+        "headline_a": ra.get("accuracy"),
+        "headline_b": rb.get("accuracy"),
+        "notes": [],
+    }
+    problems = [
+        f"run {side}: {problem}"
+        for side, result in (("A", ra), ("B", rb))
+        if (problem := _result_problem(result))
+    ]
+    if problems:
+        return _refuse(row, problems + _condition_problems(a, b))
+
+    path = _score_path(ra, rb)
+    sides = {"a": _by_question(ra, path), "b": _by_question(rb, path)}
+    questions = sorted(
+        set(sides["a"]) | set(sides["b"]),
+        key=lambda q: (q[1] is None, q[1] or 0, q[0]),
+    )
+    pairs, unscored, missing = [], {"a": 0, "b": 0}, {"a": 0, "b": 0}
+    for q in questions:
+        attempts = sorted(
+            set(sides["a"].get(q, {})) | set(sides["b"].get(q, {})), key=str
+        )
+        means = {}
+        scored = True
+        for side, by_question in sides.items():
+            have = by_question.get(q, {})
+            missing[side] += sum(k not in have for k in attempts)
+            unscored[side] += sum(v is None for v in have.values())
+            values = [have.get(k) for k in attempts]
+            scored = scored and None not in values
+            means[side] = sum(v or 0.0 for v in values) / len(attempts)
+        pairs.append(Paired(means["a"], means["b"], scored))
+
+    # A sample without a trace counts as 0 only where the run itself says it
+    # lost samples; otherwise the runs drew different questions.
+    problems += _condition_problems(a, b)
+    for side, other, result in (("a", "b", ra), ("b", "a", rb)):
+        only = [_label(q) for q in questions if q not in sides[side]]
+        row[f"only_in_{other}"] = only
+        if missing[side] <= _lost(result):
+            continue
+        if only:
+            named = ", ".join(only[:_NAMED] + ["..."] * (len(only) > _NAMED))
+            problems.append(
+                f"different question sets: {len(only)} question(s) of run "
+                f"{other.upper()} are not in run {side.upper()} ({named})"
+            )
+        else:
+            problems.append(
+                f"run {side.upper()} has no trace for {missing[side]} "
+                f"attempt(s) that run {other.upper()} made"
+            )
+    if problems:
+        return _refuse(row, problems)
+
+    row.update(
+        comparable=True,
+        score=".".join(path),
+        score_is_headline=_is_headline(ra, path) and _is_headline(rb, path),
+        unscored_a=unscored["a"],
+        unscored_b=unscored["b"],
+        missing_a=missing["a"],
+        missing_b=missing["b"],
+        **paired_statistics(pairs),
+    )
+    clean = [p for p in pairs if p.scored]
+    row["scored_only"] = (
+        None
+        if len(clean) == len(pairs) or not clean
+        else paired_statistics(clean)
+    )
+    _add_notes(row, ra, rb, len(pairs) - len(clean))
+    return row
+
+
+def _refuse(row: Dict[str, Any], problems: List[str]) -> Dict[str, Any]:
+    row.update(
+        comparable=False, verdict=NOT_COMPARABLE, reason="; ".join(problems)
+    )
+    return row
+
+
+def _add_notes(row: Dict[str, Any], ra: Result, rb: Result, n: int) -> None:
+    row["questions_not_fully_scored"] = n
+    if not row["score_is_headline"]:
+        row["notes"].append(
+            f"compares the mean of {row['score']}, which is not this suite's "
+            f"saved headline ({row['headline_a']} and {row['headline_b']}): "
+            "the verdict is not about the headline"
+        )
+    if n:
+        lost = [
+            row[f"unscored_{side}"] + row[f"missing_{side}"] for side in "ab"
+        ]
+        row["notes"].append(
+            f"unscored or missing samples count as 0 here ({lost[0]} in A, "
+            f"{lost[1]} in B); the saved headlines are {row['headline_a']} "
+            f"and {row['headline_b']}"
+        )
+    commits = [(r.get("gbench") or {}).get("commit") for r in (ra, rb)]
+    if commits[0] != commits[1]:
+        row["notes"].append(
+            "the runs used different gbench commits (same canonical_sync)"
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Two run directories
+# --------------------------------------------------------------------------- #
+def _match_suites(
+    a: List[Entry], b: List[Entry]
+) -> Tuple[List[Tuple[Entry, Entry]], List[Dict[str, Any]]]:
+    """(result pairs, refused rows). One result of a suite per run is a pair
+    whatever the models; with more, the same model and format are paired."""
+    pairs, refused = [], []
+    names = sorted({str(e[0].get("eval_name")) for e in a + b})
+    for name in names:
+        sides = [
+            [e for e in run if str(e[0].get("eval_name")) == name]
+            for run in (a, b)
+        ]
+        if len(sides[0]) == len(sides[1]) == 1:
+            pairs.append((sides[0][0], sides[1][0]))
+            continue
+        keys = [
+            [(e[0].get("model_short"), e[0].get("format")) for e in side]
+            for side in sides
+        ]
+        for key in sorted(set(keys[0] + keys[1]), key=str):
+            if keys[0].count(key) == keys[1].count(key) == 1:
+                pairs.append(
+                    (
+                        sides[0][keys[0].index(key)],
+                        sides[1][keys[1].index(key)],
+                    )
+                )
+                continue
+            row: Dict[str, Any] = {"suite": name, "notes": []}
+            refused.append(
+                _refuse(
+                    row,
+                    [
+                        f"{key[0]} ({key[1]}) has {keys[0].count(key)} "
+                        f"result(s) in run A and {keys[1].count(key)} in run B"
+                    ],
+                )
+            )
+    return pairs, refused
+
+
+def compare_runs(dir_a: Path, dir_b: Path) -> Dict[str, Any]:
+    """The report for two run directories (see the module docstring)."""
+    try:
+        found = [load_shard_results([Path(d)]) for d in (dir_a, dir_b)]
+    except MergeError as e:
+        raise CompareError(str(e)) from e
+    for directory, entries in zip((dir_a, dir_b), found):
+        if not entries:
+            raise CompareError(f"no eval result files under {directory}")
+    pairs, refused = _match_suites(found[0], found[1])
+    rows = [compare_results(a, b) for a, b in pairs]
+    tested = [r for r in rows if r["comparable"]]
+    adjusted = holm([r["p_value"] for r in tested])
+    # The same question with the unscored samples left out: a difference made
+    # by an outage is not a difference between the models.
+    strict = holm([(r["scored_only"] or r)["p_value"] for r in tested])
+    for row, p, p_strict in zip(tested, adjusted, strict):
+        row["p_holm"] = p
+        row["verdict"] = _verdict(row, p)
+        rests = row["questions_not_fully_scored"]
+        if row["verdict"] == NO_DIFFERENCE or not rests:
+            continue
+        only = row["scored_only"]
+        if only is None or _verdict(only, p_strict) != row["verdict"]:
+            row["notes"].append(
+                f"{row['verdict']} only because of unscored or missing "
+                "samples: not so on the questions both runs scored"
+            )
+            row["verdict"] = NO_DIFFERENCE
+    return {
+        "run_a": str(dir_a),
+        "run_b": str(dir_b),
+        "alpha": ALPHA,
+        "p_adjustment": f"Holm over {len(tested)} suite(s)",
+        "suites": sorted(rows + refused, key=lambda r: str(r["suite"])),
+    }
+
+
+def _p_text(p: float) -> str:
+    return "<0.0001" if p < 0.0001 else f"{p:.4f}"
+
+
+def format_table(report: Dict[str, Any]) -> str:
+    """The report as a short plain-text table, its notes below it."""
+    header = ["Suite", "N", "A", "B", "B-A", "95% CI", "W/L/T", "p", "p Holm"]
+    lines, below = [header + ["Verdict"]], []
+    for r in report["suites"]:
+        if not r["comparable"]:
+            lines.append([str(r["suite"])] + ["-"] * 8 + [r["verdict"]])
+            below.append(f"{r['suite']}: not comparable: {r['reason']}")
+            continue
+        ci = r["ci95"]
+        lines.append(
+            [
+                str(r["suite"]),
+                str(r["questions"]),
+                f"{r['score_a']:.2f}",
+                f"{r['score_b']:.2f}",
+                f"{r['difference']:+.2f}",
+                f"[{ci[0]:+.2f}, {ci[1]:+.2f}]" if ci else "-",
+                f"{r['b_wins']}/{r['b_losses']}/{r['ties']}",
+                _p_text(r["p_value"]),
+                _p_text(r["p_holm"]),
+                r["verdict"],
+            ]
+        )
+        below += [f"{r['suite']}: {note}" for note in r["notes"]]
+    widths = [max(len(line[i]) for line in lines) for i in range(len(header))]
+    text = [
+        "  ".join([c.ljust(w) for c, w in zip(line, widths)] + [line[-1]])
+        for line in lines
+    ]
+    text.insert(1, "-" * max(len(t) for t in text))
+    return "\n".join(
+        [f"A = {report['run_a']}", f"B = {report['run_b']}", ""]
+        + text
+        + [
+            "",
+            "N: questions paired; W/L/T: questions where B scores higher / "
+            "lower / the same.",
+            f"Verdicts use p Holm < {report['alpha']} "
+            f"({report['p_adjustment']}); intervals are per suite, "
+            "not adjusted.",
+            "'no clear difference' does not show the runs are equal: read "
+            "the interval.",
+        ]
+        + [f"  - {note}" for note in below]
+    )
+
+
+def write_report(report: Dict[str, Any], out_dir: Path) -> Path:
+    """Write comparison.json into a new directory of its own (`out_dir`, else
+    <name>-2, ...) and return its path."""
+    from .utils.log_manager import create_unique_dir, write_redacted_json
+
+    directory = create_unique_dir(Path(out_dir).parent, Path(out_dir).name)
+    path = directory / "comparison.json"
+    write_redacted_json(path, json.loads(json.dumps(report, default=str)))
+    return path
