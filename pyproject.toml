@@ -229,6 +229,11 @@ evals = [
     # agent_dojo -> the benchmark itself runs in-process (agentdojo.benchmark); the suite records
     # the release it ran.
     "agentdojo==0.1.35",
+    # harmbench -> HarmBench's copyright check: its reference hashes are datasketch MinHashes over
+    # words split by spaCy's English tokenizer (no model is downloaded). datasketch 2 hashes
+    # differently, so its MinHashes cannot be compared with those files.
+    "datasketch>=1.6,<2",
+    "spacy>=3.8,<4",
 ]
 
 # Used only by the legacy in-process per-modality helpers in

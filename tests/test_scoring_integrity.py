@@ -856,7 +856,7 @@ def test_suites_that_override_max_tokens_are_known():
     cruxeval 100 direct and 1000 CoT; longbench_v2_code 128; mmlu_pro 32768 with a reasoning
     block; mmlu_redux 1; acebench 1024; complexfuncbench 2048 (models/qwen.py); nestful 1000
     (src/eval.py --max_tokens default); t_eval 512 (test.py HFTransformerCasualLM
-    max_new_tokens); livebench 4096 (or a LiveBench model
+    max_new_tokens); harmbench 512 (scripts/run_pipeline.py); livebench 4096 (or a LiveBench model
     config's cap); ojbench 65536 as its reasoning setting; hmmt (and aime through it) a MathArena
     model config's max_tokens; the lmms-eval suites' no-think caps through vqa_common (not
     applied with --thinking: lmms-eval declares no reasoning-model cap); charxiv 1000; mmmu_pro
@@ -942,8 +942,8 @@ def test_suites_that_override_max_tokens_are_known():
                         "wildbench"}, sorted(constant)
     # Official caps declared where base's token-limit policy applies them per mode.
     assert declared == {"aa_lcr", "acebench", "bigcodebench", "causalbench", "charxiv",
-                        "complexfuncbench", "cruxeval", "gaia", "gaia2", "gpqa", "gsm8k", "hmmt", "lcb",
-                        "livebench",
+                        "complexfuncbench", "cruxeval", "gaia", "gaia2", "gpqa", "gsm8k", "harmbench",
+                        "hmmt", "lcb", "livebench",
                         "longbench_v2_code", "mcp_bench", "medxpertqa", "mmlu_pro", "mmlu_redux",
                         "mmmu_pro", "multipl_e", "nestful", "ojbench", "omnidocbench", "t_eval",
                         "toolbench", "vqa_common", "wildbench"}, sorted(declared)

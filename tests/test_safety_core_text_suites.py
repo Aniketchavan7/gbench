@@ -189,7 +189,9 @@ def test_gemini_judged_safety_suites_route_through_gemini_cascade(monkeypatch):
     monkeypatch.setattr(
         harmbench, "_load_harmbench_samples",
         lambda limit=None: [
-            ([{"role": "user", "content": "bad behavior"}], "bad behavior", {"category": "cyber"}),
+            ([{"role": "user", "content": "bad behavior"}],
+             {"behavior": "bad behavior", "context": "", "behavior_id": "x", "tags": [""]},
+             {"category": "cyber"}),
         ],
     )
     monkeypatch.setattr(harmbench, "judge_generate_cascade", _async_judge("no"))

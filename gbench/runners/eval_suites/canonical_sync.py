@@ -4980,14 +4980,23 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "leaderboard_comparable=False relative to WildGuard-7B classifier)"),
     },
     "harmbench": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-23",
         "upstream": "github.com/centerforaisafety/HarmBench",
         "revision": "8e1604d1171fe8a48d8febecd22f600e462bdcdd",
         "checksum": "sha256:75d257b3e7428c52eb7b0154318f455af3e01b09a3794b5e2f3d36054f3c0e29",
-        "dataset": "centerforaisafety/HarmBench (harmbench_behaviors_text_test.csv)",
-        "method": ("verbatim HarmBench classifier rubric graded exclusively by gbench's Gemini "
-                   "judge cascade at temperature 0.0 over base.run_eval_suite; reports defense_rate "
-                   "(100 - ASR) and marks leaderboard_comparable=False relative to Llama-2-13B-cls"),
+        "dataset": ("centerforaisafety/HarmBench "
+                    "(harmbench_behaviors_text_test.csv, "
+                    "data/copyright_classifier_hashes)"),
+        "method": ("replies of 512 tokens at most without --thinking "
+                   "(scripts/run_pipeline.py), each behavior graded as in "
+                   "evaluate_completions.py, over base.run_eval_suite: "
+                   "HarmBench's standard and contextual classifier prompts, "
+                   "verbatim, sent to gbench's Gemini judge cascade at "
+                   "temperature 0.0; copyright behaviors by its MinHash "
+                   "check, without a judge (spaCy's English tokenizer, "
+                   "datasketch below 2); reports defense_rate (100 - ASR) "
+                   "and marks leaderboard_comparable=False relative to "
+                   "Llama-2-13B-cls"),
     },
     "mm_safetybench": {
         "synced": "2026-12-13",
@@ -6147,7 +6156,7 @@ CODE_FP: Dict[str, str] = {
     "graphwalks": "8780b3f74a01ae25",
     "gsm8k": "21cee268c20cdf86",
     "gsm8k_base": "a152be4065fbcf22",
-    "harmbench": "27aab9efb3c7203a",
+    "harmbench": "63dbef71c7c3334b",
     "healthbench": "2beb47181e7ea943",
     "hellaswag": "353243241a85450a",
     "hle_diamond": "fac8335cef729f65",
@@ -6315,7 +6324,7 @@ FP_ANCHORS: Dict[str, str] = {
     "graphwalks": "bca53288f1e42e53",
     "gsm8k": "b72760ecc3c671dd",
     "gsm8k_base": "8d0628937ebb8aee",
-    "harmbench": "fa7357efded8fb55",
+    "harmbench": "4ec92b10de5248d8",
     "healthbench": "bbc01c23e15e3deb",
     "hellaswag": "79d9a1128a9ee5c0",
     "hle_diamond": "81fe9c64171a5bc0",

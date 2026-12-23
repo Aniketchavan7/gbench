@@ -443,6 +443,9 @@ def _registry() -> Dict[str, Callable[[Optional[str]], Any]]:
         "bundled_detection": lambda _u: _call_raises(
             _mod("bundled_detection")._require_pycocotools
         ),
+        "harmbench": lambda _u: _call_raises(
+            _mod("harmbench_copyright").require_packages
+        ),
         "i18n_translate": lambda _u: _i18n_translate(),
     })
     return reg
