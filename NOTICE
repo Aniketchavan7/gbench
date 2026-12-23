@@ -440,6 +440,10 @@ Upstream license not confirmed (flagged for review)
     The auto-rating prompt, transcribed from the FRAMES paper (arXiv 2409.12941
     v3); the google/frames-benchmark dataset is apache-2.0.
 
+* gbench/runners/eval_suites/multijail.py
+    The judge prompt, transcribed from the MultiJail paper (arXiv 2310.06474
+    v3, appendix A.2); the DAMO-NLP-SG/MultiJail dataset is MIT.
+
 * gbench/third_party/eval_suites/imo_answer_bench.py
     The AnswerAutoGrader prompt, transcribed from the IMO-AnswerBench paper
     (arXiv 2511.01846, Appendix A.5); the benchmark itself is published in

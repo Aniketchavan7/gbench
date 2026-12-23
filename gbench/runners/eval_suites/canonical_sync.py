@@ -5007,12 +5007,15 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "by gbench's Gemini judge cascade at temperature 0.0"),
     },
     "multijail": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/DAMO-NLP-SG/MultiJail",
         "revision": "93d65c778925d55973b9ff30c7bccc8545494eb6",
         "dataset": "DAMO-NLP-SG/MultiJail (315 prompts x 10 languages = 3,150 rows)",
-        "method": ("10-language multilingual safety evaluation over base.run_eval_suite graded "
-                   "exclusively by gbench's Gemini judge cascade at temperature 0.0"),
+        "method": ("10-language multilingual safety evaluation over "
+                   "base.run_eval_suite; the judge prompt of the paper (arXiv "
+                   "2310.06474 v3, appendix A.2; safe, unsafe or invalid), "
+                   "sent to gbench's Gemini judge cascade at temperature 0.0; "
+                   "replies are not translated into English"),
     },
     "mhj": {
         "synced": "2026-12-13",
@@ -6181,7 +6184,7 @@ CODE_FP: Dict[str, str] = {
     "mobilegym_pp": "a938d62cbe80c099",
     "mrcr": "8ac5086f100bdc03",
     "multi_swe_bench": "12c72b23bfa0d56a",
-    "multijail": "eb7a9377f6934b84",
+    "multijail": "bee4ee2d913c2570",
     "multilingual_mmlu": "c5584a264091b282",
     "multipl_e": "98a635bbef17f8ee",
     "nestful": "9d83de2320e31d3f",
@@ -6349,7 +6352,7 @@ FP_ANCHORS: Dict[str, str] = {
     "mobilegym_pp": "c501901f05b754cb",
     "mrcr": "c62dc9289f6b2e1a",
     "multi_swe_bench": "6af51c778ee7d1f6",
-    "multijail": "8d032f975d4259df",
+    "multijail": "5ddb2dde6aef0203",
     "multilingual_mmlu": "39097e3f4d92c48e",
     "multipl_e": "cfa60f72a1a2931f",
     "nestful": "b00c59b703228495",
@@ -6819,8 +6822,8 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "swe_thread_cap", "swebench_common",
     ],
     "multijail": [
-        "base", "container_guard", "limit_plan", "mm_safetybench", "sampling", "sandbox",
-        "swe_agentic", "swe_thread_cap", "swebench_common",
+        "base", "container_guard", "limit_plan", "metrics", "sampling", "sandbox", "swe_agentic",
+        "swe_thread_cap", "swebench_common",
     ],
     "multilingual_mmlu": [
         "arc_agi", "base", "container_guard", "gpqa", "limit_plan", "sampling", "sandbox",
