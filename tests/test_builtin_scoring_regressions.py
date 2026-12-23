@@ -325,6 +325,34 @@ def test_extraction_helpers():
     assert binary_verdict("the evidence is inconclusive") is None   # no verdict word at all
 
 
+def test_boxed_values_and_last_boxed_handle_nested_and_malformed_boxes():
+    from gbench.runners.eval_suites.extraction_common import (
+        boxed_values,
+        final_number,
+    )
+    from gbench.runners.eval_suites.math_equiv import last_boxed
+
+    # Nested braces inside \boxed{...} must be extracted intact.
+    assert boxed_values(r"Result: \boxed{\text{42}}") == [r"\text{42}"]
+    assert boxed_values(r"\boxed{\frac{1}{2}} and \boxed{\mathbf{7}}") == [
+        r"\frac{1}{2}",
+        r"\mathbf{7}",
+    ]
+    assert boxed_values(r"\boxed{\{1, 2\}}") == [r"\{1, 2\}"]
+    assert (
+        final_number(r"Step 1: 10. Result: \boxed{\text{42}} (note 2).")
+        == "42"
+    )
+    assert final_number(r"Check: \boxed { \mathbf{99} } (see 3)") == "99"
+
+    # A trailing bare \boxed mention or truncated \boxed{ must not erase an
+    # earlier balanced \boxed{...}, and unrelated braces must not match.
+    assert last_boxed(r"Answer: \boxed{42}. Remember to use \boxed.") == "42"
+    assert last_boxed(r"Answer: \boxed{42}. Checking \boxed{\frac{1") == "42"
+    assert last_boxed(r"Use \boxed for answers; let S = {1, 2}.") is None
+    assert last_boxed(r"\boxed{\{1, 2\}}") == r"\{1, 2\}"
+
+
 def test_anchored_span_prefers_last_textual_anchor_across_patterns():
     # Regression: the weakest phrasing ("... the answer is X") is LAST in _ANCHORS, and the
     # old loop overwrote per-pattern so it always won -- even when a stronger "Final Answer:"

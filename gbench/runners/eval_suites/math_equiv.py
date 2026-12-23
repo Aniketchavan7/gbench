@@ -59,24 +59,33 @@ def _box(s: str) -> str:
     return s if ("\\boxed" in s or s.startswith("$")) else "\\boxed{" + s + "}"
 
 
+def _is_escaped(text: str, idx: int) -> bool:
+    bs = 0
+    k = idx - 1
+    while k >= 0 and text[k] == "\\":
+        bs += 1
+        k -= 1
+    return (bs % 2) == 1
+
+
 def last_boxed(text: str) -> Optional[str]:
     """Contents of the LAST balanced ``\\boxed{...}`` in *text*, or None."""
-    idx = text.rfind("\\boxed")
-    if idx < 0:
+    if not text:
         return None
-    i = text.find("{", idx)
-    if i < 0:
-        return None
-    depth, j = 0, i
-    while j < len(text):
-        if text[j] == "{":
-            depth += 1
-        elif text[j] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[i + 1:j]
-        j += 1
-    return None
+    last: Optional[str] = None
+    for m in re.finditer(r"\\boxed\s*\{", text):
+        i = m.end() - 1
+        depth = 0
+        j = i
+        while j < len(text):
+            ch = text[j]
+            if ch in "{}" and not _is_escaped(text, j):
+                depth += 1 if ch == "{" else -1
+                if depth == 0:
+                    last = text[i + 1 : j]
+                    break
+            j += 1
+    return last
 
 
 _NORM_STRIP = (
