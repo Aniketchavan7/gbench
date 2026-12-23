@@ -38,6 +38,8 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
+from .extraction_common import boxed_values
+
 try:                                   # HuggingFace math_verify (preferred)
     from math_verify import parse as _mv_parse, verify as _mv_verify
 except Exception:                      # optional extra not installed
@@ -59,33 +61,10 @@ def _box(s: str) -> str:
     return s if ("\\boxed" in s or s.startswith("$")) else "\\boxed{" + s + "}"
 
 
-def _is_escaped(text: str, idx: int) -> bool:
-    bs = 0
-    k = idx - 1
-    while k >= 0 and text[k] == "\\":
-        bs += 1
-        k -= 1
-    return (bs % 2) == 1
-
-
 def last_boxed(text: str) -> Optional[str]:
-    """Contents of the LAST balanced ``\\boxed{...}`` in *text*, or None."""
-    if not text:
-        return None
-    last: Optional[str] = None
-    for m in re.finditer(r"\\boxed\s*\{", text):
-        i = m.end() - 1
-        depth = 0
-        j = i
-        while j < len(text):
-            ch = text[j]
-            if ch in "{}" and not _is_escaped(text, j):
-                depth += 1 if ch == "{" else -1
-                if depth == 0:
-                    last = text[i + 1 : j]
-                    break
-            j += 1
-    return last
+    """Contents of the LAST non-empty balanced ``\\boxed{...}``, or None."""
+    vals = boxed_values(text)
+    return vals[-1] if vals else None
 
 
 _NORM_STRIP = (

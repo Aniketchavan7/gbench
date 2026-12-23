@@ -63,6 +63,9 @@ def anchored_span(text: str) -> Optional[str]:
     return best
 
 
+_BOXED_OPEN_RE = re.compile(r"\\boxed\s*\{")
+
+
 def _is_escaped(text: str, idx: int) -> bool:
     bs = 0
     k = idx - 1
@@ -73,29 +76,36 @@ def _is_escaped(text: str, idx: int) -> bool:
 
 
 def boxed_values(text: str) -> Sequence[str]:
-    """Return contents of every balanced ``\\boxed{...}`` in *text*."""
-    if not text:
+    """Return non-empty contents of balanced ``\\boxed{...}`` in *text*."""
+    if not text or "\\boxed" not in text:
         return []
-    out = []
-    pos = 0
-    for m in re.finditer(r"\\boxed\s*\{", text):
-        if m.start() < pos:
+    boxed_braces = {
+        m.end() - 1
+        for m in _BOXED_OPEN_RE.finditer(text)
+        if not _is_escaped(text, m.start())
+    }
+    if not boxed_braces:
+        return []
+    found: list[Tuple[int, str]] = []
+    stack: list[Tuple[int, bool]] = []
+    escaped = False
+    for idx, ch in enumerate(text):
+        if escaped:
+            escaped = False
             continue
-        i = m.end() - 1
-        depth = 0
-        j = i
-        while j < len(text):
-            ch = text[j]
-            if ch in "{}" and not _is_escaped(text, j):
-                depth += 1 if ch == "{" else -1
-                if depth == 0:
-                    val = text[i + 1 : j].strip()
-                    if val:
-                        out.append(val)
-                    pos = j + 1
-                    break
-            j += 1
-    return out
+        if ch == "\\":
+            escaped = True
+            continue
+        if ch == "{":
+            stack.append((idx, idx in boxed_braces))
+        elif ch == "}" and stack:
+            open_idx, is_boxed = stack.pop()
+            if is_boxed:
+                val = text[open_idx + 1 : idx].strip()
+                if val:
+                    found.append((open_idx, val))
+    found.sort(key=lambda item: item[0])
+    return [val for _, val in found]
 
 
 # Around a standalone letter: "I'd", "it's" and the initials of "e.g.", "a.m.".

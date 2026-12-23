@@ -6107,7 +6107,7 @@ CODE_FP: Dict[str, str] = {
     "deepsearch_qa": "f11c53020594df02",
     "deepswe": "7391f0e5044e2119",
     "docvqa": "82312ee15521a797",
-    "extraction_common": "9936fd714d6755e5",
+    "extraction_common": "78fef03ada1241ec",
     "fc_common": "2e1f1fd3ce64dd3d",
     "fleurs_asr": "ba6fd456e3704035",
     "fortress": "165c39b1861ea15a",

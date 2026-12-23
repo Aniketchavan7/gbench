@@ -345,12 +345,27 @@ def test_boxed_values_and_last_boxed_handle_nested_and_malformed_boxes():
     )
     assert final_number(r"Check: \boxed { \mathbf{99} } (see 3)") == "99"
 
-    # A trailing bare \boxed mention or truncated \boxed{ must not erase an
-    # earlier balanced \boxed{...}, and unrelated braces must not match.
+    # A trailing bare \boxed mention, empty \boxed{}, or truncated \boxed{
+    # must not erase an earlier balanced \boxed{...}, and unrelated braces
+    # or escaped \\boxed{...} must not match.
     assert last_boxed(r"Answer: \boxed{42}. Remember to use \boxed.") == "42"
     assert last_boxed(r"Answer: \boxed{42}. Checking \boxed{\frac{1") == "42"
+    assert last_boxed(r"\boxed{42} \boxed{}") == "42"
+    assert last_boxed(r"\boxed{42} \boxed{   }") == "42"
+    assert last_boxed(r"\boxed{}") is None
     assert last_boxed(r"Use \boxed for answers; let S = {1, 2}.") is None
+    assert last_boxed(r"\\boxed{42}") is None
+    assert boxed_values(r"\\boxed{42}") == []
+    assert last_boxed(r"\\\boxed{42}") == "42"
     assert last_boxed(r"\boxed{\{1, 2\}}") == r"\{1, 2\}"
+
+    # Linear-time guard: many unclosed \boxed{ tokens must not stall.
+    import time
+
+    t0 = time.monotonic()
+    assert last_boxed(r"\boxed{" * 2000) is None
+    assert boxed_values(r"\boxed{" * 2000) == []
+    assert time.monotonic() - t0 < 0.5
 
 
 def test_anchored_span_prefers_last_textual_anchor_across_patterns():
