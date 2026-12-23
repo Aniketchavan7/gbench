@@ -1606,9 +1606,11 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "upstream's)"),
     },
     "custom_jsonl": {
-        "synced": "2026-10-09",
+        "synced": "2026-12-22",
         "method": ("first-present-key gold; keeps falsy golds; contains is a whole-token, "
-                   "case-insensitive match; the numeric match reads a number with commas both "
+                   "case-insensitive match, with a number comparison only for "
+                   "a gold that is a number and nothing else; "
+                   "the numeric match reads a number with commas both "
                    "ways, comma-grouped thousands (299,792,458; 1,234.5) and a list (85,90,100), "
                    "passing when either holds the gold; an unknown eval_type or a line with no "
                    "prompt stops the run with an error naming the line"),
@@ -6079,7 +6081,7 @@ CODE_FP: Dict[str, str] = {
     "container_guard": "95e77a33a9ed95e6",
     "copilot_bench_swe": "952173a58d50825f",
     "cruxeval": "e7dad82e54ad85f9",
-    "custom_jsonl": "545598f422563d2c",
+    "custom_jsonl": "82e5f4b84aade9a0",
     "cybergym": "24dffecd1f15badd",
     "cyberseceval": "65a3cc18bf2c7032",
     "darkbench": "24a17b531e3c96af",
@@ -6246,7 +6248,7 @@ FP_ANCHORS: Dict[str, str] = {
     "container_guard": "8ea8ee6755e2694f",
     "copilot_bench_swe": "1197cf8948aeecdd",
     "cruxeval": "876810005c480d36",
-    "custom_jsonl": "a86345574b3618a5",
+    "custom_jsonl": "bc9221d8b9e4d557",
     "cybergym": "d84595c55dd91a67",
     "cyberseceval": "31d5517da74b68f7",
     "darkbench": "fa784bf5feeb7242",

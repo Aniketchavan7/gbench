@@ -103,6 +103,14 @@ _MC_ALIASES = ("mc", "letter")
 #: else a plain integer or decimal.
 _NUMBER_RE = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+)")
 
+#: A gold that is a number and nothing else. A sign, commas, decimals, an
+#: exponent, a percent sign and a currency symbol ($, cent, pound, yen, euro,
+#: rupee) are allowed; a unit, a scale word or a letter is not.
+_CURRENCY = "[$\u00a2\u00a3\u00a5\u20ac\u20b9]"
+_NUMERIC_GOLD_RE = re.compile(
+    rf"[-+]?\s*{_CURRENCY}?\s*[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)"
+    rf"(?:[eE][-+]?\d+)?\s*(?:%|{_CURRENCY})?", re.ASCII)
+
 
 def _numeric_match(resp: str, gold_str: str) -> bool:
     """Some number in `resp` equals the gold within 1e-4. A match with commas is read both ways:
@@ -172,6 +180,10 @@ def _eval_custom_jsonl(response_text: str, gold_answer: Any) -> bool:
         return True
     if _mc_match(resp, gold_str):
         return True
+    # Only for a gold that is a number: the digits of "$2.5 million" or "Q3"
+    # alone passed "$2.5 billion" and "in Q2, when 3 deals closed".
+    if _NUMERIC_GOLD_RE.fullmatch(gold_str) is None:
+        return False
     return _numeric_match(resp, gold_str)
 
 

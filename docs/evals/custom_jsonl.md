@@ -34,7 +34,7 @@ Deterministic, using the strategy the row declares in `eval_type`:
 
 | `eval_type` | Passes when |
 |---|---|
-| `contains` *(default)* | the response equals the gold or contains it as a whole token (case-insensitive; no letter, digit or underscore right before or after it, so `Au` is not found in `because` and `4` not in `14`); failing that, a one-letter gold passes when the model's stated choice is that letter, and a numeric gold when some number in the response equals it within 1e-4 |
+| `contains` *(default)* | the response equals the gold or contains it as a whole token (case-insensitive; no letter, digit or underscore right before or after it, so `Au` is not found in `because` and `4` not in `14`); failing that, a one-letter gold passes when the model's stated choice is that letter, and a gold that is only a number (a sign, commas, a currency symbol and a percent sign are allowed: `$1,200`, `12%`) when some number in the response equals it within 1e-4. A gold with a unit or a word (`$2.5 million`, `30 days`, `Q3`) passes only as a whole token |
 | `exact` | the whole response, surrounding whitespace stripped, equals the gold (case-insensitive), nothing else |
 | `numeric` | some number in the response equals the gold within 1e-4. A number with commas is read both ways, as one number with comma-grouped thousands (`299,792,458`, `1,234.5`) and as a list (`85,90,100`, `(100,200)`), and passes when either reading holds the gold |
 | `multiple_choice` (also `mc`, `letter`) | the model's *stated* choice (a boxed letter, else the letter after an answer anchor, else the last standalone letter A-J) is the gold letter |

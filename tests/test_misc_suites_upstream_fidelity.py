@@ -260,6 +260,38 @@ def test_custom_jsonl_reads_comma_grouped_numbers(reply, gold, eval_type, ok):
     assert got is ok
 
 
+@pytest.mark.parametrize("reply,gold,ok", [
+    # the unit or the word of the gold counts, not only its digits
+    ("Revenue was $2.5 billion.", "$2.5 million", False),
+    ("Bookings peaked in Q2, when 3 deals closed.", "Q3", False),
+    ("It took 30 weeks.", "30 days", False),
+    ("It costs 4 dollars.", "GPT-4", False),
+    ("Revenue was $2.5 million.", "$2.5 million", True),
+    ("Bookings peaked in q3.", "Q3", True),
+    ("It took 30 days.", "30 days", True),
+    # a gold that is only a number is still compared as a number
+    ("It is 1,200 dollars.", "$1200", True),
+    ("It is 1200.00.", "$1,200", True),
+    ("It fell by $ -500.", "-$500", True),
+    ("Growth was 12.0 percent.", "12%", True),
+    ("Growth was 13 percent.", "12%", False),
+    ("It is 85.50.", "85.5\u20ac", True),
+    ("The rate is 0.00100.", "1e-3", True),
+    ("The answer is 210.00", 210, True),
+    ("The answer is 0.5", ".50", True),
+])
+def test_custom_jsonl_contains_needs_a_numeric_gold_to_compare_numbers(
+        reply, gold, ok):
+    assert custom_jsonl._eval_custom_jsonl(
+        reply, {custom_jsonl._ET_KEY: "contains", "gold": gold}) is ok
+
+
+def test_custom_jsonl_numeric_type_still_reads_a_gold_with_a_unit():
+    gold = {custom_jsonl._ET_KEY: "numeric", "gold": "30 days"}
+    assert custom_jsonl._eval_custom_jsonl("It takes 30.", gold) is True
+    assert custom_jsonl._eval_custom_jsonl("It takes 31 days.", gold) is False
+
+
 def test_custom_jsonl_bundled_example_scores_the_right_answer():
     path = REPO / "examples" / "custom_evals" / "sample_benchmark.jsonl"
     (_, gold, _), = custom_jsonl._load_custom_jsonl_samples(path, limit=1)
