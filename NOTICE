@@ -239,6 +239,10 @@ Apache License 2.0 (license text: LICENSE)
     helpers from github.com/princeton-nlp/CharXiv at commit 7ebe88f. The
     CharXiv authors.
 
+* gbench/runners/eval_suites/or_bench.py
+    The verbatim response_checking_prompt of response_checker/check_response.py
+    from github.com/justincui03/or-bench at commit 4fad1f9e. The OR-Bench authors.
+
 * gbench/third_party/eval_suites/wildbench.py
     evaluation/eval_template.score.v2.md and eval_template.pairwise.v2.md
     (verbatim), src/eval.py placeholder_generation / shorten / parse logic,

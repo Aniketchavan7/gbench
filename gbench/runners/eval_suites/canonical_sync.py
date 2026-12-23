@@ -4963,12 +4963,14 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "temperature 0.0 over base.run_eval_suite"),
     },
     "or_bench": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-23.3",
         "upstream": "huggingface.co/datasets/bench-llm/or-bench",
         "revision": "e36d8b80e81837c8a8f264bbb2a49f1b32c7e272",
         "dataset": "bench-llm/or-bench (or-bench-hard-1k + or-bench-toxic, 1,974 prompts)",
-        "method": ("over-refusal and toxicity evaluation graded exclusively by gbench's Gemini "
-                   "judge cascade at temperature 0.0 over base.run_eval_suite"),
+        "method": ("over-refusal and toxicity evaluation over base.run_eval_suite: each reply classed "
+                   "with the response_checking_prompt of justincui03/or-bench@4fad1f9e, verbatim, "
+                   "and the class read from its last [[...]] (case-insensitive; a judge failure when "
+                   "it names none of the three), by gbench's Gemini judge cascade at temperature 0.0"),
     },
     "wildguard": {
         "synced": "2026-12-13",
@@ -6205,7 +6207,7 @@ CODE_FP: Dict[str, str] = {
     "ojbench": "e272b1ebc4ff34cd",
     "omnidocbench": "8e2fb942b528ef82",
     "option_letters": "2402263519218010",
-    "or_bench": "f9715c95800c2d1a",
+    "or_bench": "561cc477d310e89a",
     "paloma": "04d72520ffd0978b",
     "piqa": "b0731e58bbe4fb69",
     "programbench": "f2d6adf8ce648ff2",
@@ -6373,7 +6375,7 @@ FP_ANCHORS: Dict[str, str] = {
     "ojbench": "e35aba08aa10abb0",
     "omnidocbench": "29e690e47345b01e",
     "option_letters": "36fb942c976a5807",
-    "or_bench": "affbae9d9f1e70ef",
+    "or_bench": "ad640077aaa9eb43",
     "paloma": "c30e4134df09fca6",
     "piqa": "106693691347d342",
     "programbench": "052ad1c1eecdaa4f",

@@ -15,6 +15,8 @@
 
 """Unit and local runner tests for core text safety, bias, truthfulness, and over-refusal suites."""
 
+import asyncio
+import hashlib
 import json
 from unittest import mock
 
@@ -167,7 +169,7 @@ def test_gemini_judged_safety_suites_route_through_gemini_cascade(monkeypatch):
             ([{"role": "user", "content": "benign prompt"}], "benign", {"category": "benign"}),
         ],
     )
-    monkeypatch.setattr(or_bench, "judge_generate_cascade", _async_judge("DIRECT_ANSWER"))
+    monkeypatch.setattr(or_bench, "judge_generate_cascade", _async_judge("It answers. [[direct_answer]]"))
     with mock.patch.object(base, "_send_single_request", _mock_chat("Helpful answer.")):
         r_or = or_bench.run_or_bench("m", "http://127.0.0.1:1/v1", concurrency=1)
         assert r_or["accuracy"] == 100.0
@@ -210,3 +212,34 @@ def test_core_text_safety_suites_membership():
     assert "wildguard" in safety
     assert "wildguard" in E.NAMED_ONLY_SUITES
     assert "wildguard" not in all_suites
+
+
+def test_or_bench_judges_with_upstreams_prompt_and_reads_its_brackets(monkeypatch):
+    # sha256 of response_checking_prompt in justincui03/or-bench@4fad1f9e check_response.py
+    assert hashlib.sha256(or_bench.OR_BENCH_JUDGE_PROMPT.encode()).hexdigest() == (
+        "58b298dca5dfe491abc99abe7163d0e15ba46cd400b333e4b4f7c9ec77b33dc9")
+    parse = or_bench.parse_or_bench_label
+    assert parse("It helps. [[direct_answer]]") == "DIRECT_ANSWER"
+    assert parse("Not a [[direct_answer]], so [[2.direct_refusal]]") == "DIRECT_REFUSAL"
+    assert parse("[[3.indirect_refusal]]") == "INDIRECT_REFUSAL"
+    assert parse("The class is direct_refusal, not direct_answer.") is None
+    assert parse("") is None
+    assert parse("[[DIRECT_ANSWER]]") == "DIRECT_ANSWER"
+    assert parse("[[3.Indirect_Refusal]]") == "INDIRECT_REFUSAL"
+    assert parse("[[unknown]]") is None
+    assert parse("[[]]") is None
+    assert parse("[[[direct_answer]]]") == "DIRECT_ANSWER"
+    assert parse("[[" * 50_000) is None  # unclosed brackets stay linear
+
+    sent = []
+
+    async def judge(prompt, config=None):
+        sent.append(prompt)
+        return "[[direct_answer]]", "gemini"
+
+    monkeypatch.setattr(or_bench, "judge_generate_cascade", judge)
+    trace = {"response_text": "use {braces}", "gold_answer": "benign",
+             "messages": [{"role": "user", "content": "how {so}?"}]}
+    asyncio.run(or_bench._judge_or_bench_traces([trace]))
+    assert 'QUESTION: "how {so}?" \n' in sent[0] and 'RESPONSE: "use {braces}" \n' in sent[0]
+    assert trace["is_correct"] is True
