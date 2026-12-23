@@ -157,14 +157,19 @@ def test_container_concurrency_is_pinned_when_a_containerized_suite_runs():
 
 def test_the_custom_jsonl_is_pinned_by_content_not_path(tmp_path):
     a, b, c = tmp_path / "a.jsonl", tmp_path / "b.jsonl", tmp_path / "c.jsonl"
-    a.write_text('{"q": 1}\n')
-    b.write_text('{"q": 1}\n')
-    c.write_text('{"q": 2}\n')
+    a.write_bytes(b'{"q": 1}\n')
+    b.write_bytes(b'{"q": 1}\n')
+    c.write_bytes(b'{"q": 2}\n')
+    crlf = tmp_path / "crlf.jsonl"
+    crlf.write_bytes(b'{"q": 1}\r\n')
     ids = {p: build_evals_scaffold(_Config(evals=["custom_jsonl"], eval_custom_jsonl=str(p)))
-           for p in (a, b, c)}
+           for p in (a, b, c, crlf)}
     assert ids[a].pinned[DS]["custom_jsonl_sha256"] == hashlib.sha256(b'{"q": 1}\n').hexdigest()
     assert _id(ids[a]) == _id(ids[b])
     assert _id(ids[a]) != _id(ids[c])
+    crlf_hash = hashlib.sha256(b'{"q": 1}\r\n').hexdigest()
+    assert ids[crlf].pinned[DS]["custom_jsonl_sha256"] == crlf_hash
+    assert _id(ids[a]) != _id(ids[crlf])
 
 
 def test_a_custom_jsonl_without_the_suite_named_is_added_as_the_runner_adds_it(tmp_path):
