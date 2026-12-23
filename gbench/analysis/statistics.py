@@ -22,6 +22,9 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+# About 8 MB each for the resampled indices and the float64 values.
+_BOOTSTRAP_BATCH_ELEMENTS = 1_000_000
+
 
 def compute_statistics(values: list[float]) -> dict[str, float]:
     """Compute statistical measures for a list of values.
@@ -116,8 +119,15 @@ def bootstrap_percentile_ci(
     if n < 2:
         return {"value": point, "ci_low": point, "ci_high": point, "n": int(n)}
     rng = np.random.default_rng(seed)
-    idx = rng.integers(0, n, size=(int(n_boot), n))
-    boot = np.percentile(arr[idx], p, axis=1)
+    # Always draw at least one full resample, even for very large pools.
+    # Reuse the RNG in row order so the seed gives the same interval.
+    rows_per_batch = max(1, _BOOTSTRAP_BATCH_ELEMENTS // n)
+    boot = np.empty(int(n_boot), dtype=float)
+    for start in range(0, boot.size, rows_per_batch):
+        batch = boot[start : start + rows_per_batch]
+        idx = rng.integers(0, n, size=(batch.size, n))
+        # Advanced indexing makes a private copy, safe to partition in place.
+        batch[:] = np.percentile(arr[idx], p, axis=1, overwrite_input=True)
     lo = float(np.percentile(boot, (1.0 - ci) / 2.0 * 100.0))
     hi = float(np.percentile(boot, (1.0 + ci) / 2.0 * 100.0))
     return {"value": point, "ci_low": lo, "ci_high": hi, "n": int(n)}

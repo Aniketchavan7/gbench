@@ -233,3 +233,41 @@ def test_one_iteration_cv_is_not_assessed():
     assert "not assessed" in format_statistics_summary({"x_mean": 12.5, "x_std": None}, "x")
     two = compute_statistics([10.0, 12.0])
     assert two["cv_percent"] == pytest.approx(100 * 1.41421356 / 11.0, rel=1e-4)
+
+
+@pytest.mark.parametrize("budget", [10, 100])
+def test_bootstrap_batches_preserve_seeded_percentiles(monkeypatch, budget):
+    """Cover one row over budget and a partial final batch."""
+    import numpy as np
+
+    from gbench.analysis import statistics
+
+    monkeypatch.setattr(statistics, "_BOOTSTRAP_BATCH_ELEMENTS", budget)
+    samples = np.arange(31, dtype=float)
+    draws = 17
+    idx = np.random.default_rng(17).integers(
+        0, samples.size, size=(draws, samples.size)
+    )
+    reference = np.percentile(samples[idx], 99, axis=1)
+    lo, hi = np.percentile(reference, [12.5, 87.5])
+
+    batch_rows = []
+    percentile = np.percentile
+
+    def record_batch(values, *args, **kwargs):
+        if values.ndim == 2:
+            batch_rows.append(len(values))
+        return percentile(values, *args, **kwargs)
+
+    monkeypatch.setattr(np, "percentile", record_batch)
+    result = statistics.bootstrap_percentile_ci(
+        samples, 99, n_boot=draws, ci=0.75, seed=17
+    )
+    assert result == {
+        "value": percentile(samples, 99),
+        "ci_low": lo,
+        "ci_high": hi,
+        "n": samples.size,
+    }
+    assert sum(batch_rows) == draws
+    assert max(batch_rows) <= max(1, budget // samples.size)
