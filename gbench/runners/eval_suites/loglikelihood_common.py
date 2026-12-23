@@ -26,7 +26,7 @@ import asyncio
 import json
 import math
 import os
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .sampling import parse_shard
 from .swebench_common import infra_required
@@ -437,6 +437,63 @@ def compute_ppl_metrics(
         "token_perplexity": token_ppl,
         "word_perplexity": word_ppl,
     }
+
+
+def ppl_metrics_of_traces(traces: List[Dict[str, Any]]) -> Dict[str, Optional[float]]:
+    """compute_ppl_metrics over the documents that were scored (a failed one has no sums)."""
+    ok = [t for t in traces if t["status"] == "OK"]
+    return compute_ppl_metrics(*(sum(t[k] for t in ok) for k in (
+        "loglikelihood", "scored_tokens", "words", "bytes")))
+
+
+def merge_own_loop_shards(
+    suite: str,
+    results: List[Dict[str, Any]],
+    noncanon_reasons: Callable[[Optional[int], int, int], List[str]],
+) -> Dict[str, Any]:
+    """The generic merge for a suite whose headline is not correct / scored, with the reasons
+    (`noncanon_reasons(limit, total, failed)`, the run's own) and the status stated again over
+    the union. The caller sets the headline and headline_metrics."""
+    from ...merge import generic_merge, other_reasons
+    from .vqa_common import own_loop_status
+
+    merged = generic_merge(suite, [dict(r, accuracy=None) for r in results])
+    limit = merged.get("eval_limit")
+    reasons = noncanon_reasons(limit, merged["total_questions"], merged["failed_requests"])
+    for r in results:
+        own = noncanon_reasons(limit, r["total_questions"], r["failed_requests"])
+        reasons += [x for x in other_reasons(r, own) if x not in reasons]
+    merged["leaderboard_comparable"] = not reasons
+    merged["leaderboard_comparable_reason"] = "; ".join(reasons) or None
+    merged["status"], merged["status_reason"], _ = own_loop_status(merged["sample_traces"])
+    if not merged["effective_n"]:
+        merged["accuracy_withheld_reason"] = merged["status_reason"]
+    # recomputed over the union by the caller; every other disagreement stays recorded
+    unreconciled = merged.get("merge_unreconciled_fields") or {}
+    for field in ("headline_metrics", "ppl_metrics"):
+        unreconciled.pop(field, None)
+    if not unreconciled:
+        merged.pop("merge_unreconciled_fields", None)
+    return merged
+
+
+def merge_ppl_shards(
+    suite: str,
+    results: List[Dict[str, Any]],
+    noncanon_reasons: Callable[[Optional[int], int, int], List[str]],
+) -> Dict[str, Any]:
+    """The merged result of a corpus perplexity suite: BPB and perplexities computed again from
+    the summed log-likelihoods of the union's documents, never averaged over shards."""
+    merged = merge_own_loop_shards(suite, results, noncanon_reasons)
+    metrics = ppl_metrics_of_traces(merged["sample_traces"])
+    merged.pop("category_accuracy", None)
+    merged.update(
+        correct_answers=merged["effective_n"],
+        accuracy=metrics["bpb"],
+        headline_metrics={k: metrics[k] for k in ("bpb", "word_perplexity", "token_perplexity")},
+        ppl_metrics=metrics,
+    )
+    return merged
 
 
 async def score_rolling_loglikelihood(

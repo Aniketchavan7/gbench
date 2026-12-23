@@ -24,7 +24,7 @@ Sampling: follows gbench's temperature policy (override globally with --temperat
 import asyncio
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .base import (
     apply_shard,
@@ -43,6 +43,8 @@ from .loglikelihood_common import (
     TokenEncoder,
     compute_ppl_metrics,
     load_tokenizer,
+    merge_ppl_shards,
+    ppl_metrics_of_traces,
     score_rolling_loglikelihood,
     shard_label,
 )
@@ -146,6 +148,59 @@ async def _score_all(
     return [first, *rest]
 
 
+def _domain_scores(
+    traces: List[Dict[str, Any]],
+) -> Tuple[Dict[str, Dict[str, Any]], Optional[float]]:
+    """(per-domain scores, macro BPB: the mean of the domains' BPB) over the scored documents."""
+    by_domain: Dict[str, List[Dict[str, Any]]] = {}
+    for t in traces:
+        if t["status"] == "OK":
+            by_domain.setdefault(t["category"], []).append(t)
+    category_accuracy = {}
+    domain_bpbs = []
+    for dom, docs in sorted(by_domain.items()):
+        dm = ppl_metrics_of_traces(docs)
+        if dm["bpb"] is not None:
+            domain_bpbs.append(dm["bpb"])
+        category_accuracy[dom] = {
+            "total": len(docs),
+            "correct": len(docs),
+            "accuracy": dm["bpb"],
+            "bpb": dm["bpb"],
+            "token_perplexity": dm["token_perplexity"],
+        }
+    macro_bpb = round(sum(domain_bpbs) / len(domain_bpbs), 6) if domain_bpbs else None
+    return category_accuracy, macro_bpb
+
+
+def _headline_metrics(macro_bpb: Optional[float], metrics: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "macro_bpb": macro_bpb,
+        "micro_bpb": metrics["bpb"],
+        "token_perplexity": metrics["token_perplexity"],
+    }
+
+
+def _noncanon_reasons(limit: Optional[int], total: int, failed: int) -> List[str]:
+    """Why a result over `total` items, `failed` of them unscored, is not comparable."""
+    reasons = []
+    if limit:
+        reasons.append(f"--eval-limit subset ({total} documents)")
+    if failed:
+        reasons.append(f"{failed} document(s) failed log-likelihood scoring")
+    return reasons
+
+
+def merge_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The merged result of a sharded run (`gbench --merge`): each domain is scored over the
+    union's documents before the macro mean, never averaged over shards."""
+    merged = merge_ppl_shards("paloma", results, _noncanon_reasons)
+    merged["category_accuracy"], macro_bpb = _domain_scores(merged["sample_traces"])
+    merged["accuracy"] = macro_bpb
+    merged["headline_metrics"] = _headline_metrics(macro_bpb, merged["ppl_metrics"])
+    return merged
+
+
 def run_paloma(
     model_name: str,
     base_url: str,
@@ -183,7 +238,6 @@ def run_paloma(
     from .vqa_common import mark_no_reply, own_loop_status
 
     traces = []
-    per_domain: Dict[str, Dict[str, Any]] = {}
     total_ll = 0.0
     total_tokens = 0
     total_words = 0
@@ -208,43 +262,16 @@ def run_paloma(
             failed += 1
             mark_no_reply(trace, "FAILED", res["error"])
             continue
-        ll = float(res["loglikelihood"])
-        toks = int(res["scored_tokens"])
-        words = int(res["words"])
-        nbytes = int(res["bytes"])
-        total_ll += ll
-        total_tokens += toks
-        total_words += words
-        total_bytes += nbytes
-        acc = per_domain.setdefault(dom, {"ll": 0.0, "tokens": 0, "words": 0, "bytes": 0, "docs": 0})
-        acc["ll"] += ll
-        acc["tokens"] += toks
-        acc["words"] += words
-        acc["bytes"] += nbytes
-        acc["docs"] += 1
+        total_ll += float(res["loglikelihood"])
+        total_tokens += int(res["scored_tokens"])
+        total_words += int(res["words"])
+        total_bytes += int(res["bytes"])
 
     n_scored = len(samples) - failed
     metrics = compute_ppl_metrics(total_ll, total_tokens, total_words, total_bytes)
-    category_accuracy = {}
-    domain_bpbs = []
-    for dom, acc in sorted(per_domain.items()):
-        dm = compute_ppl_metrics(acc["ll"], acc["tokens"], acc["words"], acc["bytes"])
-        if dm["bpb"] is not None:
-            domain_bpbs.append(dm["bpb"])
-        category_accuracy[dom] = {
-            "total": acc["docs"],
-            "correct": acc["docs"],
-            "accuracy": dm["bpb"],
-            "bpb": dm["bpb"],
-            "token_perplexity": dm["token_perplexity"],
-        }
-    macro_bpb = round(sum(domain_bpbs) / len(domain_bpbs), 6) if domain_bpbs else None
+    category_accuracy, macro_bpb = _domain_scores(traces)
     status, status_reason, harness_kinds = own_loop_status(traces)
-    noncanon = []
-    if limit:
-        noncanon.append(f"--eval-limit subset ({len(samples)} documents)")
-    if failed:
-        noncanon.append(f"{failed} document(s) failed log-likelihood scoring")
+    noncanon = _noncanon_reasons(limit, len(samples), failed)
 
     result: Dict[str, Any] = {
         "benchmark_type": "eval",
@@ -264,11 +291,7 @@ def run_paloma(
         **({"accuracy_withheld_reason": status_reason} if not n_scored else {}),
         "effective_n": n_scored,
         "category_accuracy": category_accuracy,
-        "headline_metrics": {
-            "macro_bpb": macro_bpb,
-            "micro_bpb": metrics["bpb"],
-            "token_perplexity": metrics["token_perplexity"],
-        },
+        "headline_metrics": _headline_metrics(macro_bpb, metrics),
         "ppl_metrics": metrics,
         "scoring_mode": "rolling_loglikelihood",
         "metric": "macro_bpb across Paloma domains (bits per byte, lower is better)",

@@ -39,6 +39,7 @@ from .limit_plan import eval_limit_plan
 from .loglikelihood_common import (
     completion_timeout_s,
     generate_raw_completion,
+    merge_own_loop_shards,
     shard_label,
 )
 from .sampling import stratified_sample
@@ -162,6 +163,33 @@ async def _run_all(
     return [first, *rest]
 
 
+def _macro_accuracy(category_accuracy: Dict[str, Dict[str, Any]]) -> Optional[float]:
+    """The mean of the subtasks' (rounded) accuracies."""
+    if not category_accuracy:
+        return None
+    return round(sum(v["accuracy"] for v in category_accuracy.values()) / len(category_accuracy), 2)
+
+
+def _noncanon_reasons(limit: Optional[int], total: int, failed: int) -> List[str]:
+    """Why a result over `total` items, `failed` of them unscored, is not comparable."""
+    reasons = []
+    if limit:
+        reasons.append(f"--eval-limit subset ({total} questions)")
+    if failed:
+        reasons.append(f"{failed} question(s) failed generation")
+    return reasons
+
+
+def merge_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The merged result of a sharded run (`gbench --merge`): the macro mean over the subtasks as
+    the generic merge re-counts them, whose own accuracy is the pooled one."""
+    merged = merge_own_loop_shards("bbh", results, _noncanon_reasons)
+    macro_acc = _macro_accuracy(merged["category_accuracy"])
+    merged["headline_metrics"] = {"macro_accuracy": macro_acc, "pooled_accuracy": merged["accuracy"]}
+    merged["accuracy"] = macro_acc
+    return merged
+
+
 def run_bbh(
     model_name: str,
     base_url: str,
@@ -233,17 +261,10 @@ def run_bbh(
         c: {**s, "accuracy": round(s["correct"] / s["total"] * 100.0, 2)}
         for c, s in sorted(cat_stats.items())
     }
-    macro_acc = (
-        round(sum(v["accuracy"] for v in category_accuracy.values()) / len(category_accuracy), 2)
-        if category_accuracy else None
-    )
+    macro_acc = _macro_accuracy(category_accuracy)
     pooled_acc = round(correct / n_scored * 100.0, 2) if n_scored else None
     status, status_reason, harness_kinds = own_loop_status(traces)
-    noncanon = []
-    if limit:
-        noncanon.append(f"--eval-limit subset ({total} questions)")
-    if failed:
-        noncanon.append(f"{failed} question(s) failed generation")
+    noncanon = _noncanon_reasons(limit, total, failed)
 
     result: Dict[str, Any] = {
         "benchmark_type": "eval",

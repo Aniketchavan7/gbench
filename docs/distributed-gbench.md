@@ -206,7 +206,9 @@ gbench commit; otherwise it writes its own `<timestamp>` directory too (`results
   `amc_aime`, `bfcl_v4_agentic`, `coco_caption`, `codeforces`, `complexfuncbench`, `gaia2`,
   `gpqa`, `gpqa_diamond`, `lcb`, `livebench`, `mmlu`, `mmlu_redux`, `multipl_e`, `omnidocbench`,
   `scicode`, `skillsbench`, `tau2`, `tau3`, `terminal_bench`, `toolbench`, `ui_control_osworld`,
-  `wildclawbench`: `lcb` recomputes every LiveCodeBench field from the stored verdicts,
+  `wildclawbench`, and the `pt` suites `bbh`, `long_context_ppl`, `paloma` and `wikitext`, whose
+  bits per byte, perplexities and macro means are recomputed from the merged traces, never averaged
+  over shards: `lcb` recomputes every LiveCodeBench field from the stored verdicts,
   `codeforces` its coverage and `amc_aime` its components; `livebench` refuses a question found
   in two shards, as the generic merge does; `gaia2` and `ui_control_osworld` keep each shard's
   draw as `selection_by_shard`),

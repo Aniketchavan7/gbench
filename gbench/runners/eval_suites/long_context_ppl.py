@@ -43,6 +43,7 @@ from .loglikelihood_common import (
     TokenEncoder,
     compute_ppl_metrics,
     load_tokenizer,
+    merge_ppl_shards,
     score_rolling_loglikelihood,
     shard_label,
 )
@@ -134,6 +135,21 @@ async def _score_all(
     return [first, *rest]
 
 
+def _noncanon_reasons(limit: Optional[int], total: int, failed: int) -> List[str]:
+    """Why a result over `total` items, `failed` of them unscored, is not comparable."""
+    reasons = []
+    if limit:
+        reasons.append(f"--eval-limit subset ({total} of 100 books)")
+    if failed:
+        reasons.append(f"{failed} book(s) failed log-likelihood scoring")
+    return reasons
+
+
+def merge_shards(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The merged result of a sharded run (`gbench --merge`), scored over the union's books."""
+    return merge_ppl_shards("long_context_ppl", results, _noncanon_reasons)
+
+
 def run_long_context_ppl(
     model_name: str,
     base_url: str,
@@ -203,11 +219,7 @@ def run_long_context_ppl(
     n_scored = len(samples) - failed
     metrics = compute_ppl_metrics(total_ll, total_tokens, total_words, total_bytes)
     status, status_reason, harness_kinds = own_loop_status(traces)
-    noncanon = []
-    if limit:
-        noncanon.append(f"--eval-limit subset ({len(samples)} of 100 books)")
-    if failed:
-        noncanon.append(f"{failed} book(s) failed log-likelihood scoring")
+    noncanon = _noncanon_reasons(limit, len(samples), failed)
 
     result: Dict[str, Any] = {
         "benchmark_type": "eval",
