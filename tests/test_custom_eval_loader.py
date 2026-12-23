@@ -15,6 +15,7 @@
 
 """Unit tests for gbench custom evaluation plugin loader and JSONL runner."""
 
+import json
 from pathlib import Path
 import pytest
 from gbench.runners.eval_suites.loader import discover_and_register_plugins, CUSTOM_PILLARS
@@ -159,6 +160,93 @@ def test_contains_matches_the_gold_as_a_whole_token(gold, reply, ok):
 ])
 def test_a_number_with_commas_is_read_both_ways(reply, gold, ok):
     assert _CJ._eval_custom_jsonl(reply, _row(gold, "numeric")) is ok
+
+
+# Worked by hand. Net new ARR: 40,000 new + 15,000 expansion - 5,000 contraction - 62,000 churn
+# = -12,000. Net revenue retention: (1,000,000 + 200,000 - 50,000) / 1,000,000 = 115%.
+_NET_NEW_ARR = ("New 40,000, expansion 15,000, contraction -$5,000, churn -$62,000: "
+                "net new ARR is -$12,000.")
+
+
+@_pytest.mark.parametrize("reply, gold, ok", [
+    # a minus counts through a currency sign, and as the Unicode character
+    (_NET_NEW_ARR, "-12000", True),
+    (_NET_NEW_ARR, "12000", False),
+    ("Net new ARR is \u2212$12,000.", "-$12,000", True),
+    ("Net new ARR is \u2212$12,000.", "$12,000", False),
+    ("Net new ARR is \u221245.", "45", False),
+    ("Net new ARR is -US$45.", "-45", True),
+    ("Net new ARR is $-45.", "-45", True),
+    ("Net new ARR is -$45.50", "-45.5", True),
+    ("It is $-\\$1{,}200$.", "-1200", True),
+    ("Net new ARR is -45.", "- 45", True),
+    ("Net new ARR is $1,200.", "-1200", False),
+    # brackets are a list, not a negative
+    ("(1,200)", "-1200", False),
+    # units and exponents
+    ("NRR is 115%.", "115 percent", True),
+    ("NRR is 85%.", "115 percent", False),
+    ("Payback is 3.0 years.", "3 years", True),
+    ("Payback is 4 years.", "3 years", False),
+    ("ARR is 1.2e6.", "1200000", True),
+    ("ARR is 1,200,000.", "1.2e6", True),
+    ("ARR is 1.2e6.", "6", False),
+    # digits in a label are not an answer, unless the reply has nothing else
+    ("In Q3 2025 the total was 41.", "3", False),
+    ("In Q3 2025 the total was 41.", "41", True),
+    ("In v1.2 GPT-4 took 41 s.", "1.2", False),
+    ("In v1.2 GPT-4 took 41 s.", "-4", False),
+    ("The best quarter was Q3.", "3", True),
+    ("SEK1,200 over 2 years", "1200", True),
+    ("USD500 over 2 years", "500", True),
+    ("\\approx41 of 90", "41", True),
+    ("5k, 10x, 3rd, 1920x1080", "5", True),
+    ("5k, 10x, 3rd, 1920x1080", "10", True),
+    ("5k, 10x, 3rd, 1920x1080", "3", True),
+    ("5k, 10x, 3rd, 1920x1080", "1080", True),
+    # a hyphen between two numbers is no minus
+    ("It takes 12-15 days.", "12", True),
+    ("It takes 12-15 days.", "-15", False),
+    ("$10-$20", "20", True),
+    ("On 2025-12-23 it was 41.", "2025", True),
+    ("On 2025-12-23 it was 41.", "-12", False),
+    ("On 2025-12-23 it was 41.", "12", False),
+    ("5 - 3 = 2", "3", True),
+    ("5\u22123 = 2", "3", True),
+    ("-5,-3,2", "-3", True),
+    ("-5, -3, 2", "2", True),
+    ("- 45 deals", "45", True),
+    # a gold that is not one number is text
+    ("It takes 10-20 days.", "10-20", True),
+    ("It takes 110-20 days.", "10-20", False),
+    ("It takes 10 days.", "10-20", False),
+    ("Bookings peaked in Q3 2025.", "Q3 2025", True),
+    ("Bookings peaked in Q2 2025.", "Q3 2025", False),
+    ("It is 1200.", "1 200", True),
+])
+def test_numeric_reads_signs_units_exponents_and_labels(reply, gold, ok):
+    assert _CJ._eval_custom_jsonl(reply, _row(gold, "numeric")) is ok
+
+
+@_pytest.mark.parametrize("gold", [
+    "5 percent", "3 years", "45 minutes", "7 deals", "12 customers", "1,200 euros", "-$1,200",
+    "\u2212$1,200", "$-5", "- 45", "1.2e6", "1,200.50", "12%", "10x", "5k", "3rd", "Q3", "H1",
+    "10-20", "2025-12-23", "1/2", "(100,200)", "85,90,100", "$1{,}200$", "N/A", 0, -4.5,
+])
+def test_numeric_passes_a_reply_identical_to_the_gold(gold):
+    assert _CJ._eval_custom_jsonl(str(gold), _row(gold, "numeric")) is True
+    assert _CJ._eval_custom_jsonl("The total was 987654.", _row(gold, "numeric")) is False
+
+
+def test_a_numeric_gold_that_is_not_one_number_is_named_at_load(tmp_path, caplog):
+    path = tmp_path / "n.jsonl"
+    path.write_text("".join(
+        json.dumps({"prompt": "?", "gold": gold, "eval_type": kind}) + "\n" for gold, kind in [
+            ("3 years", "numeric"), ("10-20", "numeric"), ("N/A", "contains"), (0, "numeric"),
+            (None, "numeric"), ("N/A", "numeric")]))
+    with caplog.at_level("WARNING"):
+        assert len(_CJ._load_custom_jsonl_samples(path)) == 6
+    assert [r.getMessage().split("; ")[1] for r in caplog.records] == ["line(s) 2, 6"]
 
 
 def test_an_unknown_eval_type_and_a_row_without_a_prompt_are_refused(tmp_path):

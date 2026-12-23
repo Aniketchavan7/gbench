@@ -268,7 +268,7 @@ counts as incorrect. `category` (or `domain`) groups rows in `category_accuracy`
 | :--- | :--- |
 | `contains` (default) | the response equals the gold or contains it as a whole token (case-insensitive; no letter, digit or underscore right before or after it, so `4` is not found in `14`); failing that, a one-letter gold passes when the model's stated choice is that letter, and a gold that is only a number (`210`, `$1,200`, `12%`; not `$2.5 million` or `Q3`) when some number in the response equals it within 1e-4 |
 | `exact` | the whole response, surrounding whitespace stripped, equals the gold (case-insensitive) |
-| `numeric` | some number in the response equals the gold within 1e-4; a number with commas is read both ways, as one number with comma-grouped thousands (`299,792,458`, `1,234.5`) and as a list (`85,90,100`), and passes when either reading holds the gold |
+| `numeric` | some number in the response equals the gold within 1e-4; a number with commas is read both ways, as one number with comma-grouped thousands (`299,792,458`, `1,234.5`) and as a list (`85,90,100`), and passes when either reading holds the gold; a unit is ignored, `-$1,200` is negative, and digits in a label such as `Q3` count only when the response has no other number |
 | `multiple_choice` (also `mc`, `letter`) | the model's stated choice (a boxed letter, else the letter after an answer anchor, else a label that opens the reply, else the last standalone letter A-J; the words `a` and `I` are not options) is the gold letter |
 
 Any other `eval_type` value stops the run with an error naming the line and the allowed values;

@@ -36,6 +36,7 @@ def _load_custom_jsonl_samples(
         raise FileNotFoundError(f"Custom JSONL evaluation dataset not found: {path}")
 
     samples = []
+    text_golds = []
     with open(path, "r", encoding="utf-8") as f:
         for idx, line in enumerate(f):
             line = line.strip()
@@ -73,6 +74,10 @@ def _load_custom_jsonl_samples(
                 raise ValueError(
                     f"custom_jsonl: {path.name} line {idx + 1} has eval_type {eval_type!r}; "
                     f"allowed: {', '.join(EVAL_TYPES + _MC_ALIASES)}")
+            gold_str = "" if gold is None else str(gold).strip()
+            if (eval_type == "numeric" and gold_str
+                    and _numeric_gold(gold_str)[0] is None):
+                text_golds.append(idx + 1)
             category = str(item.get("category") or item.get("domain") or "default")
 
             extra = {
@@ -86,6 +91,13 @@ def _load_custom_jsonl_samples(
             if limit is not None and len(samples) >= limit:
                 break
 
+    if text_golds:
+        # Not an error: such a file has always loaded, like one with rows that
+        # have no gold.
+        logger.warning(
+            f"custom_jsonl: {path.name} has numeric rows whose gold is not one "
+            "number, matched as text instead; line(s) "
+            f"{', '.join(map(str, text_golds))}")
     logger.info(f"Loaded {len(samples)} custom evaluation samples from {path.name}")
     return samples
 
@@ -99,10 +111,6 @@ EVAL_TYPES = ("contains", "exact", "numeric", "multiple_choice")
 _MC_ALIASES = ("mc", "letter")
 
 
-#: A number in a response: comma-grouped thousands (299,792,458 or 1,234.5) read as one number,
-#: else a plain integer or decimal.
-_NUMBER_RE = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+)")
-
 #: A gold that is a number and nothing else. A sign, commas, decimals, an
 #: exponent, a percent sign and a currency symbol ($, cent, pound, yen, euro,
 #: rupee) are allowed; a unit, a scale word or a letter is not.
@@ -112,25 +120,91 @@ _NUMERIC_GOLD_RE = re.compile(
     rf"(?:[eE][-+]?\d+)?\s*(?:%|{_CURRENCY})?", re.ASCII)
 
 
+#: Hyphen-minus and the Unicode minus sign.
+_MINUS = "[-\u2212]"
+#: Currency between a minus and its number (-$5, -US$5, -USD 5); LaTeX
+#: escapes the dollar sign.
+_CODE = "(?:USD|EUR|GBP|JPY|CNY|INR|CAD|AUD|CHF|Rs)"
+_MONEY = rf"(?:{_CODE}|[A-Z]{{0,3}}\\?{_CURRENCY})\s?"
+_GROUPED = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+#: A number in a text: comma-grouped thousands (299,792,458 or 1,234.5) read
+#: as one number, else a plain integer or decimal, with its exponent if any.
+#: `label`: a word that starts with a letter and holds digits (Q3, v1.2,
+#: GPT-4). Not a label: a currency code (USD500), a factor (x3), a LaTeX
+#: command (\approx41), grouped thousands (SEK1,200).
+#: `joined`: a hyphen after a digit, a letter or a percent sign (10-20,
+#: 2025-12-23), which is not a minus.
+_NUMBER_RE = re.compile(
+    rf"(?<![A-Za-z0-9\\])(?!(?:{_CODE}|[xX])\d)"
+    rf"(?P<label>[A-Za-z]+(?!{_GROUPED})[-_]?\d[A-Za-z0-9]*(?:\.\d+)*)"
+    rf"|(?:(?P<joined>(?:(?<=[A-Za-z0-9%])|(?<=\d{_CURRENCY}))-)"
+    rf"|(?P<sign>(?<![A-Za-z0-9%])(?<!\d{_CURRENCY}){_MINUS})(?:{_MONEY})?)?"
+    rf"(?P<num>{_GROUPED}|\d*\.?\d+)(?P<exp>[eE][-+]?\d+(?![A-Za-z]*\d))?")
+
+#: What may separate digit groups in a gold: 1,200; 1 200; 1'200; 1_200;
+#: LaTeX 1{,}200 and 1\,200.
+_GOLD_SEPARATOR_RE = re.compile(r"(?<=\d)(?:\{,\}|\\,|[\s,'_\u2019])(?=\d)")
+
+
+def _numbers(text: str) -> List[float]:
+    """The numbers in `text`. One with commas is read both ways: as one
+    comma-grouped number (299,792,458) and as a list (85,90,100). The digits
+    of a label (Q3) count only when the text has no other number."""
+    values: List[float] = []
+    labels: List[float] = []
+    for m in _NUMBER_RE.finditer(text.replace("{,}", ",")):
+        if m["label"]:
+            labels += map(float, re.findall(r"\d*\.?\d+", m["label"]))
+            continue
+        sign = -1.0 if m["sign"] else 1.0
+        parts = m["num"].split(",")
+        if not m["joined"]:
+            values.append(sign * float("".join(parts) + (m["exp"] or "")))
+            if len(parts) > 1:
+                values.append(sign * float(parts[0]))
+        values += map(float, parts[1:])
+    return values or labels
+
+
+def _numeric_gold(gold_str: str) -> Tuple[Optional[float], bool]:
+    """The number a `numeric` gold stands for, and whether it is also text.
+
+    A gold is a number when it holds exactly one, whatever the unit
+    (5 percent, -$1,200, 1.2e6). Any other gold (10-20, Q3 2025, N/A) has no
+    number and is text only; a lone label (Q3) and separated digits (1 200)
+    are both."""
+    found = list(_NUMBER_RE.finditer(gold_str))
+    as_text = len(found) != 1 or bool(found[0]["label"])
+    text = _GOLD_SEPARATOR_RE.sub("", gold_str)
+    found = list(_NUMBER_RE.finditer(text))
+    if len(found) != 1:
+        return None, as_text
+    m = found[0]
+    if m["label"]:
+        values = _numbers(text)
+        return (values[0] if len(values) == 1 else None), as_text
+    # A gold may space its minus ("- 1,200"); in a reply that is a bullet or a
+    # subtraction.
+    negative = re.search(
+        rf"(?<![A-Za-z0-9%]){_MINUS}\D*$", text[:m.start("num")])
+    value = float(m["num"] + (m["exp"] or ""))
+    return (-value if negative else value), as_text
+
+
 def _numeric_match(resp: str, gold_str: str) -> bool:
-    """Some number in `resp` equals the gold within 1e-4. A match with commas is read both ways:
-    as one comma-grouped number (299,792,458) and as a list of numbers (85,90,100), and passes
-    when either reading holds the gold."""
-    try:
-        gold_num = float(re.sub(r"[^\d.eE+-]", "", gold_str))
-    except (ValueError, TypeError):
-        return False
-    for found in _NUMBER_RE.findall(resp):
-        readings = [found.replace(",", "")]
-        if "," in found:
-            readings += found.split(",")
-        for value in readings:
-            try:
-                if abs(float(value) - gold_num) < 1e-4:
-                    return True
-            except ValueError:
-                continue
-    return False
+    """Some number in `resp` equals the gold within 1e-4. A gold that is not
+    one number passes when the response holds it as a whole token that is not
+    part of a longer number."""
+    if resp.lower() == gold_str.lower():
+        return True
+    gold_num, as_text = _numeric_gold(gold_str)
+    if as_text and re.search(
+            rf"(?<![\w\u2212-])(?<!{_CURRENCY})(?<!\d[.,/:])"
+            + re.escape(gold_str) + r"(?!\w|[-.,/:\u2212]\d)",
+            resp, re.IGNORECASE):
+        return True
+    return gold_num is not None and any(
+        abs(n - gold_num) < 1e-4 for n in _numbers(resp))
 
 
 def _contains_match(resp: str, gold_str: str) -> bool:

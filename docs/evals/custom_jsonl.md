@@ -36,12 +36,26 @@ Deterministic, using the strategy the row declares in `eval_type`:
 |---|---|
 | `contains` *(default)* | the response equals the gold or contains it as a whole token (case-insensitive; no letter, digit or underscore right before or after it, so `Au` is not found in `because` and `4` not in `14`); failing that, a one-letter gold passes when the model's stated choice is that letter, and a gold that is only a number (a sign, commas, a currency symbol and a percent sign are allowed: `$1,200`, `12%`) when some number in the response equals it within 1e-4. A gold with a unit or a word (`$2.5 million`, `30 days`, `Q3`) passes only as a whole token |
 | `exact` | the whole response, surrounding whitespace stripped, equals the gold (case-insensitive), nothing else |
-| `numeric` | some number in the response equals the gold within 1e-4. A number with commas is read both ways, as one number with comma-grouped thousands (`299,792,458`, `1,234.5`) and as a list (`85,90,100`, `(100,200)`), and passes when either reading holds the gold |
+| `numeric` | some number in the response equals the gold within 1e-4. A number with commas is read both ways, as one number with comma-grouped thousands (`299,792,458`, `1,234.5`) and as a list (`85,90,100`, `(100,200)`), and passes when either reading holds the gold. See [Numeric golds](#numeric-golds) for signs, units and labels |
 | `multiple_choice` (also `mc`, `letter`) | the model's *stated* choice is the gold letter A-J: a boxed letter, else the letter after the last answer anchor that has one, else a label that opens the reply (`B. Mars`) unless the reply then walks through the options in order or ends on another letter, else the last standalone letter. The article `a`, the pronoun `I` and the letters of `I'd` or `e.g.` are not options; `A` directly before a capitalized word with no punctuation (`A Venus`) is read as the article |
 
 An `eval_type` outside those values is an error, never scored as `contains`. Under `contains` a
 one-letter gold still passes a response that uses that letter as a word (`B` in `plan B`), so give
 such rows `multiple_choice`; give numeric golds `numeric`.
+
+### Numeric golds
+How `numeric` reads the gold and the response:
+
+- **Units** are not compared: `5 percent`, `3 years` and `$1,200` are 5, 3 and 1200. An exponent is
+  part of the number (`1.2e6`).
+- **A minus** counts directly before the number or its currency: `-1200`, `-$1,200`, `$-1,200`, and
+  the same with the Unicode minus. Brackets do not make a number negative.
+- **A hyphen after a digit, a letter or a percent sign** is not a minus, and the number after it is
+  not read: `10-20` holds 10, `2025-12-23` holds 2025.
+- **Digits in a word that starts with a letter** (`Q3`, `v1.2`, `GPT-4`) count only when the response
+  has no other number. `5k`, `10x` and `3rd` hold 5, 10 and 3.
+- **A gold that is not one number** (`10-20`, `Q3 2025`, `N/A`) passes when the response contains it
+  as a whole token. The run logs a warning naming the lines of such golds.
 
 Rows with no gold cannot be scored and are reported as incorrect rather than silently
 passed. Supply a gold for every row you want measured.
