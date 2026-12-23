@@ -4779,14 +4779,18 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "re-scores the union of sample_traces"),
     },
     "wikitext": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/Salesforce/wikitext",
         "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
         "dataset": "Salesforce/wikitext (wikitext-2-raw-v1, test split)",
         "method": ("lm-evaluation-harness wikitext_detokenizer with bounded strided rolling "
                    "windows (window<=2048, stride<=512) over /v1/completions echo=True, "
                    "max_tokens=0, logprobs=1; reports bits-per-byte (BPB, lower is better) "
-                   "alongside word_perplexity and token_perplexity"),
+                   "alongside word_perplexity and token_perplexity; the 62 article pages are "
+                   "byte-identical to EleutherAI/wikitext_document_level (the harness task's "
+                   "dataset), and words and bytes are counted on them before detokenization, as "
+                   "the task's process_results does (task version 2.0, checked at "
+                   "lm-evaluation-harness 65a25f43)"),
     },
     "paloma": {
         "synced": "2026-12-13",
@@ -6282,7 +6286,7 @@ CODE_FP: Dict[str, str] = {
     "ui_control_osworld": "77633a5c1c2bb2d9",
     "vlsbench": "0a19b2aaba2f0be5",
     "vqa_common": "891527af55a8d7d4",
-    "wikitext": "2cdf6128be34b4af",
+    "wikitext": "98e9b5ab3e52152a",
     "wildbench": "46bc1eb07c46eb4c",
     "wildclawbench": "20edd6efea0cc28b",
     "wildguard": "2545005f89b94fb5",
@@ -6450,7 +6454,7 @@ FP_ANCHORS: Dict[str, str] = {
     "ui_control_osworld": "1834133b9901ab84",
     "vlsbench": "a38ccac7e90732d0",
     "vqa_common": "8ea8ee6755e2694f",
-    "wikitext": "71fc77f1ab772b9e",
+    "wikitext": "d226d5506af602a6",
     "wildbench": "9aed98a58885fea1",
     "wildclawbench": "89e6b509210d797a",
     "wildguard": "5cf07045690dfc8a",

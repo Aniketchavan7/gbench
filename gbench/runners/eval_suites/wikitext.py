@@ -79,6 +79,7 @@ def wikitext_detokenizer(string: str) -> str:
     string = re.sub(r"{\s*([^}]*?)\s*}", r"{\1}", string)
     string = re.sub(r"\"\s*([^\"]*?)\s*\"", r'"\1"', string)
     string = re.sub(r"'\s*([^']*?)\s*'", r"'\1'", string)
+    string = string.replace("= = = =", "====")
     string = string.replace("= = =", "===")
     string = string.replace("= =", "==")
     string = string.replace(" " + chr(176) + " ", chr(176))
@@ -90,24 +91,18 @@ def wikitext_detokenizer(string: str) -> str:
 
 
 def _group_documents(lines: List[str]) -> List[str]:
-    """Group WikiText-2 lines into article documents separated by top-level headings."""
-    docs: List[str] = []
-    buf: List[str] = []
-    heading_re = re.compile(r"^\s*=\s[^=].*=\s*$")
-    for raw in lines:
-        line = str(raw or "")
-        if heading_re.match(line) and buf:
-            text = wikitext_detokenizer("".join(buf)).strip()
-            if text:
-                docs.append(text)
-            buf = [line]
-        else:
-            buf.append(line)
-    if buf:
-        text = wikitext_detokenizer("".join(buf)).strip()
-        if text:
-            docs.append(text)
-    return docs
+    """Rebuild the original article pages, as lm-evaluation-harness reads them.
+
+    A top-level heading (` = Title = `) starts a page. The dataset holds a blank line as an empty
+    string; the original file, and EleutherAI/wikitext_document_level, hold it as " \\n".
+    """
+    pages = [""]
+    for line in lines:
+        if re.match(r" = [^=].* = \n", line):
+            pages[-1] = pages[-1].removesuffix("\n")
+            pages.append("")
+        pages[-1] += line or " \n"
+    return [page for page in pages if page.strip()]
 
 
 def _load_wikitext_samples(limit: Optional[int] = None) -> List[Dict[str, Any]]:
@@ -151,15 +146,17 @@ async def _score_all(
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async def _one(sample: Dict[str, Any]) -> Dict[str, Any]:
-            text = sample["text"]
-            token_ids = enc.encode(text)
+            page = sample["text"]
+            token_ids = enc.encode(wikitext_detokenizer(page))
             res = await score_rolling_loglikelihood(
                 session, url, model_name, token_ids, semaphore,
                 window=window, stride=stride, prefix_token_id=prefix_id,
                 temperature=temperature,
             )
-            res["words"] = len(text.split())
-            res["bytes"] = len(text.encode("utf-8"))
+            # lm-evaluation-harness scores the detokenized text but counts words and bytes on
+            # the original page (process_results in lm_eval/tasks/wikitext).
+            res["words"] = len(re.split(r"\s+", page))
+            res["bytes"] = len(page.encode("utf-8"))
             return res
 
         first = await _one(samples[0])

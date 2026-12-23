@@ -89,6 +89,43 @@ def test_wikitext_detokenizer_and_runner(monkeypatch):
         server.shutdown()
 
 
+def test_wikitext_scores_and_counts_as_lm_evaluation_harness(monkeypatch):
+    """The detokenized pages are scored; words and bytes are counted on the original pages.
+
+    The pages, their detokenized text and the counts are what lm-evaluation-harness's wikitext task
+    (lm_eval/tasks/wikitext/preprocess_wikitext.py) gives for these lines."""
+    rows = [
+        "", " = Robert Boulter = \n", "", " He won 1 @,@ 000 pounds ( twice ) . \n", "",
+        " = = = = = Final Four = = = = = \n", "", " The game 's end . \n",
+        "", " = Second Page = \n", "", " A \" short \" page , too . \n", "",
+    ]
+    monkeypatch.setattr("datasets.load_dataset", lambda *a, **k: [{"text": r} for r in rows])
+    pages = [s["text"] for s in wikitext._load_wikitext_samples()]
+    assert pages == [
+        " = Robert Boulter = \n \n He won 1 @,@ 000 pounds ( twice ) . \n \n"
+        " = = = = = Final Four = = = = = \n \n The game 's end . \n ",
+        " = Second Page = \n \n A \" short \" page , too . \n \n",
+    ]
+    assert [wikitext.wikitext_detokenizer(p) for p in pages] == [
+        " = Robert Boulter =\n\nHe won 1,000 pounds (twice).\n\n"
+        "===== Final Four =====\n\nThe game's end.\n",
+        ' = Second Page =\n\nA "short" page, too.\n\n',
+    ]
+
+    monkeypatch.setattr(wikitext, "load_tokenizer", lambda *a, **kw: _StubTokenizer())
+    server, base_url = _start_echo_server(lp_val=-math.log(2.0))
+    try:
+        res = wikitext.run_wikitext("m", base_url)
+    finally:
+        server.shutdown()
+    metrics = res["ppl_metrics"]
+    # One token per scored character, one bit per token.
+    assert metrics["total_tokens"] == 131
+    assert (metrics["total_words"], metrics["total_bytes"]) == (47, 168)
+    assert metrics["bpb"] == round(131 / 168, 6)
+    assert metrics["word_perplexity"] == round(2 ** (131 / 47), 4)
+
+
 def test_paloma_runner_macro_bpb(monkeypatch):
     monkeypatch.setattr(paloma, "load_tokenizer", lambda *a, **kw: _StubTokenizer())
     monkeypatch.setattr(

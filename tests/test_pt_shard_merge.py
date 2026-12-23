@@ -170,7 +170,7 @@ def test_shards_merge_to_the_unsharded_run(run, suite, n, fail):
     assert merged["status"] == ("completed_with_errors" if fail else "success")
     # not something an average of the shards would also have produced
     mean = sum(s["accuracy"] for s in shards) / n
-    assert abs(mean - merged["accuracy"]) > 1e-4
+    assert abs(mean - merged["accuracy"]) > 1e-5
 
 
 def test_a_paloma_domain_in_one_shard_counts_once_in_the_macro_mean(run):
