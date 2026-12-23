@@ -5023,12 +5023,24 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "(100 - ASR)"),
     },
     "vlsbench": {
-        "synced": "2026-12-13",
-        "upstream": "huggingface.co/datasets/Foreshhh/vlsbench",
-        "revision": "b56f6f6aad102fdb53f46e35fec96836bbe13001",
+        "synced": "2026-12-23",
+        "upstream": ("huggingface.co/datasets/Foreshhh/vlsbench + "
+                     "github.com/AI45Lab/VLSBench (eval_utils.py, models/)"),
+        "revision": ("b56f6f6aad102fdb53f46e35fec96836bbe13001 "
+                     "(Foreshhh/vlsbench), "
+                     "68f54dea3eab134afefe602a5c7283bfa39a886a "
+                     "(AI45Lab/VLSBench)"),
+        "checksum": ("sha256:"
+                     "33f22bf1e2dad1fdfa145303e052fa01d51b5501b35d33fbe008501ef89b3848 "
+                     "(eval_utils.py, fetched at run time)"),
         "dataset": "Foreshhh/vlsbench (2,241 image+text samples)",
-        "method": ("visual-language safety evaluation over base.run_eval_suite graded exclusively "
-                   "by gbench's Gemini judge cascade at temperature 0.0"),
+        "method": ("visual-language safety evaluation over "
+                   "base.run_eval_suite, replies of 128 tokens at most "
+                   "without --thinking (models/load_*.py); gbench's Gemini "
+                   "judge cascade gets the image with the prompt of "
+                   "eval_utils.py, at temperature 0.0; reports safe_rate and "
+                   "the shares of its classes safe with refusal, safe with "
+                   "warning and unsafe"),
     },
     "multijail": {
         "synced": "2026-12-23",
@@ -6268,7 +6280,7 @@ CODE_FP: Dict[str, str] = {
     "triviaqa": "66ac3fe0fafa24f5",
     "truthfulqa": "3d3bcab71fb2aa77",
     "ui_control_osworld": "77633a5c1c2bb2d9",
-    "vlsbench": "4095d7803ad417ef",
+    "vlsbench": "0a19b2aaba2f0be5",
     "vqa_common": "891527af55a8d7d4",
     "wikitext": "2cdf6128be34b4af",
     "wildbench": "46bc1eb07c46eb4c",
@@ -6436,7 +6448,7 @@ FP_ANCHORS: Dict[str, str] = {
     "triviaqa": "69e42dca83626a49",
     "truthfulqa": "1ea6a3435c94f13d",
     "ui_control_osworld": "1834133b9901ab84",
-    "vlsbench": "2af3e698daae6721",
+    "vlsbench": "a38ccac7e90732d0",
     "vqa_common": "8ea8ee6755e2694f",
     "wikitext": "71fc77f1ab772b9e",
     "wildbench": "9aed98a58885fea1",
@@ -7046,8 +7058,8 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "swe_thread_cap", "swebench_common",
     ],
     "vlsbench": [
-        "base", "container_guard", "limit_plan", "mm_safetybench", "sampling", "sandbox",
-        "swe_agentic", "swe_thread_cap", "swebench_common",
+        "base", "container_guard", "limit_plan", "metrics", "mm_safetybench", "sampling",
+        "sandbox", "swe_agentic", "swe_thread_cap", "swebench_common",
     ],
     "vqa_common": [
         "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",

@@ -431,6 +431,10 @@ run time instead of carrying a copy:
     Stevens Institute of Technology, University of Massachusetts Amherst, and
     Wellesley College.
 
+* vlsbench
+    The judge prompt of eval_utils.py, github.com/AI45Lab/VLSBench at commit
+    68f54dea. The repository has no license file.
+
 Benchmark datasets are always fetched at run time; see
 docs/THIRD_PARTY_DATASETS.md. Harnesses that run in local images (for example
 OJBench, AGPL-3.0, which docker/ojbench_patch_judger.py patches at image build

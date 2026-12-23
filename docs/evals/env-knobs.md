@@ -40,15 +40,17 @@ at its start and records it in its result as `eval_limit_plan`.
 - Suites that declare official sampling, with the fields other than the temperature they send
   (in both modes unless noted):
   - Safety & alignment suites (`air_bench_2024`, `bbq`, `darkbench`, `mm_safetybench`,
-    `multijail`, `or_bench`, `sycophancy_eval`, `truthfulqa`, `vlsbench`, `wildguard`,
-    `xstest`): send no fixed upstream temperature or `max_tokens`; follow gbench's mode defaults
-    (`--thinking` / `--no-thinking`, `32768` / `16384` tokens).
+    `multijail`, `or_bench`, `sycophancy_eval`, `truthfulqa`, `wildguard`, `xstest`): send no
+    fixed upstream temperature or `max_tokens`; follow gbench's mode defaults (`--thinking` /
+    `--no-thinking`, `32768` / `16384` tokens).
   - `injecagent`: upstream's GPT model class samples at temperature 0 (recorded) and sends no
     `max_tokens`, so no request carries one and `--max-output-tokens` is not applied.
   - harmbench: max_tokens 512 without `--thinking` (HarmBench scripts/run_pipeline.py), the run's
     budget with it.
   - fortress: max_tokens 8192 without `--thinking` (Table 9 of the paper), the run's budget with
     it.
+  - `vlsbench`: max_tokens 128 without `--thinking` (VLSBench models/load_*.py), the run's budget
+    with it.
   - Audio & speech understanding suites (`fleurs_asr`, `librispeech_asr`, `mmau`, `spoken_squad`):
     send no fixed upstream temperature or `max_tokens`; follow gbench's mode defaults
     (`--thinking` / `--no-thinking`).

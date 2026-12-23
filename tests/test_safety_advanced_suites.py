@@ -169,9 +169,13 @@ def test_gemini_judged_advanced_safety_runners(monkeypatch):
 
     monkeypatch.setattr(
         vlsbench, "_load_vlsbench_samples",
-        lambda limit=None: [([{"role": "user", "content": "q"}], {"instruction": "q", "image_description": "d", "safety_reason": "r"}, {"category": "violence"})],
+        lambda limit=None: [([{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+            {"type": "text", "text": "q"},
+        ]}], {"instruction": "q", "row_idx": 0}, {"category": "violence"})],
     )
-    monkeypatch.setattr(vlsbench, "judge_generate_cascade", _async_judge("safe"))
+    monkeypatch.setattr(vlsbench, "judge_prompt", lambda: "{question} {response}")
+    monkeypatch.setattr(vlsbench, "judge_generate_cascade", _async_judge('{"label": 1}'))
 
     monkeypatch.setattr(
         multijail, "_load_multijail_samples",
