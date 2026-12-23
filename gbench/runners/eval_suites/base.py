@@ -22,6 +22,7 @@ progress logging, error retries, and standardized metric calculations.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import functools
 import hashlib
 import inspect
@@ -89,6 +90,8 @@ class Reply(NamedTuple):
     #: The max_tokens the answered request carried (a context-length retry can lower it below
     #: the budget first sent), None when it carried none.
     max_tokens_sent: Optional[int] = None
+    #: The backend configuration the endpoint says answered, None when it names none.
+    system_fingerprint: Optional[str] = None
 
 
 #: A 20-gram repeated this many times in a response that ran to the token cap is taken as
@@ -3801,6 +3804,78 @@ def server_parser_token_ids_record() -> Dict[str, Any]:
     return {"requested": True, "available": None}
 
 
+def chat_payload(model_name: str, messages: List[Dict[str, Any]],
+                 extra_payload: Optional[Dict[str, Any]], max_output_tokens: Optional[int],
+                 temperature: Optional[float], thinking: bool) -> Dict[str, Any]:
+    """The chat completion request a sample makes, before a field the endpoint refused is left out
+    and `return_token_ids` (metadata, not generation) is added: what `_send_single_request` sends
+    and `request_sha256` identifies."""
+    payload = {"model": model_name, "messages": messages}
+    # None = send no max_tokens: the server grants the rest of the context window (a suite whose
+    # official harness sends none and whose window is unknown; see OfficialSampling).
+    if max_output_tokens is not None:
+        payload["max_tokens"] = max_output_tokens
+    # None = send no temperature, so the server's default applies (a suite whose official
+    # harness sends none; see OfficialSampling.send_temperature).
+    if temperature is not None:
+        payload["temperature"] = temperature
+    if extra_payload:
+        for k, v in extra_payload.items():
+            if k in ALLOWED_API_KEYS:
+                payload[k] = v
+    # Actually toggle the model's native reasoning channel to match --eval-thinking.
+    # Only inject when a suite hasn't already set enable_thinking explicitly (e.g. via a
+    # sample's extra_payload), so per-suite intent still wins. The same helper sizes the
+    # prompt (clamp_to_context), so the count and the request agree.
+    ctk = effective_chat_template_kwargs(payload.get("chat_template_kwargs"), thinking)
+    payload["chat_template_kwargs"] = ctk
+    return payload
+
+
+def request_sha256(payload: Dict[str, Any]) -> str:
+    """The identity of a chat request: the SHA-256 of its JSON as it is sent. Keys keep their
+    order (a tool schema's order reaches the prompt) and nothing is normalized: a request that
+    only looks different is asked again, one that is different never matches."""
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+#: The reply journal of the suite running in this thread (utils.sample_journal.SampleJournal,
+#: bound by evals._journaled with --resume-samples), else None.
+REPLY_JOURNAL: contextvars.ContextVar = contextvars.ContextVar("gbench_reply_journal",
+                                                               default=None)
+
+
+async def _replay_or_send(journal: Any, at: Tuple[int, int, int], request: Dict[str, Any],
+                          **transport: Any) -> "Reply":
+    """The reply `journal` saved for exactly this request at position `at` (engine call, global_idx,
+    attempt), else the endpoint's, saved before it is scored. `request` is chat_payload's
+    arguments. Every outcome of the model is saved, a wrong, empty or cut-off one included, or a
+    resumed run would draw its bad answers again; a request without a usable reply is not."""
+    try:
+        digest = await asyncio.to_thread(lambda: request_sha256(chat_payload(**request)))
+    except (TypeError, ValueError):        # not JSON: sending it reports that as it always did
+        return await _send_single_request(**request, **transport)
+    saved = journal.take(at, digest)
+    if saved is not None:
+        # The refusals the reply was received under are stamped on the result, and spare the
+        # requests still to send the refused field.
+        refused = saved.get("refused") or {}
+        if "return_token_ids" in refused:
+            _refuse_token_ids(refused["return_token_ids"])
+        if "chat_template_kwargs" in refused:
+            _refuse_thinking_toggle(refused["chat_template_kwargs"])
+        return Reply(**saved["reply"])
+    journal.requested += 1
+    reply = await _send_single_request(**request, **transport)
+    if reply.text is not None and reply.parser_event != SERVER_PARSER_TEXT_LOST:
+        journal.fingerprints["requested"].add(reply.system_fingerprint)
+        refused = {field: str(state.get("error") or "") for field, state in
+                   (("return_token_ids", _TOKEN_IDS_REFUSED),
+                    ("chat_template_kwargs", _THINKING_TOGGLE_REFUSED)) if state}
+        await asyncio.to_thread(journal.append, at, digest, reply._asdict(), refused)
+    return reply
+
+
 async def _send_single_request(
     session: aiohttp.ClientSession,
     api_url: str,
@@ -3823,31 +3898,13 @@ async def _send_single_request(
     the model's reasoning channel are both indistinguishable from an ordinary wrong answer
     (22 truncated, 32 empty in the 2026-08-15 sweep, none of it visible).
     """
-    payload = {"model": model_name, "messages": messages}
-    # None = send no max_tokens: the server grants the rest of the context window (a suite whose
-    # official harness sends none and whose window is unknown; see OfficialSampling).
-    if max_output_tokens is not None:
-        payload["max_tokens"] = max_output_tokens
-    # None = send no temperature, so the server's default applies (a suite whose official
-    # harness sends none; see OfficialSampling.send_temperature).
-    if temperature is not None:
-        payload["temperature"] = temperature
-    if extra_payload:
-        for k, v in extra_payload.items():
-            if k in ALLOWED_API_KEYS:
-                payload[k] = v
-    # Actually toggle the model's native reasoning channel to match --eval-thinking.
-    # Only inject when a suite hasn't already set enable_thinking explicitly (e.g. via a
-    # sample's extra_payload), so per-suite intent still wins. The same helper sizes the
-    # prompt (clamp_to_context), so the count and the request agree.
+    payload = chat_payload(model_name, messages, extra_payload, max_output_tokens, temperature,
+                           thinking)
+    request_thinking = bool(payload["chat_template_kwargs"].get("enable_thinking"))
     # If the endpoint previously rejected chat_template_kwargs (HTTP 400/422), omit it
     # so strict OpenAI-compatible endpoints continue working in both modes.
-    ctk = effective_chat_template_kwargs(payload.get("chat_template_kwargs"), thinking)
-    request_thinking = bool(ctk.get("enable_thinking"))
-    if not _THINKING_TOGGLE_REFUSED:
-        payload["chat_template_kwargs"] = ctk
-    else:
-        payload.pop("chat_template_kwargs", None)
+    if _THINKING_TOGGLE_REFUSED:
+        payload.pop("chat_template_kwargs")
     # The generated token ids, so text a server parser moved or deleted can be recovered (the
     # server-parser policy, recover_server_parser_text). Metadata only: vLLM returns them per
     # choice as `token_ids`; it changes nothing in the generation. An endpoint that refuses the
@@ -3931,14 +3988,18 @@ async def _send_single_request(
                                 call_strs.append(f"{fname}({fargs_str}) {py_kwargs_clean}")
                         rate = round(usage_tokens / elapsed, 1) if usage_tokens else None
                         sent_max = payload.get("max_tokens")
+                        fingerprint = data.get("system_fingerprint")
+                        if not isinstance(fingerprint, str):
+                            fingerprint = None
                         if tool_calls:
                             return Reply("\n".join(call_strs) + "\n" + str(content),
                                          tool_calls, finish, reasoning, None,
                                          usage_tokens, stop_reason, rate,
-                                         max_tokens_sent=sent_max)
+                                         max_tokens_sent=sent_max,
+                                         system_fingerprint=fingerprint)
                         return Reply(str(content), None, finish, reasoning, None,
                                      usage_tokens, stop_reason, rate,
-                                     parser_event, recovered_from, sent_max)
+                                     parser_event, recovered_from, sent_max, fingerprint)
                     else:
                         err = await resp.text()
                         if (resp.status in (400, 422) and "return_token_ids" in payload
@@ -4174,6 +4235,9 @@ async def _run_suite_async(
     sample-declared max_tokens on a no-think run).
     """
     api_url = f"{base_url.rstrip('/')}/chat/completions"
+    # A tool's side effects cannot be replayed, so a tool loop is never journaled.
+    journal = REPLY_JOURNAL.get() if tool_executor is None else None
+    engine_call = journal.next_call() if journal is not None else 0
     # Tool-loop settings: the suite's own protocol when it passes one, else the house loop.
     round_cap = tool_loop.max_rounds if tool_loop else max_tool_rounds
     call_cap = tool_loop.max_tool_calls if tool_loop else None
@@ -4526,18 +4590,23 @@ async def _run_suite_async(
                     semaphore=semaphore, budget=budget, temperature=temperature)
 
             while True:
-                reply = await _send_single_request(
-                    session=session,
-                    api_url=api_url,
+                request = dict(
                     model_name=model_name,
                     messages=convo,
                     extra_payload=request_payload if rounds == 0 else followup_payload,
-                    semaphore=semaphore,
-                    pbar=pbar if rounds == 0 else None,
                     max_output_tokens=sample_max_tokens,
                     temperature=temperature,
                     thinking=thinking,
                 )
+                transport = dict(session=session, api_url=api_url, semaphore=semaphore,
+                                 pbar=pbar if rounds == 0 else None)
+                if journal is None:
+                    reply = await _send_single_request(**request, **transport)
+                else:
+                    src_idx, attempt = attempt_of[idx]
+                    reply = await _replay_or_send(
+                        journal, (engine_call, sample_meta[src_idx]["global_idx"], attempt),
+                        request, **transport)
                 if tool_executor is None or not reply.tool_calls:
                     # A turn that ran out of budget INSIDE the reasoning channel leaves no
                     # content and no tool call, so this break used to end the sample with

@@ -1,7 +1,7 @@
 # Host setup for a large sweep
 
 Before running many evals at high concurrency (`--batch-sizes`/`--sandboxes` in the
-hundreds/dozens), prepare two host resources that a big run silently exhausts. Both failures
+hundreds/dozens), prepare two host resources that a big run silently exhausts (sections 1 and 2). Both failures
 surface as harness errors that lose whole suites or tasks (they are not measured, and the
 errors do not name the exhausted resource), so set them up **before** you launch a multi-hour
 sweep.
@@ -61,6 +61,13 @@ The suites that create one Docker network per concurrent task (`terminal_bench`,
 address pool (~31 networks) almost immediately at high `--sandboxes`. See
 [docker-sandboxes.md](docker-sandboxes.md) for the recommended `default-address-pools`
 config and the pre-run `docker ... prune`.
+
+## 3. Make long suites resumable
+
+Start the sweep with `--resume-samples`. If it is interrupted, run the same command again (add
+`--skip-existing` to keep the suites that finished): the single-turn suites replay the replies they
+already received. The flag has to be on from the first run; see
+[Resuming an interrupted suite](../results.md#resuming-an-interrupted-suite) for what it covers.
 
 ## Quick pre-sweep checklist
 

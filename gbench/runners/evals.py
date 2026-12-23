@@ -28,14 +28,18 @@ import json
 import logging
 import os
 import re
+import socket
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Tuple
 
 from ..core.config import BenchmarkConfig, normalize_endpoint
 from ..core.models import ModelConfig, ModelFormat
 from ..utils import endpoint as _endpoint
+
+if TYPE_CHECKING:
+    from ..utils.sample_journal import SampleJournal
 
 logger = logging.getLogger(__name__)
 
@@ -563,7 +567,8 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
     from "legitimately slow", and cutting a suite is destructive:
 
       * partial results are LOST. A suite 90% finished at the cap reports `timeout` and
-        contributes nothing, which is worse than letting it run.
+        contributes nothing, which is worse than letting it run. (--resume-samples keeps the
+        replies of a single-turn suite for a later run.)
       * child processes are NOT reaped. The worker thread is abandoned, so the suite's
         Docker containers and harness subprocesses keep running and must be cleaned up by
         hand (terminal_bench leaves one container per task).
@@ -654,6 +659,22 @@ def _run_with_timeout(eval_name, runner_fn, kwargs, configured, model_name):
     if "exc" in outcome:
         raise outcome["exc"]
     return outcome["result"]
+
+
+def _journaled(runner_fn, journal: "SampleJournal"):
+    """`runner_fn` with `journal` as the engine's reply journal, bound in the thread the suite runs
+    in: a worker abandoned at --suite-timeout keeps its own journal and never sees the next
+    suite's."""
+    from .eval_suites.base import REPLY_JOURNAL
+
+    def _run(**kwargs):
+        token = REPLY_JOURNAL.set(journal)
+        try:
+            return runner_fn(**kwargs)
+        finally:
+            REPLY_JOURNAL.reset(token)
+            journal.close()
+    return _run
 
 
 # --------------------------------------------------------------------------- #
@@ -1122,6 +1143,41 @@ class EvalsBenchmarkRunner:
             return path, data
         return None
 
+    def _open_journal(self, eval_name: str, filename: str, model: Any, format: Any,
+                      ctx: Dict[str, Any]) -> Optional["SampleJournal"]:
+        """--resume-samples: this suite's reply journal, holding the replies of an interrupted run
+        under the same configuration; None (logged) when replies cannot be journaled safely."""
+        from .. import __version__
+        from ..utils.sample_journal import SampleJournal
+        from .eval_suites import base as base_mod
+        from .eval_suites.canonical_sync import canonical_sync_for
+
+        def digest(value: Any) -> str:
+            return hashlib.sha256(json.dumps(_jsonable(value), sort_keys=True).encode()).hexdigest()
+        provenance = ctx["provenance"]
+        lm = self.config.log_manager
+        try:
+            if not provenance.get("scaffold_id"):
+                raise OSError("the run has no evals scaffold_id")
+            # Digests, since a run_shape can name endpoints. The engine's own code is part of the
+            # identity because it turns a response into the Reply; the scorers are not, since
+            # every sample is scored again.
+            engine = Path(base_mod.__file__).read_bytes().replace(b"\r\n", b"\n")
+            journal = SampleJournal(lm, filename, {
+                "host": socket.gethostname(), "suite": eval_name, "model": model.name,
+                "format": format.value, "gbench_version": __version__,
+                "engine": hashlib.sha256(engine).hexdigest(),
+                "scaffold_id": provenance["scaffold_id"], "subject_id": provenance["subject_id"],
+                "canonical_sync": digest(canonical_sync_for(eval_name)),
+                **{f"run_shape.{k}": digest(v) for k, v in ctx["shape"].items()},
+            }, info={"gbench": provenance.get("gbench")})
+        except OSError as e:
+            logger.warning("--resume-samples: %s runs without a journal (%s)", eval_name, e)
+            return None
+        roots = (lm.base_dir, (os.environ.get("GBENCH_REUSE_ROOT") or "").strip())
+        journal.claim(dict.fromkeys(str(r) for r in roots if r))
+        return journal
+
     # ------------------------------------------------------------------ run
     def run(self, model: ModelConfig, format: ModelFormat) -> List[Dict[str, Any]]:
         """Run the selected eval suites for one model.
@@ -1138,6 +1194,7 @@ class EvalsBenchmarkRunner:
                                                                    "eval_custom_jsonl", None):
             return []
 
+        from ..smoke import smoke_mode
         from .eval_suites import base as base_mod
         from .eval_suites.base import redact_secrets
 
@@ -1219,6 +1276,8 @@ class EvalsBenchmarkRunner:
             provenance = self._provenance(model, format)
             lm = self.config.log_manager
             skip_existing = bool(getattr(self.config, "skip_existing", False))
+            resume_samples = (bool(getattr(self.config, "resume_samples", False))
+                              and not smoke_mode())
 
             for eval_name in evals_to_run:
                 try:
@@ -1247,6 +1306,8 @@ class EvalsBenchmarkRunner:
 
                     logger.info(f"\n{'='*60}\nRunning eval: {eval_name.upper()} against "
                                 f"{target_model_id}\n{'='*60}")
+                    journal = (self._open_journal(eval_name, filename, model, format, ctx)
+                               if resume_samples else None)
                     start_time = time.time()
                     from .eval_suites.swebench_common import relay_count
                     relay_mark = relay_count()
@@ -1256,6 +1317,7 @@ class EvalsBenchmarkRunner:
                             model_name=target_model_id,
                             base_url=base_url,
                             num_threads=num_threads,
+                            **({"journal": journal} if journal is not None else {}),
                         )
                     except SystemExit as stop_exc:
                         # The CLI turns SIGTERM/SIGHUP into SystemExit: the suite it cut short
@@ -1324,10 +1386,18 @@ class EvalsBenchmarkRunner:
                         continue
                     duration_s = time.time() - start_time
                     res["duration_s"] = round(duration_s, 2)
+                    resumed = journal.report() if journal is not None else None
+                    if resumed:
+                        res["resume"] = resumed
+                        if resumed["model_identity"] == "mixed":
+                            base_mod.add_comparability_reason(
+                                res, "resumed replies carry more than one system_fingerprint")
                     res = self._finish(res, eval_name, model, format, ctx)
                     results.append(res)
 
                     lm.save_result(output_file, res)
+                    if journal is not None and res.get("status") in REUSABLE_STATUSES:
+                        journal.discard()
                     logger.info(
                         f"Saved {eval_name.upper()} evaluation traces to {output_file}"
                     )
@@ -1410,6 +1480,7 @@ class EvalsBenchmarkRunner:
         model_name: str,
         base_url: str,
         num_threads: int,
+        journal: Optional["SampleJournal"] = None,
     ) -> Dict[str, Any]:
         """Run single eval suite natively via internal runners."""
         from .eval_suites import SANDBOXED_SUITES, SUITES
@@ -1507,5 +1578,7 @@ class EvalsBenchmarkRunner:
         # this run's (limit_plan.planned_for).
         from .eval_suites.limit_plan import clear_plan
         clear_plan(eval_name)
+        if journal is not None:
+            runner_fn = _journaled(runner_fn, journal)
         return _run_with_timeout(eval_name, runner_fn, kwargs,
                                  getattr(self.config, "suite_timeout", None), model_name)

@@ -1214,7 +1214,7 @@ raised, an unreachable endpoint): not a verdict on the model.
         help="Per-suite wall-clock budget in seconds (default: OFF). When set, a suite "
              "that exceeds it is reported as 'timeout' and the sweep continues, so one "
              "wedged harness cannot stall the run. Destructive: the suite's partial "
-             "results are lost and its child processes/containers are not reaped, so "
+             "results are lost (except replies saved by --resume-samples) and its child processes/containers are not reaped, so "
              "leave it unset unless running unattended.",
     )
     eval_group.add_argument(
@@ -1687,6 +1687,16 @@ raised, an unreachable endpoint): not a verdict on the model.
         dest="skip_existing",
         help="Explicitly re-run every benchmark (this is the default).",
     )
+    output_group.add_argument(
+        "--resume-samples",
+        action="store_true",
+        default=False,
+        help="Save each model reply of a single-turn eval suite as it arrives, and replay the "
+             "replies an interrupted run of the same command saved under --results-dir, so only "
+             "the missing samples are requested; every sample is scored by the current code. "
+             "OFF by default, and it must be on from the first run. Tool-loop suites and suites "
+             "with their own request loop or harness are not covered.",
+    )
 
     # Execution options
     exec_group = parser.add_argument_group("Execution")
@@ -1919,6 +1929,7 @@ def get_config_from_args(args: argparse.Namespace) -> BenchmarkConfig:
     # Set output options
     config.results_dir = args.results_dir
     config.skip_existing = args.skip_existing
+    config.resume_samples = args.resume_samples
     config.dry_run = args.dry_run
     config.gpu_memory_utilization = args.gpu_memory_utilization
     if abs(float(args.gpu_memory_utilization) - 0.90) > 1e-9:
@@ -3069,6 +3080,9 @@ def main(argv: Optional[list[str]] = None):
         if _smoke and getattr(args, "skip_existing", False):
             parser.error("--skip-existing cannot be combined with --smoke: a smoke run checks "
                          "the harness as it is now and reuses no result")
+        if _smoke and getattr(args, "resume_samples", False):
+            parser.error("--resume-samples cannot be combined with --smoke: a smoke run checks "
+                         "the harness as it is now and replays no reply")
         if (_smoke or (_parallel or 1) > 1) and not _evals_only(args):
             parser.error("--smoke and --parallel-suites run eval suites only, and this run also "
                          "selects performance pillars (--campaign / --input-lengths / "

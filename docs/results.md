@@ -66,6 +66,47 @@ also says whether it is leaderboard-comparable (`leaderboard_comparable`, with e
 `leaderboard_comparable_reason`: a subset, a partial shard, a self-judged run, a substituted
 service, a deviation from the official sampling, ...).
 
+### Resuming an interrupted suite
+
+A suite's result is written when the suite ends, so a run that is killed, times out or fails in
+scoring loses every reply it received. With `--resume-samples` each reply is also appended to a
+hidden journal in the run directory (`.journal_eval_<suite>_<model>_<format>.<session>.jsonl`).
+Run the same command again and the suite takes that journal over, replays its replies and requests
+only the missing samples. The journal is deleted once the suite's result is saved.
+
+- **Turn it on from the first run.** Without the flag nothing is saved, so there is nothing to
+  resume.
+- **Rerun the same command.** A reply is replayed only for the identical request (model, messages
+  with their media, tools, sampling and `max_tokens`) at the same sample and attempt, and only when
+  the gBench version, the eval engine's code, `run_shape`, `canonical_sync`, `scaffold_id` and
+  `subject_id` are unchanged. The scaffold pins the suite list and the concurrency.
+- **Covered:** suites that send single-turn requests through the shared engine
+  (`run_eval_suite`), in serial, sharded and `--parallel-suites` runs. **Not covered:** tool-loop
+  suites, suites with their own request loop (`mmlu_pro`, the log-likelihood suites), container
+  harnesses, and the extra requests a scorer sends itself. These run again in full. Judges run
+  again too.
+- **One owner, one host.** A run takes a journal only if it can lock the directory it is in, so
+  never while the first run is alive (a suite abandoned at `--suite-timeout` keeps running until
+  its process exits), never from another host and never on a filesystem without file locks. Only one
+  run can take a journal. A free lock says the first client is gone, not that the server stopped
+  generating for it.
+- **What is replayed.** Wrong, empty and cut-off replies are replayed like right ones; a request
+  that failed is asked again. `completed_with_errors` counts as finished.
+- **What is stored.** The replies and hashes of the requests, never prompts, media, gold answers or
+  the endpoint's address. A reply that contains a credential is not saved and is asked again.
+- **Durability.** A killed process loses at most the replies in flight. A power loss can also cost
+  the last second or so of replies, more if the suite was idle after them.
+
+A result with replayed replies carries `resume`: `sessions`, `replies_replayed`,
+`samples_requested`, `model_identity` and a note. `duration_s` covers the last session only, and the
+pool does not learn it as the suite's duration. `model_identity` is `same_system_fingerprint` when
+the endpoint named one backend throughout, `mixed` when it named several (the result is then not
+leaderboard-comparable), and `unverified` otherwise: a server whose weights changed under the same
+name cannot be detected.
+
+A resumed run is not a reproduction of an uninterrupted one at temperature > 0. The requests in
+flight at the interruption are drawn again, and long replies are the likeliest to be among them.
+
 ### Summary table (`eval_summary.csv`) and console reporting
 
 When eval suites run, `eval_summary.csv` writes an `OVERALL` row plus per-category rows whenever `category_accuracy` is present, with 16 columns:

@@ -1143,14 +1143,15 @@ def _child_record(c: Child, root: Path, plan: Plan) -> Dict[str, Any]:
 
 
 def _clean_result(path: Path) -> bool:
-    """A result that ran to its end: status success, not failed, not partial, no trial errors."""
+    """A result that ran to its end: status success, not failed, not partial, no trial errors,
+    and not resumed (--resume-samples: its duration is the last session's only)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
     return (isinstance(data, dict) and data.get("status") == "success"
             and not data.get("failed") and not data.get("partial")
-            and not data.get("trial_errors"))
+            and not data.get("trial_errors") and not data.get("resume"))
 
 
 def duration_updates(manifest: Mapping[str, Any], root: Path
@@ -1269,9 +1270,10 @@ def run_pool_cli(args: Any, argv: Sequence[str], parser: Any, suites: Sequence[s
     gate = AdmissionGate(metrics_url(normalize_endpoint(args.remote_endpoint)),
                          opts.max_inflight)
     child_env = None
-    if getattr(args, "skip_existing", False):
-        # each child's --results-dir is a new pool-*/<suite>/ directory: --skip-existing also
-        # searches the run's own --results-dir, as a serial run does (earlier pools included)
+    if getattr(args, "skip_existing", False) or getattr(args, "resume_samples", False):
+        # each child's --results-dir is a new pool-*/<suite>/ directory: --skip-existing and
+        # --resume-samples also search the run's own --results-dir, as a serial run does
+        # (earlier pools included)
         reuse_root = str(Path(args.results_dir).absolute())
         child_env = lambda _s, _o: {"GBENCH_REUSE_ROOT": reuse_root}       # noqa: E731
     child_extra = None

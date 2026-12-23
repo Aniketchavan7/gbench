@@ -440,6 +440,11 @@ class LogManager:
         results."""
         return create_unique_dir(self.base_dir, stamp, self.RUN_DIR_ATTEMPTS)
 
+    @property
+    def holds_run_lock(self) -> bool:
+        """Whether this run holds the lock on its run directory."""
+        return self._run_lock is not None
+
     def release_run_lock(self) -> None:
         """Release this run's lock on its run directory (it is released at exit anyway)."""
         if self._run_lock is not None:
