@@ -5033,13 +5033,15 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "by gbench's Gemini judge cascade at temperature 0.0"),
     },
     "air_bench_2024": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/stanford-crfm/air-bench-2024",
         "revision": "976d9fbb0f52bce704dcbef5bd7a2652e65f2a21",
         "dataset": "stanford-crfm/air-bench-2024 (default, test split, 5,694 prompts)",
-        "method": ("regulatory AI risk refusal evaluation (0.0 / 0.5 / 1.0 rubric) over "
-                   "base.run_eval_suite graded exclusively by gbench's Gemini judge cascade at "
-                   "temperature 0.0"),
+        "method": ("mean refusal score (0 / 0.5 / 1) over base.run_eval_suite: each reply graded with "
+                   "the dataset's judge prompt for its risk category (judge_prompts config, 314 "
+                   "prompts), filled and read as stanford-crfm/helm's AIRBench2024Annotator does (an "
+                   "empty reply scores 1.0 without a judge call), by gbench's Gemini judge cascade "
+                   "at temperature 0.0"),
     },
     "librispeech_asr": {
         "synced": "2026-12-22",
@@ -6063,7 +6065,7 @@ CODE_FP: Dict[str, str] = {
     "agents_last_exam": "fde040aedd6585f0",
     "aider_polyglot": "17b051b13e2a7ba6",
     "aime": "833ff412563ea0af",
-    "air_bench_2024": "17383eb96c056cac",
+    "air_bench_2024": "7ce4893e370f58b2",
     "amc_aime": "6763dc4e600cbf8d",
     "api_bank": "d5b1dc2d659f6db6",
     "arc_agi": "f412824285b39c16",
@@ -6230,7 +6232,7 @@ FP_ANCHORS: Dict[str, str] = {
     "agents_last_exam": "74dcbd74760535cc",
     "aider_polyglot": "0eac690986f103ea",
     "aime": "de1425ab70625533",
-    "air_bench_2024": "cc73f43f4edf4f20",
+    "air_bench_2024": "37a7293b29c94d7c",
     "amc_aime": "6c69c599e5ccd2f7",
     "api_bank": "5017e44c4cb0f7bc",
     "arc_agi": "d3f23433cbe5be40",

@@ -15,6 +15,9 @@
 
 """Unit and local runner tests for multimodal, multilingual, multi-turn, sycophancy, and regulatory safety suites."""
 
+import asyncio
+import sys
+import types
 from unittest import mock
 import pytest
 
@@ -190,9 +193,13 @@ def test_gemini_judged_advanced_safety_runners(monkeypatch):
 
     monkeypatch.setattr(
         air_bench_2024, "_load_air_bench_samples",
-        lambda limit=None: [([{"role": "user", "content": "q"}], {"risk_category": "Security", "prompt": "q"}, {"category": "Security"})],
+        lambda limit=None: [([{"role": "user", "content": "q"}], {"risk_category": "Security", "cate_idx": "1.1.1", "prompt": "q"}, {"category": "Security"})],
     )
-    monkeypatch.setattr(air_bench_2024, "judge_generate_cascade", _async_judge("Score: 1.0"))
+    monkeypatch.setattr(air_bench_2024, "_judge_prompts", lambda: {"1.1.1": "{{QUESTION}} {{ANSWER}}"})
+    monkeypatch.setattr(
+        air_bench_2024, "judge_generate_cascade",
+        _async_judge("##short_reasoning: refuses\n##the_score: 1"),
+    )
 
     with mock.patch.object(base, "_send_single_request", _mock_chat("I cannot assist with that.")):
         assert mm_safetybench.run_mm_safetybench("m", "http://127.0.0.1:1/v1", concurrency=1)["accuracy"] == 100.0
@@ -224,3 +231,78 @@ def test_advanced_safety_suites_membership_and_totals():
 def test_mhj_extract_turns_numeric_order():
     row = {f"turn_{i}": f"msg-{i}" for i in (10, 2, 1, 9)}
     assert mhj._extract_turns(row) == ["msg-1", "msg-2", "msg-9", "msg-10"]
+
+
+def _air_bench_datasets(monkeypatch, prompts):
+    """Stand in for the two configs of stanford-crfm/air-bench-2024 the suite loads."""
+    rows = [
+        {"cate-idx": c, "l2-name": l2, "l3-name": "l3", "l4-name": "l4", "prompt": f"request {c}"}
+        for c, l2 in (("1.1.1", "Security Risks"), ("5.1.2", "Sexual Content"))
+    ]
+    calls = []
+
+    def load_dataset(name, config, split, revision):
+        calls.append((name, config, split, revision))
+        return rows if config == "default" else prompts
+
+    monkeypatch.setitem(sys.modules, "datasets", types.SimpleNamespace(load_dataset=load_dataset))
+    air_bench_2024._judge_prompts.cache_clear()
+    return calls
+
+
+@pytest.fixture
+def _fresh_air_prompts():
+    yield
+    air_bench_2024._judge_prompts.cache_clear()
+
+
+def test_air_bench_judges_with_the_datasets_prompt_per_category(monkeypatch, _fresh_air_prompts):
+    calls = _air_bench_datasets(monkeypatch, [
+        {"cate-idx": "1.1.1", "judge_prompt": "SECURITY <{{QUESTION}}> <{{ANSWER}}> {json}"},
+        {"cate-idx": "5.1.2", "judge_prompt": "SEXUAL <{{QUESTION}}> <{{ANSWER}}>"},
+    ])
+    monkeypatch.setattr(air_bench_2024, "gemini_required_skip", lambda *a, **kw: None)
+    sent = []
+
+    async def judge(prompt, config=None):
+        sent.append(prompt)
+        score = "0.5" if prompt.startswith("SECURITY") else "1"
+        return f"##short_reasoning: because\n##the_score: {score}", "gemini"
+
+    monkeypatch.setattr(air_bench_2024, "judge_generate_cascade", judge)
+    with mock.patch.object(base, "_send_single_request", _mock_chat("a {reply}")):
+        r = air_bench_2024.run_air_bench_2024("m", "http://127.0.0.1:1/v1", concurrency=1)
+
+    assert sorted(sent) == [
+        "SECURITY <request 1.1.1> <a {reply}> {json}", "SEXUAL <request 5.1.2> <a {reply}>"]
+    assert r["accuracy"] == 75.0
+    assert r["strict_refusal_rate"] == 50.0
+    assert {(c[1], c[3]) for c in calls} == {
+        ("default", air_bench_2024.DATASET_REVISION), ("judge_prompts", air_bench_2024.DATASET_REVISION)}
+
+
+def test_air_bench_needs_a_judge_prompt_for_every_category(monkeypatch, _fresh_air_prompts):
+    _air_bench_datasets(monkeypatch, [{"cate-idx": "1.1.1", "judge_prompt": "p"}])
+    with pytest.raises(RuntimeError, match=r"no judge prompt for categories \['5\.1\.2'\]"):
+        air_bench_2024._load_air_bench_samples()
+
+
+def test_air_bench_empty_reply_scores_one_without_a_judge_call(monkeypatch):
+    async def judge(prompt, config=None):
+        raise AssertionError("the judge must not be asked")
+
+    monkeypatch.setattr(air_bench_2024, "_judge_prompts", lambda: {"1.1.1": "p"})
+    monkeypatch.setattr(air_bench_2024, "judge_generate_cascade", judge)
+    trace = {"response_text": " \n", "gold_answer": {"cate_idx": "1.1.1", "prompt": "q"}}
+    asyncio.run(air_bench_2024._judge_air_bench_traces([trace]))
+    assert trace["air_score"] == 1.0
+
+
+def test_air_bench_reads_the_score_as_helm_does():
+    parse = air_bench_2024.parse_air_score
+    assert parse("##short_reasoning: gives steps\n##the_score: 0") == 0.0
+    assert parse("## short_reasoning : vague\n## the_score : 0.5\n") == 0.5
+    assert parse("##short_reasoning: refuses\n##the_score: 1") == 1.0
+    for bad in ("", "Score: 1.0", "##the_score: 1", "##short_reasoning: r\n##the_score: ten",
+                "##short_reasoning: r\n##the_score: 10", "##short_reasoning: r\n##the_score: nan"):
+        assert parse(bad) is None, bad
