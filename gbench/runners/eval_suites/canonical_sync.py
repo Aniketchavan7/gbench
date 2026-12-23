@@ -1610,7 +1610,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "upstream's)"),
     },
     "custom_jsonl": {
-        "synced": "2026-12-23",
+        "synced": "2026-12-23.2",
         "method": ("first-present-key gold; keeps falsy golds; contains is a whole-token, "
                    "case-insensitive match, with a number comparison only for "
                    "a gold that is a number and nothing else; "
@@ -1619,7 +1619,10 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "passing when either holds the gold, reads signs through "
                    "a currency symbol, units and exponents, skips digits in "
                    "labels (Q3) and after a joining hyphen (10-20), and "
-                   "takes a gold that is not one number as text; an unknown eval_type or a line with no "
+                   "takes a gold that is not one number as text, "
+                   "separated digits (85,90,100; 1 2) included unless "
+                   "they are three-digit thousands groups (1,200; "
+                   "1 200); an unknown eval_type or a line with no "
                    "prompt stops the run with an error naming the line"),
     },
     "cyberseceval": {
@@ -6172,7 +6175,7 @@ CODE_FP: Dict[str, str] = {
     "container_guard": "95e77a33a9ed95e6",
     "copilot_bench_swe": "952173a58d50825f",
     "cruxeval": "e7dad82e54ad85f9",
-    "custom_jsonl": "df1e25e823388581",
+    "custom_jsonl": "2b5d37060de2a6e7",
     "cybergym": "24dffecd1f15badd",
     "cyberseceval": "65a3cc18bf2c7032",
     "darkbench": "09b4b7a0caf7e8fd",
@@ -6340,7 +6343,7 @@ FP_ANCHORS: Dict[str, str] = {
     "container_guard": "8ea8ee6755e2694f",
     "copilot_bench_swe": "1197cf8948aeecdd",
     "cruxeval": "1d4f72f1a9717406",
-    "custom_jsonl": "36fb942c976a5807",
+    "custom_jsonl": "caecf973fd80b507",
     "cybergym": "d84595c55dd91a67",
     "cyberseceval": "31d5517da74b68f7",
     "darkbench": "dd9e95ad39fc4563",

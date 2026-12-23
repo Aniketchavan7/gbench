@@ -223,6 +223,29 @@ _NET_NEW_ARR = ("New 40,000, expansion 15,000, contraction -$5,000, churn -$62,0
     ("Bookings peaked in Q3 2025.", "Q3 2025", True),
     ("Bookings peaked in Q2 2025.", "Q3 2025", False),
     ("It is 1200.", "1 200", True),
+    # comma groups after a joining hyphen are skipped with it
+    ("It takes 10-20,300 days.", "10", True),
+    ("It takes 10-20,300 days.", "300", False),
+    ("It takes 10-20,300 days.", "20300", False),
+    ("It takes 10-20,3000 days.", "0", False),
+    ("pages 10-20,30", "30", True),
+    # a group has three digits: 20,3000 is a list
+    ("20,3000", "3000", True),
+    ("20,3000", "20300", False),
+    # digits of another script, and a no-break space after the currency
+    ("\u0663", "3", True),
+    ("\uff14\uff11", "41", True),
+    ("\u0661\u0662-\u0661\u0665", "12", True),
+    ("\u0661\u0662-\u0661\u0665", "-15", False),
+    ("\u0661\u0662-\u0661\u0665", "15", False),
+    ("\u0665\u2212\u0663 = 2", "3", True),
+    ("Net new ARR is -$\u00a045.", "-45", True),
+    ("Net new ARR is -$\u00a045.", "45", False),
+    # brackets do not make a list of a gold with a thousands group
+    ("It is 1200.", "(1,200)", True),
+    ("It is 100200.", "(100,200)", True),
+    ("It is 100200.", "(100, 200)", False),
+    ("The pair is (100, 200).", "(100, 200)", True),
 ])
 def test_numeric_reads_signs_units_exponents_and_labels(reply, gold, ok):
     assert _CJ._eval_custom_jsonl(reply, _row(gold, "numeric")) is ok
@@ -236,6 +259,34 @@ def test_numeric_reads_signs_units_exponents_and_labels(reply, gold, ok):
 def test_numeric_passes_a_reply_identical_to_the_gold(gold):
     assert _CJ._eval_custom_jsonl(str(gold), _row(gold, "numeric")) is True
     assert _CJ._eval_custom_jsonl("The total was 987654.", _row(gold, "numeric")) is False
+
+
+@_pytest.mark.parametrize("gold, value", [
+    ("1,200", 1200), ("1 200", 1200), ("1{,}200", 1200), ("1\\,200", 1200), ("1'200", 1200),
+    ("1_200", 1200), ("1\u00a0200", 1200), ("1\u202f200", 1200), ("10 000 000", 10000000),
+    ("-$1 200.50", -1200.5), ("USD1 200", 1200), ("SEK1,200", 1200),
+    ("SEK 1 200", 1200),
+])
+def test_a_gold_with_thousands_groups_is_one_number(gold, value):
+    assert _CJ._numeric_gold(gold)[0] == value
+    assert _CJ._eval_custom_jsonl(f"It is {value}.", _row(gold, "numeric")) is True
+
+
+@_pytest.mark.parametrize("gold", [
+    "85,90,100", "1,2", "1 2", "85,900,10", "1234,567", "1,2345", "12,34,567", "0,125",
+    "1,200 300", "1.200 300", "1.200,50", "Q3 200", "Q3 2025", "SEK1 200", "2e3 400",
+])
+@_pytest.mark.parametrize("eval_type", ["numeric", "contains"])
+def test_a_gold_with_other_separated_digits_is_text(gold, eval_type, tmp_path, caplog):
+    joined = "".join(c for c in gold if c.isdigit())
+    assert _CJ._numeric_gold(gold) == (None, True)
+    assert _CJ._eval_custom_jsonl(f"It is {joined}.", _row(gold, eval_type)) is False
+    assert _CJ._eval_custom_jsonl(f"It is {gold}.", _row(gold, eval_type)) is True
+    path = tmp_path / "n.jsonl"
+    path.write_text(json.dumps({"prompt": "?", "gold": gold, "eval_type": eval_type}) + "\n")
+    with caplog.at_level("WARNING"):
+        _CJ._load_custom_jsonl_samples(path)
+    assert len(caplog.records) == (eval_type == "numeric")
 
 
 def test_a_numeric_gold_that_is_not_one_number_is_named_at_load(tmp_path, caplog):

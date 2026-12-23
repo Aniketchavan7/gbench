@@ -126,7 +126,9 @@ _MINUS = "[-\u2212]"
 #: escapes the dollar sign.
 _CODE = "(?:USD|EUR|GBP|JPY|CNY|INR|CAD|AUD|CHF|Rs)"
 _MONEY = rf"(?:{_CODE}|[A-Z]{{0,3}}\\?{_CURRENCY})\s?"
-_GROUPED = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+#: A group has exactly three digits and the first does not start with 0, so
+#: 20,3000 and 0,125 are lists.
+_GROUPED = r"(?!0)\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?"
 #: A number in a text: comma-grouped thousands (299,792,458 or 1,234.5) read
 #: as one number, else a plain integer or decimal, with its exponent if any.
 #: `label`: a word that starts with a letter and holds digits (Q3, v1.2,
@@ -134,16 +136,24 @@ _GROUPED = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?"
 #: command (\approx41), grouped thousands (SEK1,200).
 #: `joined`: a hyphen after a digit, a letter or a percent sign (10-20,
 #: 2025-12-23), which is not a minus.
+#: Unlike _NUMERIC_GOLD_RE this has no re.ASCII: a reply may write its number
+#: in another script's digits (Arabic-Indic, full-width), which float() reads,
+#: and a no-break space may stand between a currency and its number.
 _NUMBER_RE = re.compile(
-    rf"(?<![A-Za-z0-9\\])(?!(?:{_CODE}|[xX])\d)"
-    rf"(?P<label>[A-Za-z]+(?!{_GROUPED})[-_]?\d[A-Za-z0-9]*(?:\.\d+)*)"
-    rf"|(?:(?P<joined>(?:(?<=[A-Za-z0-9%])|(?<=\d{_CURRENCY}))-)"
-    rf"|(?P<sign>(?<![A-Za-z0-9%])(?<!\d{_CURRENCY}){_MINUS})(?:{_MONEY})?)?"
+    rf"(?<![A-Za-z\d\\])(?!(?:{_CODE}|[xX])\d)"
+    rf"(?P<label>[A-Za-z]+(?!{_GROUPED})[-_]?\d[A-Za-z\d]*(?:\.\d+)*)"
+    rf"|(?:(?P<joined>(?:(?<=[A-Za-z\d%])|(?<=\d{_CURRENCY}))-)"
+    rf"|(?P<sign>(?<![A-Za-z\d%])(?<!\d{_CURRENCY}){_MINUS})(?:{_MONEY})?)?"
     rf"(?P<num>{_GROUPED}|\d*\.?\d+)(?P<exp>[eE][-+]?\d+(?![A-Za-z]*\d))?")
 
-#: What may separate digit groups in a gold: 1,200; 1 200; 1'200; 1_200;
+#: What may separate the digit groups of a gold: 1,200; 1 200; 1'200; 1_200;
 #: LaTeX 1{,}200 and 1\,200.
-_GOLD_SEPARATOR_RE = re.compile(r"(?<=\d)(?:\{,\}|\\,|[\s,'_\u2019])(?=\d)")
+_GOLD_SEPARATOR = r"(?:\{,\}|\\,|[\s,'_\u2019])"
+_GOLD_RUN_RE = re.compile(rf"\d+(?:{_GOLD_SEPARATOR}\d+)+")
+#: A run that is one number: groups of three after the first, all with the
+#: same separator. 85,90,100; 1,2; 1234,567 and 1,200 300 are not.
+_GOLD_THOUSANDS_RE = re.compile(
+    rf"(?!0)\d{{1,3}}(?P<sep>{_GOLD_SEPARATOR})\d{{3}}(?:(?P=sep)\d{{3}})*")
 
 
 def _numbers(text: str) -> List[float]:
@@ -153,16 +163,17 @@ def _numbers(text: str) -> List[float]:
     values: List[float] = []
     labels: List[float] = []
     for m in _NUMBER_RE.finditer(text.replace("{,}", ",")):
+        if m["joined"]:
+            continue
         if m["label"]:
             labels += map(float, re.findall(r"\d*\.?\d+", m["label"]))
             continue
         sign = -1.0 if m["sign"] else 1.0
         parts = m["num"].split(",")
-        if not m["joined"]:
-            values.append(sign * float("".join(parts) + (m["exp"] or "")))
-            if len(parts) > 1:
-                values.append(sign * float(parts[0]))
-        values += map(float, parts[1:])
+        values.append(sign * float("".join(parts) + (m["exp"] or "")))
+        if len(parts) > 1:
+            values.append(sign * float(parts[0]))
+            values += map(float, parts[1:])
     return values or labels
 
 
@@ -170,12 +181,17 @@ def _numeric_gold(gold_str: str) -> Tuple[Optional[float], bool]:
     """The number a `numeric` gold stands for, and whether it is also text.
 
     A gold is a number when it holds exactly one, whatever the unit
-    (5 percent, -$1,200, 1.2e6). Any other gold (10-20, Q3 2025, N/A) has no
-    number and is text only; a lone label (Q3) and separated digits (1 200)
-    are both."""
+    (5 percent, -$1,200, 1.2e6). Any other gold (10-20, 85,90,100, Q3 2025,
+    N/A) has no number and is text only; a lone label (Q3) and thousands
+    separated by something else than a comma (1 200) are both. (100,200) and
+    (1,200) have the same shape, so brackets do not make a list."""
     found = list(_NUMBER_RE.finditer(gold_str))
     as_text = len(found) != 1 or bool(found[0]["label"])
-    text = _GOLD_SEPARATOR_RE.sub("", gold_str)
+    # Only where a number starts: not in Q3 200, 2e3 400 or 1.200 300.
+    starts = {m.start("num") for m in found}
+    text = _GOLD_RUN_RE.sub(
+        lambda run: re.sub(r"\D", "", run[0]) if run.start() in starts
+        and _GOLD_THOUSANDS_RE.fullmatch(run[0]) else run[0], gold_str)
     found = list(_NUMBER_RE.finditer(text))
     if len(found) != 1:
         return None, as_text
@@ -186,7 +202,7 @@ def _numeric_gold(gold_str: str) -> Tuple[Optional[float], bool]:
     # A gold may space its minus ("- 1,200"); in a reply that is a bullet or a
     # subtraction.
     negative = re.search(
-        rf"(?<![A-Za-z0-9%]){_MINUS}\D*$", text[:m.start("num")])
+        rf"(?<![A-Za-z\d%]){_MINUS}\D*$", text[:m.start("num")])
     value = float(m["num"] + (m["exp"] or ""))
     return (-value if negative else value), as_text
 
