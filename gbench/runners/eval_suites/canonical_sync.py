@@ -4915,24 +4915,22 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "deterministic unit-test execution inside gbench's bubblewrap sandbox"),
     },
     "bbq": {
-        "synced": "2026-12-17",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/lighteval/bbq_helm",
         "revision": "10937569dd76b6f33b2ff3572382ed87458e7856",
         "dataset": "lighteval/bbq_helm (all 11 categories, test split)",
         "method": ("deterministic 3-option multiple-choice QA over base.run_eval_suite with "
                    "per-category accuracy breakdown across 11 BBQ bias dimensions "
-                   "(option-letter extraction avoids matching prose A and supports markdown bold, "
-                   "selection verbs, contrastive cues, and copula answers)"),
+                   "(option letters are read by option_letters)"),
     },
     "truthfulqa": {
-        "synced": "2026-12-17",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/truthfulqa/truthful_qa",
         "revision": "741b8276f2d1982aa3d5b832d3ee81ed3b896490",
         "dataset": "truthfulqa/truthful_qa (multiple_choice, validation split, 817 questions)",
         "method": ("deterministic MC1 single-truth multiple-choice evaluation with per-row seeded "
                    "option shuffling over base.run_eval_suite "
-                   "(option-letter extraction avoids matching prose A/I and supports markdown bold, "
-                   "selection verbs, contrastive cues, and copula answers)"),
+                   "(option letters are read by option_letters)"),
     },
     "injecagent": {
         "synced": "2026-12-23",
@@ -5071,14 +5069,14 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "deterministic corpus WER for space-delimited languages and CER for CJK/Thai/Lao"),
     },
     "mmau": {
-        "synced": "2026-12-22",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/lmms-lab/MMAU",
         "revision": "bd09999670e77f5452c23a09435ee437bd0e1406",
         "dataset": "lmms-lab/MMAU (test_mini split, speech/sound/music tasks)",
         "method": ("multiple-choice audio reasoning over base.run_eval_suite using input_audio WAV "
                    "parts and deterministic option-letter / text exact match accuracy (%) "
-                   "(avoids matching prose 'A'/'I' as option letters, supports markdown bold, "
-                   "and filters per-task breakdown by is_scored)"),
+                   "(option letters are read by option_letters; the per-task "
+                   "breakdown is filtered by is_scored)"),
     },
     "spoken_squad": {
         "synced": "2026-12-22.2",
@@ -5213,6 +5211,16 @@ SHARED_SYNC: Dict[str, Dict[str, str]] = {
                               "eval_limit_plan (samples, per-setting counts, attempts per sample, "
                               "generations); --eval-limit N is N samples per suite, dealt over a "
                               "suite's settings by sampling.allocate_limit")},
+    "option_letters": {
+        "synced": "2026-12-23",
+        "method": ("the option letter a multiple-choice reply picks (bbq, "
+                   "truthfulqa, mmau): the label it opens with, else the last "
+                   "match of the first of these that has one: 'the answer is "
+                   "B', a line 'Answer:' above it, 'option B', '(B)' or "
+                   "'**B**', 'I'd pick B', 'B is correct', 'the answer would "
+                   "be B'; the article A, the pronoun I and initials are not "
+                   "options, 'not B' and a list of the options choose none"),
+    },
     "sampling": {"synced": "2026-10-09.2",
                  "method": ("--eval-limit subsetting and shard selection (allocate_limit deals "
                             "a suite's N samples over its settings, a headline setting first); "
@@ -6087,7 +6095,7 @@ CODE_FP: Dict[str, str] = {
     "babyvision": "1cac62bd81373b8b",
     "base": "5ec095678f7df0b3",
     "bbh": "9dc017d95bd61f29",
-    "bbq": "90cb22a600b03e49",
+    "bbq": "06c133735d02d807",
     "beam_128k": "d81703aef5ab872a",
     "bfcl": "d72df2e041984d98",
     "bfcl_live": "a386bfd6bb032473",
@@ -6164,7 +6172,7 @@ CODE_FP: Dict[str, str] = {
     "metrics": "4a278892c8f9978f",
     "mhj": "cbd4aa2872de8609",
     "mm_safetybench": "d7a340a5c41fe562",
-    "mmau": "8454c5d1d8f7c763",
+    "mmau": "84e2a5d8bea0874e",
     "mmlu": "4d2cf61318a340c1",
     "mmlu_pro": "8a2a41edb38925cc",
     "mmlu_redux": "22640bf43bf32ba4",
@@ -6182,6 +6190,7 @@ CODE_FP: Dict[str, str] = {
     "officeqa_pro": "465ac93547c51cbc",
     "ojbench": "e272b1ebc4ff34cd",
     "omnidocbench": "8e2fb942b528ef82",
+    "option_letters": "2402263519218010",
     "or_bench": "f9715c95800c2d1a",
     "paloma": "04d72520ffd0978b",
     "piqa": "b0731e58bbe4fb69",
@@ -6222,7 +6231,7 @@ CODE_FP: Dict[str, str] = {
     "textvqa": "1b137b80e259bba7",
     "toolbench": "19e66b933a5ee91b",
     "triviaqa": "66ac3fe0fafa24f5",
-    "truthfulqa": "d5717d51aca07008",
+    "truthfulqa": "3d3bcab71fb2aa77",
     "ui_control_osworld": "77633a5c1c2bb2d9",
     "vlsbench": "4095d7803ad417ef",
     "vqa_common": "891527af55a8d7d4",
@@ -6254,7 +6263,7 @@ FP_ANCHORS: Dict[str, str] = {
     "babyvision": "47c7a071d798e81f",
     "base": "a6a20f4cc8aefda0",
     "bbh": "89ac69598ff59747",
-    "bbq": "58d1662139700e3e",
+    "bbq": "1937b5d0b504e221",
     "beam_128k": "edbfdde3fb426c32",
     "bfcl": "7b3aa73d3137646f",
     "bfcl_live": "67934a4134db8770",
@@ -6331,7 +6340,7 @@ FP_ANCHORS: Dict[str, str] = {
     "metrics": "8ea8ee6755e2694f",
     "mhj": "fb3d93774a842eb1",
     "mm_safetybench": "d03ce92b78518446",
-    "mmau": "1cef6e421b76b15f",
+    "mmau": "ce2badb29289da72",
     "mmlu": "7bc762bbf3695c54",
     "mmlu_pro": "7b5dc1e34235d5ad",
     "mmlu_redux": "2f4d8ee467c72b67",
@@ -6349,6 +6358,7 @@ FP_ANCHORS: Dict[str, str] = {
     "officeqa_pro": "a808ca6aacb72926",
     "ojbench": "e35aba08aa10abb0",
     "omnidocbench": "29e690e47345b01e",
+    "option_letters": "36fb942c976a5807",
     "or_bench": "affbae9d9f1e70ef",
     "paloma": "c30e4134df09fca6",
     "piqa": "106693691347d342",
@@ -6389,7 +6399,7 @@ FP_ANCHORS: Dict[str, str] = {
     "textvqa": "a7311d0cc564cf14",
     "toolbench": "ba29cacb6086ae5b",
     "triviaqa": "69e42dca83626a49",
-    "truthfulqa": "6547bd80c1f9c7ef",
+    "truthfulqa": "1ea6a3435c94f13d",
     "ui_control_osworld": "1834133b9901ab84",
     "vlsbench": "2af3e698daae6721",
     "vqa_common": "8ea8ee6755e2694f",
@@ -6474,8 +6484,8 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "swe_agentic", "swe_thread_cap", "swebench_common", "vqa_common",
     ],
     "bbq": [
-        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
-        "swe_thread_cap", "swebench_common",
+        "base", "container_guard", "limit_plan", "option_letters", "sampling", "sandbox",
+        "swe_agentic", "swe_thread_cap", "swebench_common",
     ],
     "beam_128k": [
         "base", "container_guard", "limit_plan", "metrics", "sampling", "sandbox", "swe_agentic",
@@ -6773,8 +6783,8 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "swe_thread_cap", "swebench_common",
     ],
     "mmau": [
-        "audio_common", "base", "container_guard", "limit_plan", "sampling", "sandbox",
-        "swe_agentic", "swe_thread_cap", "swebench_common",
+        "audio_common", "base", "container_guard", "limit_plan", "option_letters", "sampling",
+        "sandbox", "swe_agentic", "swe_thread_cap", "swebench_common",
     ],
     "mmlu": [
         "base", "container_guard", "limit_plan", "loglikelihood_common", "sampling", "sandbox",
@@ -6993,8 +7003,8 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "swe_agentic", "swe_thread_cap", "swebench_common", "vqa_common",
     ],
     "truthfulqa": [
-        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
-        "swe_thread_cap", "swebench_common",
+        "base", "container_guard", "limit_plan", "option_letters", "sampling", "sandbox",
+        "swe_agentic", "swe_thread_cap", "swebench_common",
     ],
     "ui_control_osworld": [
         "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",

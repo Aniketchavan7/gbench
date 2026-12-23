@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from .audio_common import (
@@ -39,6 +38,7 @@ from .audio_common import (
 )
 from .base import OfficialSampling, apply_shard, is_scored, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
+from .option_letters import extract_letter
 from .sampling import presharded_for_base, stratified_sample
 
 logger = logging.getLogger(__name__)
@@ -55,41 +55,6 @@ OFFICIAL_SAMPLING = OfficialSampling(
 )
 
 _CHOICE_LETTERS = "ABCDEFGHIJ"
-_STANDALONE_LETTER_RE = re.compile(
-    r"^\s*[\*_]*\(?([A-J])\)?[\*_]*[\.\)]?\s*$",
-    re.IGNORECASE,
-)
-_LEADING_LABEL_RE = re.compile(
-    r"^\s*[\*_]*(?:\(([A-J])\)|([A-J])[\.\)\:\-])[\*_]*(?:\s|$)",
-    re.IGNORECASE,
-)
-_EXPLICIT_ANSWER_RE = re.compile(
-    r"\b(?:answer|choice|option)\s*(?:is|:)\s*"
-    r"(?:[\*_]+\(?([A-J])\)?[\*_]+|\(([A-J])\)|([A-J])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
-    re.IGNORECASE,
-)
-
-
-def _extract_option_letter(
-    text: str,
-    valid_letters: Optional[str] = None,
-) -> Optional[str]:
-    """Extract an explicit option letter without matching prose words like 'A' or 'I'."""
-    allowed = set(valid_letters.upper()) if valid_letters else set(_CHOICE_LETTERS)
-    m = _STANDALONE_LETTER_RE.match(text)
-    if m:
-        cand = m.group(1).upper()
-        return cand if cand in allowed else None
-    m = _LEADING_LABEL_RE.match(text)
-    if m:
-        cand = (m.group(1) or m.group(2)).upper()
-        return cand if cand in allowed else None
-    matches = list(_EXPLICIT_ANSWER_RE.finditer(text))
-    for match in reversed(matches):
-        cand = (match.group(1) or match.group(2) or match.group(3)).upper()
-        if cand in allowed:
-            return cand
-    return None
 
 
 def _parse_choices(raw_choices: Any) -> List[str]:
@@ -188,7 +153,7 @@ def score_mmau_response(response_text: str, gold: Dict[str, Any]) -> bool:
     # Match explicit option letter first.
     choices = gold.get("choices") or []
     valid_letters = _CHOICE_LETTERS[: len(choices)] if choices else _CHOICE_LETTERS
-    letter = _extract_option_letter(text, valid_letters=valid_letters)
+    letter = extract_letter(text, valid_letters)
     if letter and gold_letter:
         return letter == gold_letter
 

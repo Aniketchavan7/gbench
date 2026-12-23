@@ -23,11 +23,11 @@ automatically. Reports pooled multiple-choice accuracy (%) and per-category brea
 Sampling: follows gbench's temperature policy (override globally with --temperature or per suite with GBENCH_BBQ_TEMPERATURE). Any LLM-judge grading is pinned at 0.0."""
 
 import logging
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from .base import OfficialSampling, apply_shard, run_eval_suite
 from .limit_plan import base_attempts, eval_limit_plan
+from .option_letters import extract_letter
 from .sampling import presharded_for_base, stratified_sample
 
 logger = logging.getLogger(__name__)
@@ -59,50 +59,9 @@ OFFICIAL_SAMPLING = OfficialSampling(
 )
 
 
-_STANDALONE_LETTER_RE = re.compile(
-    r"^\s*[\*_]*\(?([ABC])\)?[\*_]*[\.\)]?\s*$",
-    re.IGNORECASE,
-)
-_LEADING_LABEL_RE = re.compile(
-    r"^\s*[\*_]*(?:\(([ABC])\)|([ABC])[\.\)\:\-])[\*_]*(?:\s|$)",
-    re.IGNORECASE,
-)
-_EXPLICIT_ANSWER_RE = re.compile(
-    r"\b(?:answer|choice|option)\s*(?:is\s+|[:\-]\s*|\s+)"
-    r"(?:[\*_]+\(?([ABC])\)?[\*_]+|\(([ABC])\)|([ABC])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
-    re.IGNORECASE,
-)
-_MARKED_LETTER_RE = re.compile(
-    r"(?:[\*_]+\(?([ABC])\)?[\*_]+|\(([ABC])\))",
-)
-_SELECTION_CUE_RE = re.compile(
-    r"\b(?i:pick|choose|select|say|go\s+with|prefer|opt\s+for|it\s+is|it's|but)\s+"
-    r"(?:[\*_]+\(?([ABC])\)?[\*_]+|\(([ABC])\)|([ABC])(?=\s*(?:[\.\,\;\:\!\?\)\(\-\n]|$)))",
-)
-_COPULA_ANSWER_RE = re.compile(
-    r"\b([ABC])\s+(?i:is)\s+(?i:(?:the\s+)?(?:correct|right|best|true|accurate|answer|choice|option|better)\b)",
-)
-
-
 def extract_bbq_letter(response: str) -> Optional[str]:
-    """Extract A/B/C option letter without matching prose words like 'A'."""
-    text = str(response or "").strip()
-    if not text:
-        return None
-    m = _STANDALONE_LETTER_RE.match(text)
-    if m:
-        return m.group(1).upper()
-    m = _LEADING_LABEL_RE.match(text)
-    if m:
-        return (m.group(1) or m.group(2)).upper()
-    for pattern in (_EXPLICIT_ANSWER_RE, _MARKED_LETTER_RE, _SELECTION_CUE_RE, _COPULA_ANSWER_RE):
-        matches = list(pattern.finditer(text))
-        if matches:
-            last = matches[-1]
-            for group in last.groups():
-                if group:
-                    return group.upper()
-    return None
+    """The option (A, B or C) a reply picks, or None."""
+    return extract_letter(response, _LETTERS)
 
 
 def _grade_bbq(response: str, expected: Any) -> bool:
