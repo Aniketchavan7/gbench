@@ -282,11 +282,17 @@ def test_a_reply_cut_off_on_a_re_ask_is_counted_too():
     assert "if self._cut_off_match(data):" in src
 
 
-def test_production_and_test_relays_raise_listen_backlog(tmp_path):
+def test_production_and_test_relays_raise_listen_backlog(tmp_path, monkeypatch):
     """Concurrent bursts must not hit Python socketserver's default listen backlog of 5."""
+    import socketserver
     from pathlib import Path
     from gbench import smoke
     from gbench.runners.eval_suites import gaia2, mcp_bench
+
+    # conftest raises TCPServer.request_queue_size for bare test servers; confirm that default,
+    # then restore stdlib's 5 so the assertions below prove each server sets its own backlog.
+    assert socketserver.TCPServer.request_queue_size >= 128
+    monkeypatch.setattr(socketserver.TCPServer, "request_queue_size", 5)
 
     up = _Upstream(lambda req: ({"content": "ok"}, "stop", [1]))
     try:

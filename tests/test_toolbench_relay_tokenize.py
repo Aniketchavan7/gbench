@@ -268,10 +268,13 @@ def test_the_refusal_reason_names_the_root_paths():
                                    "/tokenize are relayed")
 
 
-def test_the_relay_listens_with_a_backlog_of_128():
+def test_the_relay_listens_with_a_backlog_of_128(monkeypatch):
     """2026-10-10 review: with socketserver's default backlog of 5, 32 client threads through
     a relay got 3-5 connection resets per 400 requests, which no relay counter shows; toolbench
     now opens two connections per model request (/tokenize, then the completion)."""
+    # Restore stdlib's default (conftest raises it to 128 for bare test servers) so this checks
+    # EndpointRelay's own override rather than inheriting the test-suite default.
+    monkeypatch.setattr(socketserver.TCPServer, "request_queue_size", 5)
     seen = []
     srv = _upstream(seen)
     relay = _relay(srv, root_paths=T.TOKENIZE_ROOT_PATHS)

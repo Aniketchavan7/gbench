@@ -29,6 +29,7 @@ import os
 os.environ.setdefault("GBENCH_SANDBOX", "none")
 
 import socket
+import socketserver
 import subprocess
 
 import pytest
@@ -76,6 +77,14 @@ def _bridge_fallback_bind(self, address):
 socket.socket.connect = _guarded_connect
 socket.socket.connect_ex = _guarded_connect_ex
 socket.socket.bind = _bridge_fallback_bind
+
+# Python's socketserver.TCPServer defaults to request_queue_size = 5 (inherited by HTTPServer,
+# ThreadingHTTPServer, ThreadingTCPServer, and UnixStreamServer). Under pytest -n auto, a burst
+# of >5 concurrent loopback connects in a test can overflow the accept queue; on Linux
+# (tcp_abort_on_overflow = 0) the kernel silently drops the SYN and waits 1.0 s to retransmit,
+# flaking tests with tight timeouts. Raise the default for test servers; regression tests that
+# verify production servers set their own backlog restore the stdlib default (5) explicitly.
+socketserver.TCPServer.request_queue_size = 128
 
 
 @pytest.fixture(autouse=True)

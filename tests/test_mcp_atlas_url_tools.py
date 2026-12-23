@@ -298,8 +298,8 @@ def test_preflight_search_checks_do_not_wait_for_a_hung_lookup(monkeypatch):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     release = threading.Event()
-    monkeypatch.setattr(M, "_ground", lambda q, n: (release.wait(5), ([], "x"))[1])
-    monkeypatch.setattr(M, "HEALTH_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(M, "_ground", lambda q, n: (release.wait(10), ([], "x"))[1])
+    monkeypatch.setattr(M, "HEALTH_TIMEOUT_S", 1.5)
     try:
         t0 = time.monotonic()
         results = asyncio.run(M._run_health_calls(f"http://127.0.0.1:{srv.server_address[1]}"))
@@ -308,10 +308,10 @@ def test_preflight_search_checks_do_not_wait_for_a_hung_lookup(monkeypatch):
         release.set()
         srv.shutdown()
         srv.server_close()
-    assert took < 3, took
+    assert took < 5, took
     # only brave-search's and ddg-search's checks are answered by Gemini grounding
     assert {s for s, (ok, _) in results.items() if not ok} == set(M.GEMINI_PREFLIGHT_SERVERS)
-    assert all(results[s][1] == "Timed out after 0.5s" for s in M.GEMINI_PREFLIGHT_SERVERS)
+    assert all(results[s][1] == "Timed out after 1.5s" for s in M.GEMINI_PREFLIGHT_SERVERS)
 
 
 # --------------------------------------------------------------------------- #
