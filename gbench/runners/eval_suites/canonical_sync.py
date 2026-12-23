@@ -5303,9 +5303,13 @@ SHARED_SYNC: Dict[str, Dict[str, str]] = {
     "matharena_common": {"synced": "2026-10-07",
                          "method": ("MathArena's final-answer protocol shared by aime and hmmt; "
                                     "code fingerprint baseline recorded 2026-09-28")},
-    "extraction_common": {"synced": "2026-09-28",
-                          "method": ("shared answer-extraction helpers; code fingerprint baseline "
-                                     "recorded 2026-09-28")},
+    "extraction_common": {"synced": "2026-12-22",
+                          "method": ("shared answer-extraction helpers; "
+                                     "code fingerprint baseline "
+                                     "recorded 2026-09-28; the "
+                                     "multiple-choice letter skips the "
+                                     "words a and I and letters inside "
+                                     "contractions and abbreviations")},
     "gemini_budget": {"synced": "2026-10-10.2",
                       "method": ("the output limit of a Gemini model in a role written for a "
                                  "non-thinking one (simple-evals' grader, ToolEval's judge, "
@@ -6089,7 +6093,7 @@ CODE_FP: Dict[str, str] = {
     "deepsearch_qa": "f11c53020594df02",
     "deepswe": "7391f0e5044e2119",
     "docvqa": "82312ee15521a797",
-    "extraction_common": "6e2408944e02a857",
+    "extraction_common": "a9bf72bbd793a60e",
     "fc_common": "2e1f1fd3ce64dd3d",
     "fleurs_asr": "ba6fd456e3704035",
     "fortress": "165c39b1861ea15a",
@@ -6256,7 +6260,7 @@ FP_ANCHORS: Dict[str, str] = {
     "deepsearch_qa": "ad6b853b6d4cb4a1",
     "deepswe": "6fb882cc1f4b1f25",
     "docvqa": "802ab231ae3971f2",
-    "extraction_common": "8ea8ee6755e2694f",
+    "extraction_common": "bc9221d8b9e4d557",
     "fc_common": "618fb6f9d8e2172d",
     "fleurs_asr": "f6177c68b5c563d3",
     "fortress": "c58a10570ca21478",

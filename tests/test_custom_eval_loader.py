@@ -174,3 +174,74 @@ def test_an_unknown_eval_type_and_a_row_without_a_prompt_are_refused(tmp_path):
     aliases.write_text('{"prompt": "A or B?", "gold": "A", "eval_type": "mc"}\n'
                        '{"prompt": "A or B?", "gold": "B", "eval_type": "letter"}\n')
     assert len(_CJ._load_custom_jsonl_samples(aliases)) == 2
+
+
+# --------------------------------------------------------------------------- #
+# multiple_choice: the words "a" and "I" are not options                      #
+# --------------------------------------------------------------------------- #
+@_pytest.mark.parametrize("reply, letter", [
+    # the words "a" and "I" after the choice
+    ("B. Deferred revenue is a liability until it is earned.", "B"),
+    ("Answer: **B**. Deferred revenue is a liability.", "B"),
+    ("(D) I would book it as an accrual.", "D"),
+    ("The answer is **C**, since a refund reverses it.", "C"),
+    ("The answer is a liability, so B.", "B"),
+    ("THE ANSWER IS A LIABILITY, SO B.", "B"),
+    ("B. Deferred Revenue Is A Liability", "B"),
+    (r"The answer is \(\boxed{\text{B}}\), a liability.", "B"),
+    ("Answer: B\nThe other choice is a contra account.", "B"),
+    # letters inside contractions and abbreviations
+    ("B is what I'd pick", "B"),
+    ("I\u2019d say B, as it\u2019s a liability.", "B"),
+    ("B. It is a liability, e.g. deferred revenue.", "B"),
+    # an opening label holds when a later sentence names another option
+    ("B\n\nOption C is wrong because it is a gas giant.", "B"),
+    ("(B). A refund reverses it.", "B"),
+    ("B. Mars, not C.", "B"),
+    ("B\n\nA) Venus is too hot.\nC) Jupiter is a gas giant.", "B"),
+    # no option is stated
+    ("A refund reverses the entry.", None),
+    ("Revenue is deferred\nA refund reverses it", None),
+    ("I am not sure.", None),
+    ("We meet at 10 a.m. to decide.", None),
+])
+def test_multiple_choice_does_not_read_prose_letters_as_options(reply, letter):
+    for gold in "ABCDEFGHIJ":
+        got = _CJ._eval_custom_jsonl(reply, _row(gold, "multiple_choice"))
+        assert got is (gold == letter), (gold, reply)
+
+
+def test_multiple_choice_reads_a_long_reply_in_linear_time():
+    import time
+    reply = ("I think a refund is a liability and I'd book it as a credit, "
+             "e.g. a memo. ") * 4000
+    start = time.process_time()
+    row = _row("B", "multiple_choice")
+    assert _CJ._eval_custom_jsonl(reply + "So B.", row) is True
+    assert time.process_time() - start < 10
+
+
+@_pytest.mark.parametrize("reply, letter", [
+    # lower-case and bare answers
+    ("a", "A"), ("b", "B"), ("(b)", "B"), ("b) Mars", "B"), ("answer: a", "A"),
+    ("I'd go with b.", "B"), ("I", "I"), ("Answer: I", "I"),
+    # A and I as real choices
+    ("A is correct.", "A"), ("A looks right to me.", "A"),
+    ("I'd pick A every time.", "A"),
+    ("**A** is a contra account.", "A"),
+    ("The answer is A because of cutoff.", "A"),
+    ("A (Venus)", "A"), ("I. All of the above", "I"),
+    ("The answer is (I).", "I"),
+    # the conclusion wins over an option weighed or listed first
+    ("(A) is tempting but I'd choose C.", "C"),
+    ("(A) is wrong, it is (C).", "C"),
+    ("A. Venus is hot.\nB. Mars is a red planet.\nSo it is B", "B"),
+    ("A) Venus is hot, not red. The Red Planet is Mars, so B", "B"),
+    ("(A) Venus? No, it is C", "C"),
+    ("A best describes it.", "A"), ("A makes the most sense.", "A"),
+    ("A careful look shows D", "D"),
+])
+def test_multiple_choice_still_reads_a_stated_choice(reply, letter):
+    for gold in "ABCDEFGHIJ":
+        got = _CJ._eval_custom_jsonl(reply, _row(gold, "multiple_choice"))
+        assert got is (gold == letter), (gold, reply)

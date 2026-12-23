@@ -28,7 +28,7 @@ thought), and refuse to guess when the response asserts both or neither.
 from __future__ import annotations
 
 import re
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Tuple
 
 _ANCHORS = (
     r"(?i)final\s*answer\s*[:=]\s*",
@@ -67,34 +67,120 @@ def boxed_values(text: str) -> Sequence[str]:
     return [m.strip() for m in re.findall(r"\\boxed\{([^{}]+)\}", text or "")]
 
 
-def last_mc_letter(text: str, letters: str = "ABCD") -> Optional[str]:
-    """The model's chosen multiple-choice letter.
+# Around a standalone letter: "I'd", "it's" and the initials of "e.g.", "a.m.".
+_INSIDE_BEFORE_RE = re.compile(r"\w['\u2019]$|\b[A-Za-z]\.$")
+_INSIDE_AFTER_RE = re.compile(r"['\u2019]\w|\.[a-z]\b")
+# (A), **A**, "A": marked on both sides.
+_MARK_OPEN_RE = re.compile(r"[(\[{*\"'`]$")
+_MARK_CLOSE_RE = re.compile(r"[)\]}*\"'`]")
+# What follows an "A" or an "I" that names an option. The pronoun takes a comma
+# and most verbs, so "I" is held to fewer.
+_AFTER_OPTION_A_RE = re.compile(
+    r"[*\"'`]*\s*(?:$|\n|[.,;:!?)\]}]|-\s|\([A-Z0-9]"
+    r"|(?i:is|was|because|since|and|or|would|has|does|looks|seems|makes"
+    r"|(?:best\s+)?(?:fits|matches|describes|explains|represents|reflects))"
+    r"\b(?!-))"
+)
+_AFTER_OPTION_I_RE = re.compile(
+    r"[*\"'`]*\s*(?:$|\n|[.;:!?)\]}]|(?:is|because|since)\b)"
+)
 
-    Order: \\boxed{X} -> an explicit anchor -> the LAST standalone letter. Taking the FIRST
-    standalone letter matched the leading "A" of an ordinary sentence.
+
+# "not C", "rather than C": an option the reply sets aside.
+_SET_ASIDE_RE = re.compile(
+    r"\b(?:not|nor|or|and|than|unlike)\s+(?:option\s+)?[(*\"'`]*$", re.IGNORECASE)
+
+
+def _names_an_option(text: str, start: int) -> bool:
+    """Whether the standalone letter at `start` names an option.
+
+    It does not when it is a word (the article "a", the pronoun "I") or part of
+    one (the "d" of "I'd", the letters of "e.g.").
+    """
+    # A few characters each side decide it; slicing the whole text for every
+    # letter is quadratic on a long reply.
+    letter = text[start]
+    before = text[max(0, start - 20):start]
+    after = text[start + 1:start + 31]
+    if _INSIDE_BEFORE_RE.search(before) or _INSIDE_AFTER_RE.match(after):
+        return False
+    if letter not in "AaIi":
+        return True
+    if _MARK_OPEN_RE.search(before) and _MARK_CLOSE_RE.match(after):
+        return True
+    if letter in "Ii":
+        return _AFTER_OPTION_I_RE.match(after) is not None
+    if _AFTER_OPTION_A_RE.match(after):
+        return True
+    # Inside a sentence the article is lower case, so "I pick A every time"
+    # names the option.
+    return (letter == "A"
+            and re.search(r"[a-z,][ \t]+$", before) is not None
+            and re.match(r"\s+[a-z]", after) is not None)
+
+
+def _moves_on(text: str, opened: str,
+              found: Sequence[Tuple[int, str]]) -> bool:
+    """Whether a reply that opens with the label `opened` goes on to answer.
+
+    It does when the opening label starts a walk through the options (the next
+    label is the next letter) or when the reply ends on another letter.
+    """
+    end, last = found[-1]
+    if (last != opened and not re.search(r"\w", text[end + 1:])
+            and not _SET_ASIDE_RE.search(text[max(0, end - 30):end])):
+        return True
+    for pos, letter in found:
+        if (letter != opened
+                and re.search(r"(?:^|[\n.!?;:])[\s*#>(-]*$",
+                              text[max(0, pos - 20):pos])
+                and re.match(r"\**[.):]\**\s+\S", text[pos + 1:pos + 21])):
+            return ord(letter) == ord(opened) + 1
+    return False
+
+
+def last_mc_letter(text: str, letters: str = "ABCD") -> Optional[str]:
+    """The model's chosen multiple-choice letter, upper-cased.
+
+    Order: \\boxed{X} -> the last explicit anchor followed by a letter -> a
+    label that opens the reply ("B. Mars"), unless the reply moves on from it
+    (_moves_on) -> the LAST standalone letter. Taking the FIRST standalone letter
+    matched the leading "A" of an ordinary sentence; upper-casing the reply
+    first made every later "a" and "I" an option too (_names_an_option).
     """
     if not text:
         return None
-    up = text.upper()
-    cls = f"[{letters}]"
+    cls = f"[{letters.upper()}{letters.lower()}]"
 
-    for b in reversed(boxed_values(up)):
-        m = re.fullmatch(rf"\(?({cls})\)?\.?", b.strip())
-        if m:
-            return m.group(1)
+    boxed = re.findall(
+        r"\\boxed\{\s*(?:\\(?:text|textbf|mathrm|mathbf)\{\s*)?"
+        rf"\(?({cls})\)?\.?\s*\}}", text)
+    if boxed:
+        return str(boxed[-1]).upper()
 
-    span = anchored_span(up)
-    if span:
-        m = re.match(rf"\(?({cls})\)?\b", span.strip())
-        if m:
-            return m.group(1)
+    stated = re.compile(
+        r"[\s*\"'`$\\(\[{]*(?:(?i:option|choice|letter)\s+)?"
+        rf"[*\"'`(\[]*({cls})(?!\w)")
+    ends = {m.end() for pat in _ANCHORS for m in re.finditer(pat, text)}
+    for end in sorted(ends, reverse=True):
+        m = stated.match(text, end)
+        if m and _names_an_option(text, m.start(1)):
+            return m.group(1).upper()
 
-    whole = up.strip().strip("().")
-    if len(whole) == 1 and whole in letters:
-        return whole
-
-    found = re.findall(rf"\b({cls})\b", up)
-    return found[-1] if found else None
+    found = [(m.start(), m.group().upper())
+             for m in re.finditer(rf"\b{cls}\b", text)
+             if _names_an_option(text, m.start())]
+    if not found:
+        return None
+    label = re.match(
+        rf"[\s*#>]*(?:\(({cls})\)|({cls})\**[.)]|\*\*({cls})\*\*"
+        rf"|({cls})(?=\s*(?:\n|$)))"
+        r"[*.]*(?=\s*(?:\n|$)|\s+[^a-z\s])", text)
+    if label:
+        opened = next(g for g in label.groups() if g).upper()
+        if not _moves_on(text, opened, found):
+            return opened
+    return found[-1][1]
 
 
 def final_number(text: str) -> Optional[str]:
