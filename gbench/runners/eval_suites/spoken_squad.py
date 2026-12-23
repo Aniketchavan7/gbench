@@ -96,10 +96,14 @@ def _load_spoken_squad_samples(
     parts: Dict[bytes, Dict[str, Any]] = {}
     for row in rows:
         audio = ds[row["row_idx"]][audio_col]
-        key = hashlib.sha256(audio["bytes"]).digest()
-        if key not in parts:
-            parts[key] = audio_input_part(audio)
-        part = parts[key]
+        raw = audio.get("bytes") if isinstance(audio, dict) else None
+        if isinstance(raw, bytes):
+            key = hashlib.sha256(raw).digest()
+            if key not in parts:
+                parts[key] = audio_input_part(audio)
+            part = parts[key]
+        else:  # Only a path, so there is nothing to compare without reading the file.
+            part = audio_input_part(audio)
         prompt = (
             f"Listen to the spoken passage and answer the question concisely "
             f"using only the answer phrase.\n\nQuestion: {row['question']}"

@@ -626,7 +626,7 @@ def test_fleurs_empty_shard_reaches_run_eval_suite_not_infra_required(monkeypatc
     assert res.get("empty_shard") is True
 
 
-def test_spoken_squad_sends_whole_passages_and_encodes_each_once(monkeypatch):
+def test_spoken_squad_sends_whole_passages_and_encodes_each_once(monkeypatch, tmp_path):
     import sys
     import types
 
@@ -638,10 +638,13 @@ def test_spoken_squad_sends_whole_passages_and_encodes_each_once(monkeypatch):
         def cast_column(self, _col, _feat):
             return self
 
-    clips = [_make_wav_bytes(duration_s=s) for s in (75.0, 75.0, 1.0)]
+    clips = [{"bytes": _make_wav_bytes(duration_s=s), "path": None} for s in (75.0, 75.0, 1.0)]
+    on_disk = tmp_path / "clip.wav"
+    on_disk.write_bytes(_make_wav_bytes(duration_s=2.0))
+    clips.append({"bytes": None, "path": str(on_disk)})
     fake_datasets = types.ModuleType("datasets")
     fake_datasets.load_dataset = lambda dataset_id, split=None: FakeDS(
-        {"context": {"bytes": clip, "path": None}, "instruction": f"Q {i}?", "answer": "Paris"}
+        {"context": clip, "instruction": f"Q {i}?", "answer": "Paris"}
         for i, clip in enumerate(clips)
     )
     fake_datasets.Audio = lambda decode=False: None
@@ -658,12 +661,12 @@ def test_spoken_squad_sends_whole_passages_and_encodes_each_once(monkeypatch):
         return parts, seconds
 
     parts, seconds = load()
-    assert seconds == [75.0, 75.0, 1.0]
+    assert seconds == [75.0, 75.0, 1.0, 2.0]
     # Two questions about the same passage share one encoded clip.
     assert parts[0] is parts[1]
 
     monkeypatch.setenv("GBENCH_AUDIO_MAX_DURATION_S", "30")
-    assert load()[1] == [30.0, 30.0, 1.0]
+    assert load()[1] == [30.0, 30.0, 1.0, 2.0]
 
 
 @pytest.mark.parametrize(
