@@ -505,6 +505,106 @@ def test_loader_missing_or_empty_sector_and_occupation_fallback_to_unknown(bad):
         assert meta["occupation"] == "Unknown"
 
 
+def test_input_clipping_counts_use_the_scored_denominator():
+    clip = [
+        {"file": "a.pdf", "cut": "pdf_pages"},
+        {"file": "a.pdf", "cut": "chars"},
+    ]
+    task = {"task_prompt": {"full": 25000, "kept": 24000}}
+    other = {"reference": {"files": clip}, "rubric": {}, "deliverable": {}}
+    meta = {"task_id": "one", "inputs_clipped": clip}
+    traces = [
+        {"pairwise_score": .75, "extra_payload": meta, "inputs_clipped": []},
+        {"pairwise_score": .25, "extra_payload": meta},
+        {"pairwise_score": .5, "inputs_clipped": clip,
+         "judge_input_clipped": task},
+        {"pairwise_score": 0, "inputs_clipped": clip,
+         "judge_input_clipped": task},
+        {"pairwise_score": 0, "inputs_clipped": [],
+         "judge_input_clipped": task},
+        {"pairwise_score": 1, "inputs_clipped": [],
+         "judge_input_clipped": other},
+        {"pairwise_score": 1, "judge_input_clipped": task,
+         "pairwise_detail": "unavailable"},
+        {"pairwise_score": 0, "pairwise_detail": {"empty_response": True}},
+        {"pairwise_score": 1, "judge_grade": "JUDGE_OUTAGE"},
+        {"pairwise_score": 0, "scoring_excluded": True},
+        {"status": "NO_REFERENCE"},
+    ]
+    eligible = G._eligible_traces(traces)
+    groups = G.compute_coverage(traces, eligible)["by_input_clipping"]
+    assert len(eligible) == 8
+    assert sum(g["scored_comparisons"] for g in groups.values()) == 8
+    assert groups["file_only"] == dict(
+        scored_comparisons=2, wins=1, ties=0, losses=1)
+    assert groups["both"] == dict(
+        scored_comparisons=2, wins=0, ties=1, losses=1)
+    assert groups["judge_task_only"] == dict(
+        scored_comparisons=1, wins=0, ties=0, losses=1)
+    assert groups["none_recorded"] == dict(
+        scored_comparisons=1, wins=1, ties=0, losses=0)
+    assert groups["empty_response"] == groups["judge_task_only"]
+    assert groups["missing_file_metadata"] == groups["none_recorded"]
+    empty = G.compute_coverage([], [])["by_input_clipping"]
+    assert all(not any(g.values()) for g in empty.values())
+
+
+def test_input_clipping_counts_follow_the_scorer(monkeypatch):
+    monkeypatch.setattr(G, "_MAX_JUDGE_CHARS", 40)
+    traces = [_trace(), _trace(response="")]
+    clip = [{"file": "source.csv", "cut": "chars"}]
+    for tr in traces:
+        tr["messages"][0]["content"] = "x" * 41
+        tr["extra_payload"]["inputs_clipped"] = clip
+    refs = {"t1": {"text": "Expert"}}
+    rep = _score(traces, refs, lambda prompt: "tie")["gdpval_report"]
+    groups = rep["coverage"]["by_input_clipping"]
+    assert rep["tasks_with_clipped_inputs"] == 1
+    assert rep["comparisons_task_prompt_clipped"] == 1
+    assert rep["comparisons_in_win_rate"] == 2 and rep["win_rate"] == .5
+    assert groups["both"]["ties"] == groups["empty_response"]["losses"] == 1
+    for field in ("wins", "ties", "losses"):
+        assert sum(g[field] for g in groups.values()) == rep[field]
+
+
+def test_input_clipping_merge_when_only_the_overlap_differs(monkeypatch):
+    monkeypatch.setattr(G, "_MAX_JUDGE_CHARS", 40)
+    cut = [{"file": "a.csv", "cut": "chars"}]
+
+    def shard(node):
+        traces, refs = [], {}
+        for i in range(2):
+            task = f"t{2 * i + node}"
+            refs[task] = {"text": "Expert"}
+            for attempt in range(3):
+                tr = _trace(task)
+                tr.update(sample_key=task, global_idx=2 * i + node,
+                          attempt_idx=attempt)
+                tr["extra_payload"]["inputs_clipped"] = cut if i == 0 else []
+                if i == node:
+                    tr["messages"][0]["content"] = "x" * 41
+                traces.append(tr)
+        rep = _score(traces, refs, lambda prompt: "tie")["gdpval_report"]
+        assert rep["tasks_with_clipped_inputs"] == 1
+        assert rep["comparisons_task_prompt_clipped"] == 3
+        return dict(shard=f"{node + 1}/2", sample_traces=traces,
+                    gdpval_report=rep, coverage=rep["coverage"],
+                    status="success", accuracy=100.0)
+
+    # Same marginal counts. The cuts coincide only on the first shard.
+    merged = G.merge_shards([shard(0), shard(1)])
+    assert merged["accuracy"] == 100.0
+    groups = merged["coverage"]["by_input_clipping"]
+    for name in ("file_only", "judge_task_only", "both", "none_recorded"):
+        assert groups[name]["scored_comparisons"] == groups[name]["ties"] == 3
+    assert sum(g["scored_comparisons"] for g in groups.values()) == 12
+    reports = merged["merge_unreconciled_fields"]["gdpval_report"]
+    assert set(reports) == {"1/2", "2/2"}
+    for label, count in (("1/2", 3), ("2/2", 0)):
+        local = reports[label]["coverage"]["by_input_clipping"]
+        assert local["both"]["ties"] == count
+
+
 def test_compute_coverage_unknown_fallback_and_unrounded_macro_rates():
     # Missing, None, or empty sector/occupation must fall back to "Unknown",
     # even when `category` is populated on extra_payload.
@@ -859,6 +959,10 @@ def test_merge_shards_recomputes_coverage_and_macro_rates():
             "gdpval_report": {"coverage": cov},
         }
 
+    s1_traces[0]["inputs_clipped"] = [{"file": "x.csv", "cut": "chars"}]
+    s2_traces[0]["inputs_clipped"] = []
+    cut = {"full": 25000, "kept": 24000}
+    s2_traces[0]["judge_input_clipped"] = {"task_prompt": cut}
     s1 = _make_shard("1/2", s1_traces)
     s2 = _make_shard("2/2", s2_traces)
     assert s1["macro_win_rate_by_sector_pct"] == 50.0
@@ -871,6 +975,10 @@ def test_merge_shards_recomputes_coverage_and_macro_rates():
     assert merged["macro_win_rate_by_occupation_pct"] == 46.36
     assert "coverage" in merged
     cov = merged["coverage"]
+    groups = cov["by_input_clipping"]
+    assert groups["file_only"]["wins"] == 1
+    assert groups["judge_task_only"]["wins"] == 1
+    assert groups["missing_file_metadata"]["scored_comparisons"] == 19
     assert cov["starting_tasks"] == 23
     assert cov["reference_eligible_tasks"] == 22
     assert cov["scored_tasks"] == 21

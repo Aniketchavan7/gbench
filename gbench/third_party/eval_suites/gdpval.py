@@ -1062,12 +1062,44 @@ def _apply_coverage_fields(target: Dict[str, Any], cov: Dict[str, Any]) -> None:
             target.pop(key, None)
 
 
+def _input_clipping_counts(
+    eligible: List[Dict[str, Any]],
+) -> Dict[str, Dict[str, int]]:
+    """Partition the pooled comparisons by source file and judge task clips."""
+    groups = {
+        name: {"scored_comparisons": 0, "wins": 0, "ties": 0, "losses": 0}
+        for name in ("none_recorded", "file_only", "judge_task_only", "both",
+                     "empty_response", "missing_file_metadata")
+    }
+    columns = {"win": "wins", "tie": "ties", "loss": "losses"}
+    for tr in eligible:
+        clips = (tr.get("extra_payload") or {}).get("inputs_clipped")
+        if not isinstance(clips, list):
+            clips = tr.get("inputs_clipped")
+        judge = tr.get("judge_input_clipped")
+        judge_cut = isinstance(judge, dict) and "task_prompt" in judge
+        detail = tr.get("pairwise_detail")
+        if isinstance(detail, dict) and detail.get("empty_response"):
+            # Automatic loss before either judge prompt was built.
+            group = "empty_response"
+        elif not isinstance(clips, list):
+            group = "missing_file_metadata"
+        elif clips:
+            group = "both" if judge_cut else "file_only"
+        else:
+            group = "judge_task_only" if judge_cut else "none_recorded"
+        row = groups[group]
+        row["scored_comparisons"] += 1
+        row[columns[_outcome(float(tr["pairwise_score"]))]] += 1
+    return groups
+
+
 def compute_coverage(
     sample_traces: List[Dict[str, Any]],
     eligible: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Breakdown of tasks and scored comparisons by sector and occupation across the
-    starting, reference-eligibility, and scored stages.
+    """Track coverage by sector and occupation across stages, and group scored
+    comparisons by recorded input clipping.
     """
     tasks: Dict[str, Dict[str, Any]] = {}
     for t in sample_traces:
@@ -1200,6 +1232,7 @@ def compute_coverage(
     n_scored = sum(1 for tid in tasks if task_has_scored.get(tid))
 
     return {
+        "by_input_clipping": _input_clipping_counts(eligible),
         "by_sector": by_sector,
         "by_occupation": by_occupation,
         "starting_tasks": n_starting,

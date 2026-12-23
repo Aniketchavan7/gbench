@@ -5422,6 +5422,10 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'result schema metadata only: populate explicit leaderboard_comparable (False when limited, sharded, subset, or non-success) and reason; no prompt or scoring changes'},
     'gaia2': {"code_fp": '211fe3fabc1b9aab',
         "reason": 'socket listen backlog fix only: set request_queue_size = 128 on DetokenizeRelay and gaia2_cascade_judge servers so concurrent bursts do not drop SYNs at Python default backlog 5; no prompt, judge, or score changes'},
+    'gdpval': {"code_fp": '91076a92bac8693d',
+        "reason": ('Group scored comparisons by recorded input clipping, '
+                   'including on shard merge. Prompts, sampling, verdicts, '
+                   'exclusions and scores are unchanged.')},
     'gemini_relay': {"code_fp": '6b4618a84c2485bf',
         "reason": 'additive native_base_url property (origin + /v1beta) for LiteLLM GEMINI_API_BASE wiring; no relay routing, security allowlist, or score changes'},
     'ifeval': {"code_fp": '36baabf70a59be06',
@@ -6108,7 +6112,7 @@ CODE_FP: Dict[str, str] = {
     "frames": "20dcffbd0d6f74ea",
     "gaia": "0aaf177a759f7d84",
     "gaia2": "211fe3fabc1b9aab",
-    "gdpval": "801ef2e444d1b168",
+    "gdpval": "91076a92bac8693d",
     "gemini_budget": "19b005ca590fa821",
     "gemini_relay": "6b4618a84c2485bf",
     "gorilla_apibench": "19da6709cca43087",

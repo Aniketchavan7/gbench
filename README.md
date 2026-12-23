@@ -151,6 +151,9 @@ gbench --models google/gemma-4-12B-it --num-gpus 1 --preset default --dry-run
 
 The full catalog of the 143 built-in suites (111 in `--evals all` plus 32 named-only suites) across 9 pillars, with each suite's protocol and options, `--evals audio`, `--evals safety`, `--evals pt`, custom plugins, and `custom_jsonl`: [docs/eval-suites.md](https://github.com/google-deepmind/gbench/blob/main/docs/eval-suites.md). Each suite has a setup and scoring guide in [docs/evals/](https://github.com/google-deepmind/gbench/tree/main/docs/evals).
 
+The [GDPval report](docs/evals/gdpval.md#reporting) groups scored comparisons by whether
+a source file or the task prompt shown to the judge was clipped.
+
 ### Tier 2: Golden Set capability and API contract smoke test (`--golden-only`)
 
 49 deterministic checks in two tracks selectable via `--golden-track` (`all`, `capability`, `api_contract`): 33 `capability` cases (code, math, tool calling, agentic loops, structured output, system prompts, chat templates, factual knowledge, translation, safety, vision, and audio) and 16 `api_contract` cases (serving flags, request validation, SSE streaming parity, token usage accounting, 34K context canary, unsupported modality handling, and static Jinja template invariants). Includes 4 paired [chat-template sensitivity cases](https://github.com/google-deepmind/gbench/blob/main/docs/golden-set.md#chat-template-sensitivity-pairs) that separate a broken chat template from a weak model. Details: [docs/golden-set.md](https://github.com/google-deepmind/gbench/blob/main/docs/golden-set.md).
