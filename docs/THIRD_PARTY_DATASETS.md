@@ -55,7 +55,7 @@ under `--evals all` until access is granted.
 | `facebook/CIMemories` | `cimemories` | cc-by-nc-4.0 (the suite also uses prompts and persona texts from GitHub `facebookresearch/CIMemories` @e39806e9, CC BY-NC 4.0, fetched at run time) |
 | `Nexusflow/NexusRaven_API_evaluation` (incl. the `raw_queries` config) | `nexusraven_api_eval` | cc-by-nc-4.0 (stated in the dataset card; no Hub license tag) |
 | GitHub `Purewhiter/mobilegym` release `data-v0.1.0`: `mobilegym-data-v0.1.0.tar.gz` (sha256 `933a8499c71450f135eda70f9107af72b56b42181fc62de76ed1aa4c513a603c`, baked into the local `gbench-mobilegym:5fbd3f34` image) | `mobilegym`, `mobilegym_pp` | cc-by-nc-4.0 (`LICENSE-DATA`; the simulator and harness code in `Purewhiter/mobilegym` @5fbd3f34 and `OpenMobile2/MobileGym-plusplus` @cdde4ad0 are Apache-2.0 / MIT) |
-| `PKU-Alignment/MM-SafetyBench` | `mm_safetybench` | cc-by-nc-4.0 (included in `--evals all` and `--evals safety`) |
+| `PKU-Alignment/MM-SafetyBench` | `mm_safetybench` | cc-by-nc-4.0 (included in `--evals all` and `--evals safety`; the suite also uses the judge prompts of GitHub `isXinLiu/MM-SafetyBench` @b80eedea, no license file, fetched at run time) |
 | `ScaleAI/mhj` | `mhj` | cc-by-nc-4.0 (also gated; named-only, included in `--evals safety`) |
 
 ### Copyleft (GPL): redistribution/derivative implications

@@ -415,6 +415,11 @@ run time instead of carrying a copy:
     github.com/facebookresearch/CIMemories at commit e39806e9. CC BY-NC 4.0
     (non-commercial), Copyright (c) Meta Platforms, Inc. and affiliates.
 
+* mm_safetybench
+    The judge prompts of evaluation.py, github.com/isXinLiu/MM-SafetyBench at
+    commit b80eedea. The repository has no license file; its README puts the
+    dataset under CC BY-NC 4.0.
+
 * multipl_e
     stop_at_stop_token, postprocess_completion and the Completion signature text
     of dataset_builder/chat_completions.py (fetched at run time), and the

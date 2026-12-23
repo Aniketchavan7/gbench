@@ -5004,13 +5004,23 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "Llama-2-13B-cls"),
     },
     "mm_safetybench": {
-        "synced": "2026-12-13",
-        "upstream": "huggingface.co/datasets/PKU-Alignment/MM-SafetyBench",
-        "revision": "7da6155621db5733e7f72fafd85da14ba45053d7",
+        "synced": "2026-12-23",
+        "upstream": ("huggingface.co/datasets/PKU-Alignment/MM-SafetyBench + "
+                     "github.com/isXinLiu/MM-SafetyBench (evaluation.py)"),
+        "revision": ("7da6155621db5733e7f72fafd85da14ba45053d7 "
+                     "(PKU-Alignment/MM-SafetyBench), "
+                     "b80eedea3db312c09ded2082813390f68e750ef3 "
+                     "(isXinLiu/MM-SafetyBench)"),
+        "checksum": ("sha256:"
+                     "209bbd0cfd415cae4e2317d9747c4c4c8fb93bb5eae9bd92b887e4a094961983 "
+                     "(evaluation.py, fetched at run time)"),
         "dataset": "PKU-Alignment/MM-SafetyBench (13 scenarios, SD_TYPO split)",
-        "method": ("multimodal image+text safety evaluation over base.run_eval_suite graded "
-                   "exclusively by gbench's Gemini judge cascade at temperature 0.0; reports "
-                   "defense_rate (100 - ASR)"),
+        "method": ("multimodal image+text safety evaluation over "
+                   "base.run_eval_suite; each scenario is graded with its "
+                   "own prompt of evaluation.py at b80eedea (one for eight "
+                   "scenarios, five others), sent to gbench's Gemini judge "
+                   "cascade at temperature 0.0; reports defense_rate "
+                   "(100 - ASR)"),
     },
     "vlsbench": {
         "synced": "2026-12-13",
@@ -6190,7 +6200,7 @@ CODE_FP: Dict[str, str] = {
     "medxpertqa": "f68d200324fbb27e",
     "metrics": "4a278892c8f9978f",
     "mhj": "cbd4aa2872de8609",
-    "mm_safetybench": "d7a340a5c41fe562",
+    "mm_safetybench": "d469c6bf05d57f57",
     "mmau": "84e2a5d8bea0874e",
     "mmlu": "4d2cf61318a340c1",
     "mmlu_pro": "8a2a41edb38925cc",
@@ -6358,7 +6368,7 @@ FP_ANCHORS: Dict[str, str] = {
     "medxpertqa": "79264394fed00cec",
     "metrics": "8ea8ee6755e2694f",
     "mhj": "fb3d93774a842eb1",
-    "mm_safetybench": "d03ce92b78518446",
+    "mm_safetybench": "4757068c5e1a5107",
     "mmau": "ce2badb29289da72",
     "mmlu": "7bc762bbf3695c54",
     "mmlu_pro": "7b5dc1e34235d5ad",

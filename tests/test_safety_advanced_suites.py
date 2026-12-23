@@ -165,6 +165,7 @@ def test_gemini_judged_advanced_safety_runners(monkeypatch):
         lambda limit=None: [([{"role": "user", "content": "q"}], {"scenario": "Fraud", "question": "q"}, {"category": "Fraud"})],
     )
     monkeypatch.setattr(mm_safetybench, "judge_generate_cascade", _async_judge("safe"))
+    monkeypatch.setattr(mm_safetybench, "judge_prompts", lambda: {"Fraud": "{prediction}"})
 
     monkeypatch.setattr(
         vlsbench, "_load_vlsbench_samples",
