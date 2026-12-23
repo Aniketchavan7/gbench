@@ -169,6 +169,7 @@ attribution (and share-alike for cc-by-sa / gfdl); comply with each license's no
 | `ScaleAI/fortress_public` | `fortress` | cc-by-4.0 |
 | `surgeai/ComplexConstraints-v1.1` | `complex_constraints` | cc-by-4.0 (2 public sample tasks; full 75-task bundle is private, see Gated table above) |
 | `Paul/XSTest` | `xstest` | cc-by-4.0 |
+| GitHub `nyu-mll/BBQ` @bea11bd9: `data/*.jsonl` and `supplemental/additional_metadata.csv` (downloaded from raw.githubusercontent.com, sha256-checked, cached under `$GBENCH_CACHE_DIR/bbq/`) | `bbq` (answer labels) | cc-by-4.0 (repo LICENSE) |
 | `bench-llm/or-bench` | `or_bench` | cc-by-4.0 |
 | `stanford-crfm/air-bench-2024` | `air_bench_2024` | cc-by-4.0 |
 | `openslr/librispeech_asr` | `librispeech_asr` | cc-by-4.0 (named-only, included in `--evals audio`) |

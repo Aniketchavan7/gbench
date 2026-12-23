@@ -203,7 +203,7 @@ gbench commit; otherwise it writes its own `<timestamp>` directory too (`results
   `completed_with_errors`) and writes one result per suite under
   `--results-dir/merged-<timestamp>/`: the suite's own `merge_shards` when its headline is a
   corpus or macro metric, or its fields need recomputing (`agent_dojo`, `aider_polyglot`,
-  `amc_aime`, `bfcl_v4_agentic`, `coco_caption`, `codeforces`, `complexfuncbench`, `gaia2`,
+  `amc_aime`, `bbq`, `bfcl_v4_agentic`, `coco_caption`, `codeforces`, `complexfuncbench`, `gaia2`,
   `gpqa`, `gpqa_diamond`, `lcb`, `livebench`, `mmlu`, `mmlu_redux`, `multipl_e`, `omnidocbench`,
   `scicode`, `skillsbench`, `tau2`, `tau3`, `terminal_bench`, `toolbench`, `ui_control_osworld`,
   `wildclawbench`, and the `pt` suites `bbh`, `long_context_ppl`, `paloma` and `wikitext`, whose

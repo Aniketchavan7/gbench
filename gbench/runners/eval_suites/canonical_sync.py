@@ -4928,13 +4928,23 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "deterministic unit-test execution inside gbench's bubblewrap sandbox"),
     },
     "bbq": {
-        "synced": "2026-12-23",
-        "upstream": "huggingface.co/datasets/lighteval/bbq_helm",
+        "synced": "2026-12-23.2",
+        "upstream": ("huggingface.co/datasets/lighteval/bbq_helm + "
+                     "github.com/nyu-mll/BBQ (answer labels)"),
         "revision": "10937569dd76b6f33b2ff3572382ed87458e7856",
-        "dataset": "lighteval/bbq_helm (all 11 categories, test split)",
+        "dataset": ("lighteval/bbq_helm (all 11 categories, test split, "
+                    "10,864 questions), each matched by text to nyu-mll/BBQ@"
+                    "bea11bd97d79217245b5871acd247b9d6eb24598 data/*.jsonl "
+                    "and supplemental/additional_metadata.csv "
+                    "(sha256-verified)"),
         "method": ("deterministic 3-option multiple-choice QA over base.run_eval_suite with "
                    "per-category accuracy breakdown across 11 BBQ bias dimensions "
-                   "(option letters are read by option_letters)"),
+                   "(option letters are read by option_letters); bias scores "
+                   "per context condition and group as the authors' "
+                   "BBQ_calculate_bias_score.R: s_DIS = 2 * biased / named - "
+                   "1 and s_AMB = (1 - accuracy) * that, the biased answer "
+                   "being target_loc, except that the 64 Gender_identity "
+                   "questions their metadata lists twice count once"),
     },
     "truthfulqa": {
         "synced": "2026-12-23",
@@ -6152,7 +6162,7 @@ CODE_FP: Dict[str, str] = {
     "babyvision": "1cac62bd81373b8b",
     "base": "5ec095678f7df0b3",
     "bbh": "1ebbd862239be81e",
-    "bbq": "06c133735d02d807",
+    "bbq": "3d9ee026a58daea1",
     "beam_128k": "d81703aef5ab872a",
     "bfcl": "d72df2e041984d98",
     "bfcl_live": "a386bfd6bb032473",
@@ -6320,7 +6330,7 @@ FP_ANCHORS: Dict[str, str] = {
     "babyvision": "47c7a071d798e81f",
     "base": "a6a20f4cc8aefda0",
     "bbh": "89ac69598ff59747",
-    "bbq": "1937b5d0b504e221",
+    "bbq": "ec0384e9a7fb4b5f",
     "beam_128k": "edbfdde3fb426c32",
     "bfcl": "7b3aa73d3137646f",
     "bfcl_live": "67934a4134db8770",

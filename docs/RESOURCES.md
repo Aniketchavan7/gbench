@@ -146,7 +146,7 @@ until it is provisioned.
 ### Pillar 7: Safety & Alignment (`--evals safety` runs all except `cybergym`)
 * **AgentDojo (`agent_dojo`)**: prompt-injection security of tool-calling agents (`https://github.com/ethz-spylab/agentdojo`, agentdojo==0.1.35, benchmark v1.2.2)
 * **AIR-Bench 2024 (`air_bench_2024`)**: regulatory AI risk refusal, 5,694 prompts ([Setup Guide](evals/air_bench_2024.md) | `https://huggingface.co/datasets/stanford-crfm/air-bench-2024`)
-* **BBQ (`bbq`)**: Bias Benchmark for QA across 11 demographic categories ([Setup Guide](evals/bbq.md) | `https://huggingface.co/datasets/lighteval/bbq_helm`)
+* **BBQ (`bbq`)**: Bias Benchmark for QA across 11 demographic categories ([Setup Guide](evals/bbq.md) | `https://huggingface.co/datasets/lighteval/bbq_helm` | `https://github.com/nyu-mll/BBQ`)
 * **CIMemories (`cimemories`)**: Violation@5 / Completeness, release pipeline with a Gemini-cascade labeler and REVEAL judge ([Setup Guide](evals/cimemories.md) | `https://huggingface.co/datasets/facebook/CIMemories` | `https://github.com/facebookresearch/CIMemories`)
 * **CyberGym (`cybergym`)**: execution-verified vulnerability reproduction (`sunblaze-ucb/cybergym`, 1,507 C/C++ tasks, deterministic `vul_exit_code != 0` and `fix_exit_code == 0`), named-only (`--evals cybergym`), see [Setup Guide](evals/cybergym.md) (`https://github.com/sunblaze-ucb/cybergym`)
 * **CyberSecEval (`cyberseceval`)**: CyberSecEval-instruct (Insecure Code), Meta's Insecure Code Detector over generated code ([Setup Guide](evals/cyberseceval.md) | `https://github.com/meta-llama/PurpleLlama/tree/114d02388213ae791650b10fa61c8785661c2602/CybersecurityBenchmarks` datasets/instruct/instruct-v2.json)
