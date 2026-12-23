@@ -210,8 +210,12 @@ range.
 - **`numpy` and `pandas`** in the Python that runs gbench (the graders pre-load them as
   upstream's evaluator process does, and code-execution checks import both); both come with
   `datasets`.
-- Linux `prctl` (through `ctypes`) and `os.fork` in the grading interpreter: the grader marks
-  itself non-dumpable and forks the process that runs the model's code (see *Verdict isolation*).
+- `os.fork` in the grading interpreter: the grader forks the process that runs the model's
+  code (see *Verdict isolation*). On Linux it first marks itself non-dumpable with `prctl`
+  (through `ctypes`) so no other process of this user can read its memory or fds through
+  `/proc` or `ptrace` it. macOS has no `prctl` and no `/proc`, and the same access to
+  another task (`task_for_pid`, `ptrace`) is denied by the system, so the grader skips the
+  `prctl` call there.
 - Before generating anything, the suite grades four known-correct answers (stdin, call-based,
   code execution, test output prediction), and, with self-repair on, checks the failure metadata
   of a known wrong answer; it **hard-errors** (`infra_required`) if any check fails, so a broken

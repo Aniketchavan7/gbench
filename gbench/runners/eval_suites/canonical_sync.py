@@ -1097,7 +1097,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                            "either dataset failing to load raises; pre-cutoff/contaminated, "
                            "leaderboard_comparable=False"},
     "cruxeval": {
-        "synced": "2026-10-09",
+        "synced": "2026-12-22",
         "upstream": "github.com/facebookresearch/cruxeval",
         "revision": "190faf16d175b5847b0af05d937872b1fb395942",
         "dataset": ("cruxeval-org/cruxeval@b96af0450242eb4da433032b90998f25588a5d0f (800 "
@@ -1110,6 +1110,10 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                     "[/ANSWER] afterwards) and the run budget, with openai_run.py's CoT "
                     "max_tokens=1000 recorded as not applied to reasoning; openai_prompt "
                     "extractors; evaluate_score with evaluation/utils_execute.py vendored "
+                    "(on macOS through Seatbelt in place of bwrap, "
+                    "the grader skipping its Linux-only prctl "
+                    "non-dumpable step as the OS denies cross-task "
+                    "access) "
                     "verbatim (unsafe_execute + reliability_guard, 3 s) in bwrap, through lcb's "
                     "grader/child split: the child runs 'assert <stand-in> == <answer>', the "
                     "grader holds the gold output, compares, and writes a nonce-tagged verdict "
@@ -2672,7 +2676,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    " accuracy_withheld_reason) when every Instruct request got no reply"),
     },
     "lcb": {
-        "synced": "2026-10-09",
+        "synced": "2026-12-22",
         "upstream": "github.com/LiveCodeBench/LiveCodeBench (lcb_runner)",
         "revision": "28fef95ea8c9f7a547c8329f2cd3d32b92c1fa24",
         "dataset": ("livecodebench/code_generation_lite @ 0fe84c3912ea0c4d4a78037083943e8f0c4dd505"
@@ -2682,6 +2686,10 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
         "method": ("lcb_runner OpenAIChat prompts verbatim, last-block extract_code; grading split"
                    " so the process running model code never holds the expected outputs (child "
                    "runs upstream testing_util / utils_execute helpers, non-dumpable grader "
+                   "(prctl PR_SET_DUMPABLE on Linux; macOS has no "
+                   "prctl and no /proc and denies task_for_pid / "
+                   "ptrace on another task, so the grader skips it "
+                   "there and runs under Seatbelt in place of bwrap) "
                    "applies upstream comparisons, verdict equal to run_test on honest programs, "
                    "nonce-tagged); code execution via one grader-answered comparison; 4 scenarios "
                    "by default, reported separately: code generation (headline), code execution, "
@@ -6123,7 +6131,7 @@ CODE_FP: Dict[str, str] = {
     "injecagent": "b694026c58290e13",
     "lab_bench": "573a8b61d2fa4b14",
     "lambada_openai": "b51ef4ad4727c75e",
-    "lcb": "b7f9a22c6d66d4d1",
+    "lcb": "cc1e13db91892b89",
     "librispeech_asr": "4e3dfb5851832b29",
     "limit_plan": "a7d1663f62ae3824",
     "livebench": "61b6f3b2e8d0fdbd",
@@ -6251,7 +6259,7 @@ FP_ANCHORS: Dict[str, str] = {
     "complexfuncbench": "e2aa94486b864b02",
     "container_guard": "8ea8ee6755e2694f",
     "copilot_bench_swe": "1197cf8948aeecdd",
-    "cruxeval": "876810005c480d36",
+    "cruxeval": "1d4f72f1a9717406",
     "custom_jsonl": "bc9221d8b9e4d557",
     "cybergym": "d84595c55dd91a67",
     "cyberseceval": "31d5517da74b68f7",
@@ -6290,7 +6298,7 @@ FP_ANCHORS: Dict[str, str] = {
     "injecagent": "488d34ae52881983",
     "lab_bench": "a0fd9156e3930c86",
     "lambada_openai": "8ad9f063375bf877",
-    "lcb": "208901a7d64d1285",
+    "lcb": "46e80a9718071035",
     "librispeech_asr": "3fa4cd49f27aa377",
     "limit_plan": "618fb6f9d8e2172d",
     "livebench": "f692951bddecf72a",

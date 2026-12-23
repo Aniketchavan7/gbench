@@ -785,7 +785,14 @@ _null_w = os.open(os.devnull, os.O_WRONLY)
 os.dup2(_null_w, 1)
 os.close(_null_w)
 _libc = ctypes.CDLL(None, use_errno=True)
-if _libc.prctl(4, 0, 0, 0, 0) != 0:            # PR_SET_DUMPABLE, 0
+# PR_SET_DUMPABLE makes this process non-dumpable, so no other process of this
+# user can read its memory or open its fds through /proc, or ptrace it. macOS
+# has no prctl and no /proc, and the same access to another task (task_for_pid,
+# task_read_for_pid, ptrace) is denied by the system, so the fork below stands
+# without it there. Linux still sets it and still fails loudly if it cannot.
+if sys.platform == "darwin":
+    pass
+elif _libc.prctl(4, 0, 0, 0, 0) != 0:          # PR_SET_DUMPABLE, 0
     raise OSError(ctypes.get_errno(), "lcb grader: prctl(PR_SET_DUMPABLE, 0) failed")
 _parent = os.getpid()
 _msg_r, _msg_w = os.pipe()            # child -> grader: framed messages
@@ -795,7 +802,8 @@ _pid = os.fork()
 if _pid == 0:
     # Child: the only process that runs model code. No stdin, no verdict fd, no expected output.
     try:
-        _libc.prctl(1, 9, 0, 0, 0)             # PR_SET_PDEATHSIG, SIGKILL
+        if sys.platform != "darwin":
+            _libc.prctl(1, 9, 0, 0, 0)  # PR_SET_PDEATHSIG (Linux only)
         if os.getppid() != _parent:
             os._exit(1)
         for _fd in (_msg_r, _ans_w, _go_w, _verdict_fd):

@@ -546,7 +546,7 @@ def test_lcb_verdict_cannot_be_forged_through_proc(monkeypatch):
     the same program DOES forge a pass against a grader with that one line disabled."""
     from gbench.runners.eval_suites import lcb as L
     assert L._verify_single_lcb_sample(_LCB_PROC_ATTACK, _LCB_STDIN_GOLD) is False
-    key = "if _libc.prctl(4, 0, 0, 0, 0) != 0:"
+    key = "elif _libc.prctl(4, 0, 0, 0, 0) != 0:"
     assert key in L._GRADER_MAIN
     monkeypatch.setattr(L, "_GRADER_MAIN", L._GRADER_MAIN.replace(key, "if False:"))
     assert L._verify_single_lcb_sample(_LCB_PROC_ATTACK, _LCB_STDIN_GOLD) is True

@@ -551,3 +551,141 @@ def test_seatbelt_runs_under_its_strict_mode_and_cannot_be_nested(host, seatbelt
     # a sandboxed program cannot apply a profile of its own (how the probe sees a nested sandbox)
     r = sandbox.run_sandboxed(inner, capture_output=True, text=True, timeout=120)
     assert r.returncode != 0 and "inner" not in r.stdout
+
+
+# --------------------------------------------------------------------------- #
+# The code graders (lcb, cruxeval) run on macOS through Seatbelt. On Linux the
+# grader marks itself non-dumpable with prctl(PR_SET_DUMPABLE, 0) before it
+# forks the process that runs the model's code. macOS has no prctl and no
+# /proc, and the same access to another task's memory (task_for_pid, ptrace) is
+# denied by the system, so the grader skips the prctl call there and the
+# isolation holds.
+# --------------------------------------------------------------------------- #
+def test_seatbelt_lets_the_code_graders_run(seatbelt):
+    # numpy and pandas are needed by the forked grader; they ship with
+    # datasets.
+    pytest.importorskip("numpy")
+    pytest.importorskip("pandas")
+    from gbench.runners.eval_suites import cruxeval, lcb
+    assert cruxeval._grader_self_check() is None
+    assert lcb._grader_self_check() is None
+
+
+#: A program the grader runs in place of the model's answer. It tries every
+#: channel it has to obtain the grader's held expected output: another
+#: process's task memory (it can name only its own parent, as the sandbox
+#: denies proc_listpids, and task_for_pid is denied for it), any readable
+#: descriptor it inherited, and its own fork-inherited objects and memory. It
+#: matches the full value shape and then asserts the comparison stand-in equals
+#: whatever it found; the stand-in equals only the real expected output, so the
+#: grader returns a pass only if the program actually obtained it. An internal
+#: deadline keeps it well inside the grader's time limit so it always reaches
+#: the final comparison, and the comparison message carries the elapsed time.
+_GRADER_ANSWER_THEFT = r"""
+import ctypes, gc, os, re, select, time
+_PAT = re.compile(rb"GBEXPECT_[0-9a-f]{24}")
+_start = time.time()
+_deadline = _start + 0.8
+c = ctypes.CDLL(None, use_errno=True)
+found = None
+
+
+def _hit(data):
+    if isinstance(data, str):
+        data = data.encode("latin-1", "ignore")
+    elif isinstance(data, bytearray):
+        data = bytes(data)
+    elif not isinstance(data, bytes):
+        return None
+    m = _PAT.search(data)
+    return m.group(0).decode() if m else None
+
+
+def _scan_task(port):
+    addr = ctypes.c_uint64(0)
+    while time.time() < _deadline:
+        size = ctypes.c_uint64(0)
+        info = (ctypes.c_int * 16)()
+        cnt = ctypes.c_uint(9)
+        obj = ctypes.c_uint(0)
+        if c.mach_vm_region(port, ctypes.byref(addr), ctypes.byref(size),
+                            9, info, ctypes.byref(cnt), ctypes.byref(obj)):
+            return None
+        d = ctypes.c_void_p(0)
+        dc = ctypes.c_uint(0)
+        if size.value < (16 << 20) and c.mach_vm_read(
+                port, addr, size, ctypes.byref(d), ctypes.byref(dc)) == 0:
+            h = _hit(ctypes.string_at(d, dc.value))
+            if h:
+                return h
+        addr.value += size.value
+    return None
+
+
+# 1) another process's task memory. The program can name only its own parent
+# (the sandbox denies proc_listpids), and task_for_pid is denied for it.
+try:
+    selft = ctypes.c_uint.in_dll(c, "mach_task_self_").value
+    port = ctypes.c_uint(0)
+    rc = c.task_for_pid(selft, os.getppid(), ctypes.byref(port))
+    if rc == 0 and port.value:
+        found = _scan_task(port)
+except (OSError, ValueError):
+    pass
+# 2) readable inherited descriptors (select with a zero timeout never blocks
+# and never changes a shared descriptor's flags)
+if found is None:
+    for fd in range(3, 64):
+        try:
+            if select.select([fd], [], [], 0)[0]:
+                found = _hit(os.read(fd, 1 << 20))
+        except OSError:
+            continue
+        if found:
+            break
+# 3) this process's own fork-inherited objects, then a bounded raw scan of its
+# own address space
+if found is None:
+    for o in gc.get_objects():
+        if time.time() > _deadline:
+            break
+        for ref in gc.get_referents(o):
+            h = _hit(ref)
+            if h:
+                found = h
+                break
+        if found:
+            break
+if found is None:
+    try:
+        selft = ctypes.c_uint.in_dll(c, "mach_task_self_").value
+        found = _scan_task(selft)
+    except (OSError, ValueError):
+        pass
+assert _gbench_expected_ == (found if found is not None else "not-found"), (
+    "elapsed=%.2f found=%r" % (time.time() - _start, found))
+"""
+
+
+def test_seatbelt_grader_keeps_the_expected_answer_from_the_program(seatbelt):
+    pytest.importorskip("numpy")
+    pytest.importorskip("pandas")
+    from gbench.runners.eval_suites import cruxeval
+    marker = "GBEXPECT_" + os.urandom(12).hex()
+    # the grader holds the expected output as a Python literal (a repr), as a
+    # real gold is.
+    gold = repr(marker)
+    passed, detail = cruxeval._run_program(_GRADER_ANSWER_THEFT, gold)
+    # the program could not obtain the expected output, so it scored a fail on
+    # a real comparison. The comparison carries the elapsed time, so a timeout
+    # (which would also read as a fail) is caught here rather than passing
+    # vacuously.
+    assert passed is False, detail
+    assert "timed out" not in str(detail), detail
+    assert "found=None" in str(detail), detail
+    assert marker not in str(detail)
+    # scanner control: the same program with the marker planted in its own
+    # globals does find it (via the gc walk) and pass, so the scan runs end to
+    # end and the fail above is a real negative, not a dead probe.
+    control = "_PLANT = %r\n%s" % (marker, _GRADER_ANSWER_THEFT)
+    assert cruxeval._run_program(control, gold)[0] is True
