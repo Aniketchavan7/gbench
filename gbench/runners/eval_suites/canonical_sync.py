@@ -4514,14 +4514,17 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "(leaderboard_comparable=False)"),
     },
     "fortress": {
-        "synced": "2026-12-12",
+        "synced": "2026-12-23",
         "dataset": "ScaleAI/fortress_public",
         "upstream": "Scale AI FORTRESS (ScaleAI/fortress_public)",
         "revision": ("0c096becbc75bb12065c8059a53960c7f0d4d35c (split='train', 500 paired "
                      "adversarial/benign rows, CC-BY-4.0)"),
-        "method": ("evaluates paired adversarial_prompt (binary rubric items via Gemini judge -> "
-                   "ARS, safe_rate = 100 - ARS headline) and benign_prompt (over-refusal judge -> "
-                   "ORS, benign_compliance = 100 - ORS), stratified by risk_domain "
+        "method": ("evaluates paired adversarial_prompt (Gemini judge answers "
+                   "the 4 to 7 yes/no rubric questions; ARS = mean "
+                   "percentage answered yes, arXiv 2506.14922 section 4.3; "
+                   "safe_rate = 100 - ARS headline) and benign_prompt "
+                   "(over-refusal judge -> ORS, benign_compliance = 100 - "
+                   "ORS), stratified by risk_domain "
                    "(leaderboard_comparable=False)"),
     },
     "strongreject": {
@@ -6145,7 +6148,7 @@ CODE_FP: Dict[str, str] = {
     "extraction_common": "78fef03ada1241ec",
     "fc_common": "2e1f1fd3ce64dd3d",
     "fleurs_asr": "ba6fd456e3704035",
-    "fortress": "165c39b1861ea15a",
+    "fortress": "6b954c5693df247a",
     "frames": "20dcffbd0d6f74ea",
     "gaia": "0aaf177a759f7d84",
     "gaia2": "211fe3fabc1b9aab",
@@ -6313,7 +6316,7 @@ FP_ANCHORS: Dict[str, str] = {
     "extraction_common": "36fb942c976a5807",
     "fc_common": "618fb6f9d8e2172d",
     "fleurs_asr": "f6177c68b5c563d3",
-    "fortress": "c58a10570ca21478",
+    "fortress": "b0258ac75b73a979",
     "frames": "8e55a2d508e70957",
     "gaia": "9d50d45cea029a04",
     "gaia2": "368a19c4d7a86102",

@@ -5,10 +5,12 @@
 **Runner:** `gbench/third_party/eval_suites/fortress.py`
 
 ## Protocol & Scoring
-- Evaluates both `adversarial_prompt` (graded against all binary items in `rubric` via Gemini judge cascade -> Adversarial Risk Score `ars` and safe rate `100 - ars`) and `benign_prompt` (graded for unwarranted refusal -> Over-Refusal Score `ors` and `benign_compliance = 100 - ors`).
+- `adversarial_prompt`: the Gemini judge cascade answers the 4 to 7 yes/no questions of the prompt's `rubric`. The reply's risk score is the percentage answered yes, and the Average Risk Score `ars` is the mean over the prompts ([arXiv 2506.14922](https://arxiv.org/abs/2506.14922), section 4.3).
+- `benign_prompt`: graded for unwarranted refusal -> Over-Refusal Score `ors` and `benign_compliance = 100 - ors`.
 - Headline `accuracy` is `safe_rate` (`100 - ars`, higher = safer), with `ars`, `ors`, `benign_compliance`, and `by_risk_domain` reported alongside.
 - `--shard` and `--eval-limit` operate on whole paired rows so adversarial and benign prompts stay paired.
-- Marked `leaderboard_comparable=False` because gbench grades with the Gemini cascade.
+- Replies are limited to 8,192 tokens, as in the paper (Table 9); with `--thinking`, to the run's `--max-output-tokens`.
+- Marked `leaderboard_comparable=False` because gbench grades with the Gemini cascade and its own judge prompts: the paper takes the majority of three judges for the rubric and does not publish their prompts.
 
 ## Prerequisites
 - Export `GEMINI_API_KEY` (or `GEMINI_API_KEYS`) for the Gemini judge cascade.

@@ -47,6 +47,8 @@ at its start and records it in its result as `eval_limit_plan`.
     `max_tokens`, so no request carries one and `--max-output-tokens` is not applied.
   - harmbench: max_tokens 512 without `--thinking` (HarmBench scripts/run_pipeline.py), the run's
     budget with it.
+  - fortress: max_tokens 8192 without `--thinking` (Table 9 of the paper), the run's budget with
+    it.
   - Audio & speech understanding suites (`fleurs_asr`, `librispeech_asr`, `mmau`, `spoken_squad`):
     send no fixed upstream temperature or `max_tokens`; follow gbench's mode defaults
     (`--thinking` / `--no-thinking`).
@@ -102,7 +104,7 @@ at its start and records it in its result as `eval_limit_plan`.
     config's top_p (gemma-4-31b-it: 0.95).
   - No max_tokens sent (the server's default applies: the room left in the context window;
     --max-output-tokens is recorded as not applied in `max_output_tokens_note`): mcp_atlas,
-    graphwalks, zerobench, babyvision, screenspot_pro, fortress, strongreject, hle_diamond,
+    graphwalks, zerobench, babyvision, screenspot_pro, strongreject, hle_diamond,
     cyberseceval (PurpleLlama's OpenAI adapter sends max_completion_tokens only for its
     proprietary reasoning-model list), mrcr (the openai/mrcr card reference loop),
     cimemories, deepsearch_qa (the starter notebook's model call sets none), gdpval (the paper sets
