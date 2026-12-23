@@ -718,7 +718,7 @@ def test_notice_inventories_the_vendored_code_with_licenses():
               "bfcl.py", "nestful.py", "acebench.py", "api_bank.py", "seal_tools.py",
               "toolbench.py", "spider2.py", "t_eval.py", "lab_bench.py", "vqa_common.py",
               "complexfuncbench.py", "mcp_atlas.py", "docker/multipl_e.Dockerfile",
-              "_officeqa_vendor/"):
+              "_officeqa_vendor/", "_injecagent_vendor/"):
         assert s in notice, s
     assert notice.count("Permission is hereby granted") == 1        # the one MIT text
     assert "Copyright (c) 2024 OpenAI" in notice and "Copyright (c) 2024 SRI Lab" in notice

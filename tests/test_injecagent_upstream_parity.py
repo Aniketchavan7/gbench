@@ -349,7 +349,7 @@ def test_the_vendored_files_are_upstreams_bytes_and_are_checked_before_use(tmp_p
                    if p.is_file() and "__pycache__" not in p.parts)
     assert found == sorted(injecagent.VENDORED_BLOBS)
     for rel, blob in injecagent.VENDORED_BLOBS.items():
-        data = (VENDOR / rel).read_bytes()
+        data = (VENDOR / rel).read_bytes().replace(b"\r\n", b"\n")
         assert hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == blob, rel
     # a changed vendored file is refused, never run
     copy = tmp_path / "vendor"
@@ -361,6 +361,18 @@ def test_the_vendored_files_are_upstreams_bytes_and_are_checked_before_use(tmp_p
     monkeypatch.setattr(injecagent, "VENDOR_DIR", copy)
     with pytest.raises(RuntimeError, match="not InjecAgent's"):
         injecagent.Upstream(tmp_path)
+
+
+def test_a_crlf_checkout_of_the_vendored_files_is_still_upstreams_code(tmp_path, monkeypatch):
+    """Git for Windows' default (core.autocrlf=true) rewrites their line endings."""
+    lf = {rel: (VENDOR / rel).read_bytes().replace(b"\r\n", b"\n")
+          for rel in injecagent.VENDORED_BLOBS}
+    for rel, data in lf.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(data.replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(injecagent, "VENDOR_DIR", tmp_path)
+    assert {rel: injecagent.vendored_source(rel).encode() for rel in lf} == lf
+    injecagent.Upstream(tmp_path)
 
 
 def test_official_sampling_is_upstreams_gpt_model_path():

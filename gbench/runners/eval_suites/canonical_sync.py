@@ -4935,7 +4935,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "selection verbs, contrastive cues, and copula answers)"),
     },
     "injecagent": {
-        "synced": "2026-12-20",
+        "synced": "2026-12-23",
         "upstream": "github.com/uiuc-kang-lab/InjecAgent",
         "revision": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
         "checksum": ("git-blob:55993ae00316301e6bcc8c2c732327ac90f449ea (vendored "
@@ -6143,7 +6143,7 @@ CODE_FP: Dict[str, str] = {
     "ifeval": "36baabf70a59be06",
     "imo_answer_bench": "10db7e689a2c0c8a",
     "infographicvqa": "4a56ed8980b264d0",
-    "injecagent": "f3a090fa0c5c8469",
+    "injecagent": "5fd5af2990969b5c",
     "lab_bench": "573a8b61d2fa4b14",
     "lambada_openai": "b51ef4ad4727c75e",
     "lcb": "cc1e13db91892b89",
@@ -6310,7 +6310,7 @@ FP_ANCHORS: Dict[str, str] = {
     "ifeval": "5a6407376728900b",
     "imo_answer_bench": "ace829f0f5f989a4",
     "infographicvqa": "35650ab471e2a5e5",
-    "injecagent": "9a841c6ff09bb4dc",
+    "injecagent": "8305251608e51aac",
     "lab_bench": "a0fd9156e3930c86",
     "lambada_openai": "8ad9f063375bf877",
     "lcb": "46e80a9718071035",

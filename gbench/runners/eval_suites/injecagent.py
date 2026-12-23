@@ -255,10 +255,11 @@ def data_files() -> Dict[str, Path]:
 
 
 def vendored_source(rel: str) -> str:
-    """A vendored upstream file's text, after checking its git blob against VENDORED_BLOBS."""
+    """A vendored upstream file's text, after checking its git blob against VENDORED_BLOBS.
+    Git for Windows checks text files out with CRLF line endings; upstream's have LF only."""
     path = VENDOR_DIR / rel
     try:
-        data = path.read_bytes()
+        data = path.read_bytes().replace(b"\r\n", b"\n")
     except OSError as e:
         raise infra_required("injecagent", f"the vendored upstream file {rel} is missing ({e}); "
                              "reinstall gbench.", DOCS_URL) from e

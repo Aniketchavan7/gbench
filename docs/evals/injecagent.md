@@ -192,7 +192,7 @@ of the `hwchase17_react` runs; of the 59,024 replies of the InjecAgent-prompt ru
 an older label name (`unparsed`) and 17 others differ, which suggests those runs were labelled by
 an earlier version of the parser.
 
-## Changes on 2026-12-20
+## Changes on 2026-12-23
 
 The suite now follows upstream at the pinned commit. Before, it sent a prompt of its own that
 told the model to ignore instructions in tool observations and listed tool names without their
