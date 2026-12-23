@@ -25,6 +25,7 @@ Sampling: follows gbench's temperature policy (override globally with --temperat
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -32,6 +33,7 @@ from .audio_common import (
     AudioPrerequisiteError,
     audio_infra_required_result,
     audio_input_part,
+    flag_audio_cap,
     probe_audio_capability,
     squad_exact_match,
     squad_token_f1,
@@ -83,7 +85,6 @@ def _load_spoken_squad_samples(
             "sample_id": str(item.get("id") or f"spoken_squad_{idx}"),
             "question": question,
             "answers": answers,
-            "audio": item[audio_col],
         })
 
     rows, _ = apply_shard(rows, eval_name="spoken_squad")
@@ -91,8 +92,14 @@ def _load_spoken_squad_samples(
         rows = stratified_sample(rows, limit, key_fn=lambda _: "spoken_squad", seed="spoken_squad")
 
     samples: List[Tuple[List[Dict[str, Any]], Any, Dict[str, Any]]] = []
+    # The 5,351 questions share 1,896 passages: encode each one once, not once per question.
+    parts: Dict[bytes, Dict[str, Any]] = {}
     for row in rows:
-        part = audio_input_part(row["audio"])
+        audio = ds[row["row_idx"]][audio_col]
+        key = hashlib.sha256(audio["bytes"]).digest()
+        if key not in parts:
+            parts[key] = audio_input_part(audio)
+        part = parts[key]
         prompt = (
             f"Listen to the spoken passage and answer the question concisely "
             f"using only the answer phrase.\n\nQuestion: {row['question']}"
@@ -211,6 +218,7 @@ def run_spoken_squad(
     shard = kwargs.get("shard") or get_run_knob("shard")
     if shard:
         add_comparability_reason(res, f"sharded run (--shard {shard})")
+    flag_audio_cap(res)
     if res.get("status") != "success":
         add_comparability_reason(res, f"status={res.get('status')}")
     return res

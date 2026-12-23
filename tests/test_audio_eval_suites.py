@@ -16,6 +16,7 @@
 """Offline unit tests for Pillar 9 audio evaluation suites and audio_common."""
 
 import base64
+import importlib
 import io
 import json
 import threading
@@ -624,3 +625,73 @@ def test_fleurs_empty_shard_reaches_run_eval_suite_not_infra_required(monkeypatc
     assert res["status"] == "success"
     assert res.get("empty_shard") is True
 
+
+def test_spoken_squad_sends_whole_passages_and_encodes_each_once(monkeypatch):
+    import sys
+    import types
+
+    from gbench.runners.eval_suites.spoken_squad import _load_spoken_squad_samples
+
+    class FakeDS(list):
+        column_names = ["context", "instruction", "answer"]
+
+        def cast_column(self, _col, _feat):
+            return self
+
+    clips = [_make_wav_bytes(duration_s=s) for s in (75.0, 75.0, 1.0)]
+    fake_datasets = types.ModuleType("datasets")
+    fake_datasets.load_dataset = lambda dataset_id, split=None: FakeDS(
+        {"context": {"bytes": clip, "path": None}, "instruction": f"Q {i}?", "answer": "Paris"}
+        for i, clip in enumerate(clips)
+    )
+    fake_datasets.Audio = lambda decode=False: None
+    monkeypatch.setitem(sys.modules, "datasets", fake_datasets)
+    monkeypatch.delenv("GBENCH_AUDIO_MAX_DURATION_S", raising=False)
+    monkeypatch.delenv("GBENCH_SHARD", raising=False)
+
+    def load():
+        parts = [messages[0]["content"][0] for messages, _, _ in _load_spoken_squad_samples()]
+        seconds = []
+        for part in parts:
+            with wave.open(io.BytesIO(base64.b64decode(part["input_audio"]["data"])), "rb") as wf:
+                seconds.append(wf.getnframes() / wf.getframerate())
+        return parts, seconds
+
+    parts, seconds = load()
+    assert seconds == [75.0, 75.0, 1.0]
+    # Two questions about the same passage share one encoded clip.
+    assert parts[0] is parts[1]
+
+    monkeypatch.setenv("GBENCH_AUDIO_MAX_DURATION_S", "30")
+    assert load()[1] == [30.0, 30.0, 1.0]
+
+
+@pytest.mark.parametrize(
+    "suite, loader, returns_plan",
+    [
+        ("fleurs_asr", "_load_fleurs_samples", True),
+        ("librispeech_asr", "_load_librispeech_samples", True),
+        ("mmau", "_load_mmau_samples", False),
+        ("spoken_squad", "_load_spoken_squad_samples", False),
+    ],
+)
+def test_audio_cap_marks_every_audio_suite_not_comparable(monkeypatch, suite, loader, returns_plan):
+    module = importlib.import_module(f"gbench.runners.eval_suites.{suite}")
+    samples = [([], "", {})]
+    loaded = (samples, {"all": 1}) if returns_plan else samples
+    monkeypatch.setattr(module, "probe_audio_capability", lambda *a, **kw: (True, ""))
+    monkeypatch.setattr(module, loader, lambda limit=None: loaded)
+    monkeypatch.setattr(
+        module, "run_eval_suite", lambda **kw: {"status": "success", "sample_traces": []}
+    )
+
+    def reason():
+        res = getattr(module, f"run_{suite}")("m", "http://127.0.0.1:8000/v1")
+        return res["leaderboard_comparable"], res.get("leaderboard_comparable_reason") or ""
+
+    monkeypatch.delenv("GBENCH_AUDIO_MAX_DURATION_S", raising=False)
+    assert "audio clips capped" not in reason()[1]
+    monkeypatch.setenv("GBENCH_AUDIO_MAX_DURATION_S", "30")
+    comparable, why = reason()
+    assert comparable is False
+    assert "audio clips capped at 30 s (GBENCH_AUDIO_MAX_DURATION_S)" in why

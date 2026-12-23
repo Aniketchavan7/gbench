@@ -39,10 +39,11 @@ from typing import Any, Dict, Optional, Sequence, Tuple
 import numpy as np
 import requests
 
+from .base import add_comparability_reason
+
 logger = logging.getLogger(__name__)
 
 TARGET_SAMPLE_RATE = 16000
-DEFAULT_MAX_AUDIO_DURATION_S = 60.0
 
 #: Languages scored with character error rate (CER) rather than space-delimited WER.
 CER_LANGUAGES = frozenset({
@@ -70,7 +71,8 @@ class AudioPrerequisiteError(RuntimeError):
     """Raised when an audio codec or endpoint capability prerequisite is missing."""
 
 
-def _max_duration_s() -> float:
+def _max_duration_s() -> Optional[float]:
+    """GBENCH_AUDIO_MAX_DURATION_S, or None (send clips whole) when it is not set."""
     raw = os.environ.get("GBENCH_AUDIO_MAX_DURATION_S", "").strip()
     if raw:
         try:
@@ -79,7 +81,16 @@ def _max_duration_s() -> float:
                 return val
         except ValueError:
             pass
-    return DEFAULT_MAX_AUDIO_DURATION_S
+    return None
+
+
+def flag_audio_cap(result: Dict[str, Any]) -> None:
+    """Mark a run with GBENCH_AUDIO_MAX_DURATION_S set as not leaderboard-comparable."""
+    cap_s = _max_duration_s()
+    if cap_s is not None:
+        add_comparability_reason(
+            result, f"audio clips capped at {cap_s:g} s (GBENCH_AUDIO_MAX_DURATION_S)"
+        )
 
 
 def _decode_wav_bytes(raw_bytes: bytes) -> Tuple[np.ndarray, int]:
@@ -156,9 +167,8 @@ def encode_waveform_to_wav_bytes(
     if sample_rate != target_sr:
         arr = _resample_linear(arr, sample_rate, target_sr)
     cap_s = _max_duration_s() if max_duration_s is None else max_duration_s
-    max_samples = int(cap_s * target_sr)
-    if max_samples > 0 and arr.size > max_samples:
-        arr = arr[:max_samples]
+    if cap_s and arr.size > cap_s * target_sr:
+        arr = arr[: int(cap_s * target_sr)]
     clipped = np.clip(arr, -1.0, 1.0)
     pcm16 = (clipped * 32767.0).astype(np.int16)
     buf = io.BytesIO()

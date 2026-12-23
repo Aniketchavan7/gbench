@@ -1461,8 +1461,9 @@ exists it is noted. Full provisioning (checkouts, images, keys) is in each `docs
   never pulled).
 
 ### Pillar 9: audio and speech understanding
-- Shared audio knob (`audio_common`): `GBENCH_AUDIO_MAX_DURATION_S` (default `60.0` seconds):
-  maximum audio clip duration accepted before truncation/clipping when encoding WAV inputs.
+- Shared audio knob (`audio_common`): `GBENCH_AUDIO_MAX_DURATION_S` (unset by default: clips are
+  sent whole): cuts every clip to this many seconds, for a model that rejects longer audio. The
+  result is then marked not leaderboard-comparable.
 - fleurs_asr: `GBENCH_FLEURS_LANGS` (default `en_us,es_419,fr_fr,de_de,pt_br,cmn_hans_cn,ja_jp,ko_kr,hi_in,ar_eg`):
   comma-separated `google/fleurs` language config names to run.
 - Per-suite temperature overrides: `GBENCH_FLEURS_ASR_TEMPERATURE`, `GBENCH_LIBRISPEECH_ASR_TEMPERATURE`,

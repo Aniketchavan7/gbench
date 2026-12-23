@@ -37,6 +37,7 @@ from .audio_common import (
     audio_input_part,
     corpus_cer_pct,
     corpus_wer_pct,
+    flag_audio_cap,
     normalize_asr_text,
     probe_audio_capability,
 )
@@ -295,6 +296,7 @@ def run_fleurs_asr(
     shard = kwargs.get("shard") or get_run_knob("shard")
     if shard:
         add_comparability_reason(res, f"sharded run (--shard {shard})")
+    flag_audio_cap(res)
     if res.get("status") != "success":
         add_comparability_reason(res, f"status={res.get('status')}")
     return res
