@@ -63,8 +63,39 @@ def anchored_span(text: str) -> Optional[str]:
     return best
 
 
+def _is_escaped(text: str, idx: int) -> bool:
+    bs = 0
+    k = idx - 1
+    while k >= 0 and text[k] == "\\":
+        bs += 1
+        k -= 1
+    return (bs % 2) == 1
+
+
 def boxed_values(text: str) -> Sequence[str]:
-    return [m.strip() for m in re.findall(r"\\boxed\{([^{}]+)\}", text or "")]
+    """Return contents of every balanced ``\\boxed{...}`` in *text*."""
+    if not text:
+        return []
+    out = []
+    pos = 0
+    for m in re.finditer(r"\\boxed\s*\{", text):
+        if m.start() < pos:
+            continue
+        i = m.end() - 1
+        depth = 0
+        j = i
+        while j < len(text):
+            ch = text[j]
+            if ch in "{}" and not _is_escaped(text, j):
+                depth += 1 if ch == "{" else -1
+                if depth == 0:
+                    val = text[i + 1 : j].strip()
+                    if val:
+                        out.append(val)
+                    pos = j + 1
+                    break
+            j += 1
+    return out
 
 
 # Around a standalone letter: "I'd", "it's" and the initials of "e.g.", "a.m.".
