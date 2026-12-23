@@ -536,9 +536,11 @@ def _errored_missing_categories(
 
 
 def _category_effective_n(result: dict, category, ctot):
-    """A category row's Effective N: its question count, except for a run with several attempts
-    per question, where it is the distinct questions (source_sample_idx) scored in the category,
-    as the suite's own effective_n counts them ('-' when the traces are not in the result)."""
+    """Count distinct scored questions for a multi-attempt category.
+
+    A merged run needs the same question identity as the merge itself,
+    since source_sample_idx starts over on each shard.
+    """
     attempts = result.get("attempts")
     per = attempts.get("attempts_per_sample", 1) if isinstance(attempts, dict) else 1
     if not isinstance(per, int) or per <= 1:
@@ -546,7 +548,11 @@ def _category_effective_n(result: dict, category, ctot):
     traces = result.get("sample_traces")
     if not isinstance(traces, list) or not traces:
         return "-"
-    return len({t.get("source_sample_idx", t.get("sample_idx")) for t in traces
+    from .merge import _trace_identity
+    return len({_trace_identity(t)[:2]
+                if result.get("merged_shards") and t.get("sample_key")
+                else t.get("source_sample_idx", t.get("sample_idx"))
+                for t in traces
                 if isinstance(t, dict) and t.get("category") == category
                 and str(t.get("judge_grade") or "") != "JUDGE_OUTAGE"
                 and not t.get("scoring_excluded")})

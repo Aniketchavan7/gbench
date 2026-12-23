@@ -104,6 +104,18 @@ def test_category_rows_of_a_multi_attempt_suite_count_distinct_questions(tmp_pat
     assert rows["b"]["Effective N"] == "0"
 
 
+@pytest.mark.parametrize("questions", [
+    [{"sample_key": "q", "global_idx": 0}, {"sample_key": "q", "global_idx": 1}],
+    [{"sample_key": "x"}, {"sample_key": "y"}],
+])
+def test_merged_category_counts_questions_across_shards(questions):
+    traces = [dict(q, category="math", source_sample_idx=0, attempt_idx=i)
+              for q in questions for i in range(2)]
+    result = {"merged_shards": 2, "attempts": {"attempts_per_sample": 2},
+              "sample_traces": traces}
+    assert cli._category_effective_n(result, "math", 4) == 2
+
+
 def test_a_row_without_categories_is_named_after_a_category_only_when_all_share_it(tmp_path):
     mixed = {"eval_name": "livebench", "model_short": "m", "format": "hf", "status": "success",
              "total_questions": 2, "correct_answers": 1, "accuracy": 50.0,
