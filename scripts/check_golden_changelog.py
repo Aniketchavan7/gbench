@@ -108,8 +108,8 @@ def collect_changes(base: str, head: Optional[str]) -> List[FileChange]:
     while index < len(fields):
         raw_status = fields[index]
         letter = raw_status[0]
-        # A rename or copy is emitted as three fields: status, old path,
-        # new path. Everything else is two.
+        # Git reports renames and copies with both the source and destination
+        # paths. Other change types include only one path.
         if letter in ("R", "C"):
             old_path, new_path = fields[index + 1], fields[index + 2]
             index += 3
@@ -139,6 +139,24 @@ def collect_changes(base: str, head: Optional[str]) -> List[FileChange]:
                 else _read_head(head, new_path)
             ),
         ))
+
+    if head is None:
+        # Untracked files are absent from git diff.
+        untracked = _git(
+            "ls-files", "--others", "--exclude-standard", "-z",
+            "--", DATASET_ROOT,
+        )
+        for path in (p for p in untracked.split("\0") if p):
+            relative_path = path[len(DATASET_ROOT) + 1:]
+            if "/" in relative_path or not relative_path.endswith(".json"):
+                continue
+
+            changes.append(FileChange(
+                path=path,
+                status=ChangeStatus.ADDED,
+                before=None,
+                after=_read_head(None, path),
+            ))
 
     return changes
 

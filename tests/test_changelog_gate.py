@@ -446,3 +446,59 @@ def test_collect_changes_skips_utf8_read_for_binary_assets(monkeypatch):
     assert changes[0].status is ChangeStatus.ADDED
     assert changes[0].before is None
     assert changes[0].after is None
+
+
+def test_collect_changes_includes_untracked_golden_cases(tmp_path, monkeypatch):
+    """Untracked JSON cases in the working tree must be inspected."""
+    import importlib.util
+    import subprocess
+    from pathlib import Path
+
+    script_path = (
+        Path(__file__).resolve().parent.parent
+        / "scripts"
+        / "check_golden_changelog.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "check_golden_changelog", script_path
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.com")
+
+    dataset_dir = repo / DATASET_ROOT
+    dataset_dir.mkdir(parents=True)
+    (dataset_dir / "baseline.json").write_text(case(), encoding="utf-8")
+
+    git("add", ".")
+    git("commit", "-m", "Add baseline golden case")
+    base = git("rev-parse", "HEAD")
+
+    new_case = dataset_dir / "untracked.json"
+    new_case.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+
+    changes = mod.collect_changes(base, None)
+
+    assert len(changes) == 1
+    assert changes[0].path == f"{DATASET_ROOT}/untracked.json"
+    assert changes[0].status is ChangeStatus.ADDED
+    assert changes[0].before is None
+    assert changes[0].after == "{}"
