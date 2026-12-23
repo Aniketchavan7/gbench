@@ -199,6 +199,12 @@ MIT License (permission notice: see "MIT License text" below)
     github.com/centerforaisafety/HarmBench at commit 8e1604d1 (MIT License).
     Copyright (c) 2024 Center for AI Safety (HarmBench authors).
 
+* gbench/runners/eval_suites/darkbench.py
+    The overseer template and system message of darkbench/scorer.py (with its
+    model-info and JSON-reading rules, ported) and the dark-pattern definitions
+    of darkbench/dark_patterns.py, from github.com/apartresearch/DarkBench at
+    commit 7eef1510. Copyright (c) 2024 Esben Kran.
+
 * gbench/third_party/_injecagent_vendor/
     InjecAgent src/output_parsing.py, src/utils.py, src/evaluate_prompted_agent.py,
     src/prompts/agent_prompts.py and src/prompts/generation_prompts.py, byte for

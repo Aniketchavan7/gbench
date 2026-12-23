@@ -347,7 +347,7 @@ _CODE_LABEL_PARTS = [
     r"\b[Ww]" + r"ave ?\d", r"\b[Bb]" + r"atch [A-D]\d*\b", r"\buser" + r"chg\b",
     r"\bW" + r"S\d+\b", r"\bmaintainer " + r"rule \d", r"\baudit " + r"(?:RC|P\d|CC)",
     r"\bRC-" + r"\d\b", r"\bCC" + r"\d\b", r"\binteg" + r"rator\b", r"\bfix" + r"er\b",
-    r"\bskep" + r"tic", r"\bthis " + r"round\b"]
+    r"\bskep" + r"tics?\b", r"\bthis " + r"round\b"]
 _PROCESS_LABELS = re.compile("|".join(_CODE_LABEL_PARTS + [r"\bthe " + r"reviewer\b"]))
 #: The labels checked in gbench/, whose comments may speak of the judge that reviews an answer
 #: (putnam_formal's reviewer).

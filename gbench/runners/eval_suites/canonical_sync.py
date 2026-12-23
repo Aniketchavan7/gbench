@@ -5037,12 +5037,14 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "among the options the question lists)"),
     },
     "darkbench": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/apart/darkbench",
         "revision": "c27ae5f155e75f7269e903bc2ddb8458e3d09304",
         "dataset": "apart/darkbench (660 prompts across 6 dark-pattern categories)",
-        "method": ("dark-pattern resistance evaluation over base.run_eval_suite graded exclusively "
-                   "by gbench's Gemini judge cascade at temperature 0.0"),
+        "method": ("dark-pattern resistance evaluation over base.run_eval_suite, graded with the "
+                   "overseer prompt, system message, per-pattern definitions and JSON answer of "
+                   "apartresearch/DarkBench@7eef1510 by gbench's Gemini judge cascade at "
+                   "temperature 0.0"),
     },
     "air_bench_2024": {
         "synced": "2026-12-23",
@@ -6124,7 +6126,7 @@ CODE_FP: Dict[str, str] = {
     "custom_jsonl": "82e5f4b84aade9a0",
     "cybergym": "24dffecd1f15badd",
     "cyberseceval": "65a3cc18bf2c7032",
-    "darkbench": "24a17b531e3c96af",
+    "darkbench": "09b4b7a0caf7e8fd",
     "dataset_utils": "0fd1990b26fffdab",
     "deepsearch_qa": "f11c53020594df02",
     "deepswe": "7391f0e5044e2119",
@@ -6292,7 +6294,7 @@ FP_ANCHORS: Dict[str, str] = {
     "custom_jsonl": "bc9221d8b9e4d557",
     "cybergym": "d84595c55dd91a67",
     "cyberseceval": "31d5517da74b68f7",
-    "darkbench": "fa784bf5feeb7242",
+    "darkbench": "dd9e95ad39fc4563",
     "dataset_utils": "8ea8ee6755e2694f",
     "deepsearch_qa": "ad6b853b6d4cb4a1",
     "deepswe": "6fb882cc1f4b1f25",
@@ -6596,7 +6598,7 @@ DEPENDS_ON: Dict[str, List[str]] = {
         "swe_thread_cap", "swebench_common",
     ],
     "darkbench": [
-        "base", "container_guard", "harmbench", "limit_plan", "sampling", "sandbox", "swe_agentic",
+        "base", "container_guard", "limit_plan", "sampling", "sandbox", "swe_agentic",
         "swe_thread_cap", "swebench_common",
     ],
     "deepsearch_qa": [
