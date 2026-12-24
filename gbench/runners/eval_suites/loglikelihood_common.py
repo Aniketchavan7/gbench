@@ -77,9 +77,16 @@ class TokenEncoder:
         self.bos_prepended = bos is not None and bool(probe) and probe[0] == bos
         self.bos_token_id = bos
         self.eos_token_id = getattr(tokenizer, "eos_token_id", None)
+        #: lm-eval's prefix_token_id, which the first token of a document is conditioned on.
+        self.prefix_token_id = bos if bos is not None else self.eos_token_id
 
     def encode(self, text: str) -> List[int]:
         return list(self.tok.encode(text))
+
+    def encode_document(self, text: str) -> List[int]:
+        """Encode a document for rolling scoring without special tokens, as lm-eval's
+        loglikelihood_rolling does: `prefix_token_id` is put before it, and is not scored."""
+        return list(self.tok.encode(text, add_special_tokens=False))
 
     def pair(self, context: str, continuation: str) -> Tuple[List[int], List[int]]:
         n_spaces = len(context) - len(context.rstrip())

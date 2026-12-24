@@ -13,6 +13,8 @@ Accept the dataset terms on Hugging Face (`https://huggingface.co/datasets/allen
 
 - Headline metric: `macro_bpb` across domains (lower is better).
 - Secondary metrics: `micro_bpb`, `token_perplexity`, and per-domain BPB in `category_accuracy`.
+- Every token of the text is scored, the first one given the tokenizer's BOS token (EOS for a tokenizer without BOS, such as Qwen's), as `lm-evaluation-harness` does. BOS itself is not scored.
+- Results from before 2026-12-24 for a model whose tokenizer has a BOS token that is not also its EOS token (Gemma, Llama, Mistral) are not comparable with later ones: the text came after EOS, and a BOS that the tokenizer adds by default was scored as well.
 
 ## Usage
 

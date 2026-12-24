@@ -9,6 +9,8 @@ Long-Context Perplexity evaluates language-modeling quality on full-length books
 
 - Headline metric: bits per byte (`bpb`, lower is better).
 - Secondary metrics: `word_perplexity` and `token_perplexity`.
+- Every token of the text is scored, the first one given the tokenizer's BOS token (EOS for a tokenizer without BOS, such as Qwen's), as `lm-evaluation-harness` does. BOS itself is not scored.
+- Results from before 2026-12-24 for a model whose tokenizer has a BOS token that is not also its EOS token (Gemma, Llama, Mistral) are not comparable with later ones: the text came after EOS, and a BOS that the tokenizer adds by default was scored as well.
 
 ## Usage
 

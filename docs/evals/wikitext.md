@@ -11,6 +11,8 @@ WikiText-2 measures raw language-modeling likelihood on Wikipedia articles. The 
 - Secondary metrics: `word_perplexity` and `token_perplexity`.
 - Words and bytes are counted on the original pages, before detokenization, as `lm-evaluation-harness` counts them, so `bpb` and `word_perplexity` compare with its `bits_per_byte` and `word_perplexity`.
 - Results from before 2026-12-23 are not comparable with later ones: they counted after detokenization (15% fewer words, 4% fewer bytes), so their `bpb` is about 4% too high and their `word_perplexity` much too high.
+- Every token of the text is scored, the first one given the tokenizer's BOS token (EOS for a tokenizer without BOS, such as Qwen's), as `lm-evaluation-harness` does. BOS itself is not scored.
+- Results from before 2026-12-24 for a model whose tokenizer has a BOS token that is not also its EOS token (Gemma, Llama, Mistral) are not comparable with later ones: the text came after EOS, and a BOS that the tokenizer adds by default was scored as well.
 
 ## Usage
 

@@ -44,7 +44,7 @@ class _Tokenizer:
     bos_token_id = None
     eos_token_id = 2
 
-    def encode(self, text):
+    def encode(self, text, add_special_tokens=True):
         return [ord(c) + 10 for c in text]
 
     def decode(self, ids, skip_special_tokens=True):

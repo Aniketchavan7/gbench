@@ -121,15 +121,14 @@ async def _score_all(
     timeout = aiohttp.ClientTimeout(total=DEFAULT_REQUEST_TIMEOUT_S)
     eff_conc = max(1, min(concurrency, DEFAULT_ECHO_CONCURRENCY))
     semaphore = asyncio.Semaphore(eff_conc)
-    prefix_id = enc.eos_token_id if enc.eos_token_id is not None else enc.bos_token_id
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async def _one(sample: Dict[str, Any]) -> Dict[str, Any]:
             text = sample["text"]
-            token_ids = enc.encode(text)
+            token_ids = enc.encode_document(text)
             res = await score_rolling_loglikelihood(
                 session, url, model_name, token_ids, semaphore,
-                window=window, stride=stride, prefix_token_id=prefix_id,
+                window=window, stride=stride, prefix_token_id=enc.prefix_token_id,
                 temperature=temperature,
             )
             res["words"] = len(text.split())
@@ -300,7 +299,7 @@ def run_paloma(
         "temperature": temperature,
         "temperature_source": temperature_source,
         "tokenizer": tok_name,
-        "bos_prepended": enc.bos_prepended,
+        "bos_prepended": enc.bos_token_id is not None,
         "leaderboard_comparable": not noncanon,
         "sample_traces": traces,
         "status": status,

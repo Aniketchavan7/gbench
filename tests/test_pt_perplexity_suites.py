@@ -35,19 +35,32 @@ class _StubTokenizer:
     bos_token_id = None
     eos_token_id = 2
 
-    def encode(self, text: str):
+    def encode(self, text: str, add_special_tokens: bool = True):
         return [ord(c) + 10 for c in text]
 
     def decode(self, ids, skip_special_tokens=True):
         return "".join(chr(max(32, i - 10)) for i in ids)
 
 
-def _start_echo_server(lp_val: float = -0.5, greedy: bool = True):
+class _BosTokenizer(_StubTokenizer):
+    bos_token_id = 1
+
+    def __init__(self, adds_bos: bool):
+        self.adds_bos = adds_bos
+
+    def encode(self, text: str, add_special_tokens: bool = True):
+        ids = super().encode(text)
+        return [self.bos_token_id] + ids if self.adds_bos and add_special_tokens else ids
+
+
+def _start_echo_server(lp_val: float = -0.5, greedy: bool = True, prompts=None):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             prompt = body["prompt"][0]
+            if prompts is not None:
+                prompts.append(prompt)
             lps = [None] + [lp_val] * (len(prompt) - 1)
             top_val = lp_val if greedy else lp_val + 1.0
             tops = [None] + [{"t": top_val}] * (len(prompt) - 1)
@@ -189,6 +202,40 @@ def test_long_context_ppl_runner(monkeypatch):
         assert res["accuracy"] > 0.0
     finally:
         server.shutdown()
+
+
+@pytest.mark.parametrize("tokenizer, prefix", [
+    pytest.param(_StubTokenizer(), 2, id="no-bos-token"),
+    pytest.param(_BosTokenizer(adds_bos=False), 1, id="bos-not-added-by-default"),
+    pytest.param(_BosTokenizer(adds_bos=True), 1, id="bos-added-by-default"),
+])
+@pytest.mark.parametrize("suite, loader, sample", [
+    pytest.param(wikitext, "_load_wikitext_samples", {"doc_idx": 0}, id="wikitext"),
+    pytest.param(paloma, "_load_paloma_samples", {"domain": "ptb", "doc_idx": 0}, id="paloma"),
+    pytest.param(long_context_ppl, "_load_pg19_samples", {"book_idx": 0, "title": "T"},
+                 id="long_context_ppl"),
+])
+def test_text_is_scored_given_one_bos_as_in_lm_evaluation_harness(
+    monkeypatch, suite, loader, sample, tokenizer, prefix,
+):
+    """The text's own tokens are scored, all of them, given BOS (EOS for a tokenizer without BOS).
+
+    This is what loglikelihood_rolling does in lm-evaluation-harness's Hugging Face, vLLM and API
+    backends: the text is tokenized without special tokens and prefix_token_id goes before it."""
+    text = "Chapter one of the book. " * 4
+    monkeypatch.setattr(suite, "load_tokenizer", lambda *a, **kw: tokenizer)
+    monkeypatch.setattr(suite, loader, lambda limit=None: [{**sample, "text": text}])
+    run = getattr(suite, "run_" + suite.__name__.rpartition(".")[2])
+    prompts = []
+    server, base_url = _start_echo_server(lp_val=-math.log(2.0), prompts=prompts)
+    try:
+        res = run("m", base_url)
+    finally:
+        server.shutdown()
+    assert prompts == [[prefix] + [ord(c) + 10 for c in text]]
+    assert res["ppl_metrics"]["total_tokens"] == len(text)
+    assert res["ppl_metrics"]["bpb"] == 1.0
+    assert res["bos_prepended"] is (prefix == 1)
 
 
 def test_pt_suites_registered_in_pillar_8_and_pt_meta_target():

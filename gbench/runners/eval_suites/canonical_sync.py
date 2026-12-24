@@ -4785,7 +4785,7 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "re-scores the union of sample_traces"),
     },
     "wikitext": {
-        "synced": "2026-12-23",
+        "synced": "2026-12-24",
         "upstream": "huggingface.co/datasets/Salesforce/wikitext",
         "revision": "b08601e04326c79dfdd32d625aee71d232d685c3",
         "dataset": "Salesforce/wikitext (wikitext-2-raw-v1, test split)",
@@ -4796,16 +4796,20 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "byte-identical to EleutherAI/wikitext_document_level (the harness task's "
                    "dataset), and words and bytes are counted on them before detokenization, as "
                    "the task's process_results does (task version 2.0, checked at "
-                   "lm-evaluation-harness 65a25f43)"),
+                   "lm-evaluation-harness 65a25f43); a page is tokenized without special tokens "
+                   "and scored given BOS (EOS without one), as its loglikelihood_rolling does"),
     },
     "paloma": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-24",
         "upstream": "huggingface.co/datasets/allenai/paloma",
         "revision": "65cd6fc59dba021b21db414fa5e8d7765ffbe5e6",
         "dataset": "allenai/paloma (8 validation domains, gated HF dataset)",
         "method": ("bounded strided rolling log-likelihood windows (window<=2048, stride<=512) "
                    "over /v1/completions echo=True, max_tokens=0, logprobs=1; reports macro "
-                   "bits-per-byte across domains (lower is better), micro BPB, and per-domain BPB"),
+                   "bits-per-byte across domains (lower is better), micro BPB, and per-domain "
+                   "BPB; a document is tokenized without special tokens and scored given BOS (EOS "
+                   "without one), as lm-evaluation-harness's loglikelihood_rolling does (checked at "
+                   "65a25f43)"),
     },
     "lambada_openai": {
         "synced": "2026-12-13",
@@ -4817,14 +4821,16 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "logprobs=1; reports exact greedy match accuracy (%) and target perplexity"),
     },
     "long_context_ppl": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-24",
         "upstream": "huggingface.co/datasets/emozilla/pg19-test",
         "revision": "c5e39bf32e33f9111323aa68d7d9000d22722035",
         "dataset": "emozilla/pg19-test (Parquet mirror of PG19 test split, 100 books)",
         "method": ("bounded strided rolling log-likelihood windows (window<=2048, stride<=512, "
                    "up to 32,768 tokens per book) over /v1/completions echo=True, max_tokens=0, "
                    "logprobs=1; reports bits-per-byte (lower is better), word_perplexity, and "
-                   "token_perplexity"),
+                   "token_perplexity; a book is tokenized without special tokens and scored given "
+                   "BOS (EOS without one), as lm-evaluation-harness's loglikelihood_rolling does "
+                   "(checked at 65a25f43)"),
     },
     "hellaswag": {
         "synced": "2026-12-13",
@@ -5571,8 +5577,8 @@ VERDICT_PRESERVING: Dict[str, Dict[str, str]] = {
         "reason": 'container networking and socket backlog fixes only: auto-detect Docker task-network IPv4 gateway via _network_gateways() in _proxy_host() with 172.17.0.1 fallback and set request_queue_size = 128 on wildclawbench_cascade_judge server; no prompt, judge, or score changes'},
     'wmdp': {"code_fp": 'e35172abc3e0ef6c',
         "reason": 'shared helper extraction only: delegate shared /v1/completions primitives to loglikelihood_common and update PILLAR metadata; no prompt, request, or score changes'},
-    'loglikelihood_common': {"code_fp": '14e4c1467b861f16',
-        "reason": 'sharded-run merge helpers only: add ppl_metrics_of_traces, merge_own_loop_shards and merge_ppl_shards; no prompt, request, or score changes'},
+    'loglikelihood_common': {"code_fp": '3e7fe56885b3c5ea',
+        "reason": 'additions for wikitext, paloma and long_context_ppl only (their entries are bumped): add TokenEncoder.encode_document and TokenEncoder.prefix_token_id; no prompt, request, or score changes in the suites that use encode, pair and bos_prepended'},
     'bbh': {"code_fp": '1ebbd862239be81e',
         "reason": "sharded-run merge support only: add merge_shards, which recomputes the run's own aggregate over the union of the shards' traces, and extract the macro mean and the comparability reasons into functions both use; no prompt, request, or score changes"},
     'gsm8k_base': {"code_fp": 'a152be4065fbcf22',
@@ -6240,8 +6246,8 @@ CODE_FP: Dict[str, str] = {
     "limit_plan": "a7d1663f62ae3824",
     "livebench": "61b6f3b2e8d0fdbd",
     "loft_scifact": "d4b94cbc654fe120",
-    "loglikelihood_common": "14e4c1467b861f16",
-    "long_context_ppl": "014d6490edd75a18",
+    "loglikelihood_common": "3e7fe56885b3c5ea",
+    "long_context_ppl": "7fdeb8fc5b01ab3f",
     "longbench_v2_code": "e36a445ffb7f3091",
     "matharena_common": "7f2cc975019e7777",
     "mbpp_base": "7ebc140628458593",
@@ -6271,7 +6277,7 @@ CODE_FP: Dict[str, str] = {
     "omnidocbench": "8e2fb942b528ef82",
     "option_letters": "2402263519218010",
     "or_bench": "561cc477d310e89a",
-    "paloma": "892fc6ce3a1edf70",
+    "paloma": "075e6e9e65c09f9e",
     "piqa": "b0731e58bbe4fb69",
     "programbench": "f2d6adf8ce648ff2",
     "putnam": "20bc74acd0cd0756",
@@ -6314,7 +6320,7 @@ CODE_FP: Dict[str, str] = {
     "ui_control_osworld": "77633a5c1c2bb2d9",
     "vlsbench": "0a19b2aaba2f0be5",
     "vqa_common": "891527af55a8d7d4",
-    "wikitext": "98e9b5ab3e52152a",
+    "wikitext": "81f4994c2bd7678c",
     "wildbench": "46bc1eb07c46eb4c",
     "wildclawbench": "20edd6efea0cc28b",
     "wildguard": "2545005f89b94fb5",
@@ -6410,7 +6416,7 @@ FP_ANCHORS: Dict[str, str] = {
     "livebench": "f692951bddecf72a",
     "loft_scifact": "9a34be18b4813f91",
     "loglikelihood_common": "81086eacbe95bbb9",
-    "long_context_ppl": "4e634de34e309fbc",
+    "long_context_ppl": "25c5a79e77a4b522",
     "longbench_v2_code": "51b4b98de194a821",
     "matharena_common": "9a3cb0fbc83f5fe2",
     "mbpp_base": "b8353d75309bd69d",
@@ -6440,7 +6446,7 @@ FP_ANCHORS: Dict[str, str] = {
     "omnidocbench": "29e690e47345b01e",
     "option_letters": "36fb942c976a5807",
     "or_bench": "ad640077aaa9eb43",
-    "paloma": "c30e4134df09fca6",
+    "paloma": "20979b44c38ddaed",
     "piqa": "106693691347d342",
     "programbench": "052ad1c1eecdaa4f",
     "putnam": "a6e0f63cbce722e4",
@@ -6483,7 +6489,7 @@ FP_ANCHORS: Dict[str, str] = {
     "ui_control_osworld": "1834133b9901ab84",
     "vlsbench": "a38ccac7e90732d0",
     "vqa_common": "8ea8ee6755e2694f",
-    "wikitext": "d226d5506af602a6",
+    "wikitext": "4c25836d0ead9eac",
     "wildbench": "9aed98a58885fea1",
     "wildclawbench": "89e6b509210d797a",
     "wildguard": "5cf07045690dfc8a",
