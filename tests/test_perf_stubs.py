@@ -21,6 +21,7 @@ import json
 import sys
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -224,7 +225,10 @@ def test_stress_point_end_to_end_against_the_stub(monkeypatch, spec):
         # 33 = 1 + 8 x 4 tokens: every step after the first carries exactly 4 under spec
         monkeypatch.setattr(r, "_workload_shape", lambda: ("random", 64, 33))
         # 300 requests at 20 req/s: a 15 s schedule, above the 10 s minimum window
-        m = r._measure_rate_point(None, None, qps=20.0, num_prompts=300)
+        with patch.object(
+            r, "_p99_per_token_itl", wraps=r._p99_per_token_itl
+        ) as per_token:
+            m = r._measure_rate_point(None, None, qps=20.0, num_prompts=300)
     finally:
         if r is not None:
             r._shutdown_client_pool()
@@ -236,7 +240,15 @@ def test_stress_point_end_to_end_against_the_stub(monkeypatch, spec):
     assert m["completion_fraction"] == 1.0
     assert m["num_client_procs"] >= 2                         # real worker processes
     assert stub.requests_seen == 300
-    assert m["p99_itl_per_token_ms"] < m["p99_itl_ms"] / 2       # 4 tokens per chunk
+    # Each measured chunk gap contributes four token gaps. Repeat before
+    # taking the percentile so interpolation uses the token population.
+    steady = per_token.call_args.args[0]
+    assert steady and all(len(rec["itls"]) == 8 for rec in steady)
+    gaps = [g for rec in steady for g in rec["itls"]]
+    assert m["p99_itl_ms"] > 0
+    assert m["p99_itl_ms"] == pytest.approx(np.percentile(gaps, 99))
+    token_p99 = np.percentile(np.repeat(gaps, 4), 99) / 4
+    assert m["p99_itl_per_token_ms"] == pytest.approx(token_p99)
     assert m["itl_gate_outcome"] == "PASS"
     assert m["tpot_source"] == "per_token_usage"
     assert m["prefix_cache_hits"] == 0
@@ -247,9 +259,9 @@ def test_stress_point_end_to_end_against_the_stub(monkeypatch, spec):
         assert m["itl_gate_limit_per_step_ms"] == pytest.approx(800.0, rel=0.02)
     else:
         assert m["tokens_per_engine_step"] == pytest.approx(1.0, rel=0.02)
-        # one token per step: the client per-token P99 lies within the server's P99 bucket
-        lo = float(m["p99_itl_server_bucket"].strip("(]").split(",")[0])
-        assert lo * 0.8 <= m["p99_itl_per_token_ms"] <= m["p99_itl_server_ms"] * 1.25
+    # The stub bins the configured step (8 or 2 ms), not elapsed client time.
+    expected = ("(5,10]ms", 10.0) if spec else ("(1,5]ms", 5.0)
+    assert (m["p99_itl_server_bucket"], m["p99_itl_server_ms"]) == expected
 
 
 @pytest.mark.slow
