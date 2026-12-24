@@ -93,7 +93,9 @@ def summarize_record(
         "status": record_status(rec, failed),
         "failed": failed,
     }
-    reason = rec.get("status_reason") or rec.get("error")
+    reason = (
+        rec.get("status_reason") or rec.get("error") or rec.get("skip_reason")
+    )
     if reason:
         base["reason"] = str(reason)[:_MAX_REASON_CHARS]
     base["provenance"] = {

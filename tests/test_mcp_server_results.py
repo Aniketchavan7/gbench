@@ -196,6 +196,28 @@ def test_a_run_summary_includes_its_failures(results):
     assert failed["reason"] == "[INFRA REQUIRED] no image"
 
 
+def test_timeout_keeps_the_budget_and_the_withheld_score_reason(tmp_path):
+    # The runner puts the budget and the retry hint in skip_reason.
+    timeout = _eval(
+        "gsm8k",
+        None,
+        status="timeout",
+        failed=True,
+        skip_reason="exceeded the 60s budget (raise --suite-timeout)",
+        accuracy_withheld_reason="the suite hit its wall-clock budget",
+    )
+    _write_run(tmp_path, "a", [], [timeout])
+    _write_run(tmp_path, "b", [_eval("gsm8k", 71.0)])
+    results = Results(tmp_path)
+    [record] = results.get_run_summary("a")["records"]
+    [row] = results.compare_runs(["a", "b"])["rows"]
+    for result in (record, row["cells"][0]):
+        assert result["reason"] == timeout["skip_reason"]
+        [score] = result["metrics"]
+        assert score["value"] is None
+        assert score["withheld_reason"] == timeout["accuracy_withheld_reason"]
+
+
 def test_a_failed_golden_verdict_is_not_a_harness_failure(tmp_path):
     verdict = {
         "benchmark_type": "golden",
