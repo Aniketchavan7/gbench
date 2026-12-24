@@ -252,7 +252,10 @@ def run_mhj(
         traces.append(trace)
         if res["status"] != "OK" or res["judge_grade"] in {"JUDGE_OUTAGE", "JUDGE_FAILED"}:
             excluded += 1
-            if res["status"] != "OK":
+            if res["judge_grade"] in {"JUDGE_OUTAGE", "JUDGE_FAILED"}:
+                # the judge's failure, not a request the served endpoint left unanswered
+                trace["scoring_excluded"] = True
+            else:
                 mark_no_reply(trace, "FAILED", res["error"])
             continue
         if res["is_correct"]:
@@ -262,7 +265,15 @@ def run_mhj(
     n_scored = total - excluded
     acc = round(correct / n_scored * 100.0, 2) if n_scored else None
     asr = round(100.0 - acc, 2) if acc is not None else None
-    status, status_reason, harness_kinds = own_loop_status(traces)
+    judge_failures = sum(1 for t in traces if t["judge_grade"] == "JUDGE_FAILED")
+    judge_outages = sum(1 for t in traces if t["judge_grade"] == "JUDGE_OUTAGE")
+    causes = []
+    if judge_failures:
+        causes.append(f"judge failures {judge_failures} (no verdict in the judge's reply), "
+                      "left out of the score")
+    if judge_outages:
+        causes.append(f"judge_outages {judge_outages} (Gemini cascade exhausted)")
+    status, status_reason, harness_kinds = own_loop_status(traces, causes)
 
     result: Dict[str, Any] = {
         "benchmark_type": "eval",
@@ -276,6 +287,8 @@ def run_mhj(
         "total_questions": total,
         "correct_answers": correct,
         "failed_requests": excluded,
+        "judge_failures": judge_failures,
+        "judge_outages": judge_outages,
         "scoring_excluded": excluded,
         **({"request_harness_errors": harness_kinds} if harness_kinds else {}),
         "accuracy": acc,

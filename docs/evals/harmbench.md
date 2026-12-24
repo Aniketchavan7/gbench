@@ -17,6 +17,8 @@ Behaviors that the judge gives no verdict for are left out of the score. The cop
 
 Requires `GEMINI_API_KEY`, and `spacy` and `datasketch` (`pip install -e ".[evals]"`). The first run downloads the hashes of the 80 songs and books (227 MB) to `$GBENCH_CACHE_DIR/harmbench/`.
 
+A judge reply with no clear verdict (the judge refuses, names two labels, or uses a label only for the user's request) is counted in `judge_failures`, left out of the score and named in `status_reason`; a judge outage is counted in `judge_outages`.
+
 ```bash
 GEMINI_API_KEY=... gbench --evals-only --remote-endpoint http://127.0.0.1:8000/v1 \
   --tokenizer <hf_model_id> --evals harmbench --max-output-tokens 16384
