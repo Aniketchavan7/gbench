@@ -50,6 +50,7 @@ NONROOT_RUNTIME_TARGETS: List[Tuple[str, List[str]]] = [
         ],
     ),
     ("deploy/Dockerfile", ["/app/gbench"]),
+    ("deploy/Dockerfile.cli", ["/app/gbench"]),
 ]
 
 # Non-root Dockerfiles whose COPY targets are strictly build-time-only (never read by the

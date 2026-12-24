@@ -373,9 +373,8 @@ Lower-priority operational polish, tracked but not scheduled.
   `toolbench`, `putnam_formal` with its multi-GB Mathlib cache, etc.) are large. Parked idea:
   shrink them with multi-stage builds, slimmer bases, and shared layers so a swarm of workers pulls
   less. Not a correctness issue; deferred until it becomes a throughput bottleneck.
-- **gbench CLI container image.** The Container Mode in [deployment.md](deployment.md#container-mode-docker-roadmap-not-shipped) (`docker run ... gbench:latest`) is
-  a design sketch: no file in this repository builds a gbench CLI image. A real one needs a
-  Dockerfile with the CLI as its entrypoint, a documented build command, a choice between bundling
-  vLLM for local serving and a lighter client-only image for `--remote-endpoint`, and access to a
-  Docker daemon for the quality pillar and the containerised evals (which start their own
-  containers). Until then, install gbench and run the CLI.
+- **gbench CLI container image (GPU/vLLM serving variant).** A lightweight client-only CLI image
+  for `--remote-endpoint` runs now ships in `deploy/Dockerfile.cli` (see
+  [deployment.md](deployment.md#container-mode-docker-client-only-cli-image)). A heavier image
+  that bundles vLLM/CUDA for local serving inside the CLI container remains parked; use host
+  installation or point `--remote-endpoint` at a vLLM server.

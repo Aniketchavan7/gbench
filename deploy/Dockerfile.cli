@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+
+# Lightweight client-only gBench CLI image for --remote-endpoint workflows.
+# Does not bundle vLLM, PyTorch, or CUDA; local serving stays on the host.
+#
+# Build (core CLI):
+#   docker build -f deploy/Dockerfile.cli -t gbench:cli .
+# Build with optional eval extras:
+#   docker build -f deploy/Dockerfile.cli \
+#     --build-arg EXTRAS=evals -t gbench:cli-evals .
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+ARG EXTRAS=""
+
+RUN useradd --create-home --shell /bin/bash gbench
+
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY gbench/ ./gbench/
+
+RUN extras="${EXTRAS#[}" \
+    && extras="${extras%]}" \
+    && if [ -n "${extras}" ]; then \
+         pip install --no-cache-dir ".[${extras}]"; \
+       else \
+         pip install --no-cache-dir .; \
+       fi \
+    && mkdir -p /results \
+    && chown -R gbench:gbench /app /results
+
+USER gbench
+VOLUME ["/results"]
+
+ENTRYPOINT ["gbench"]
+CMD ["--help"]
