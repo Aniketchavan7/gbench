@@ -51,7 +51,8 @@ METHODOLOGY_COMPONENTS: Dict[str, int] = {
     # running totals again and reached 99% one or more buckets too early).
     # 3: client ITL split into inter-chunk (what users see) and per-token (chunk gaps
     # divided by the tokens each chunk carried); the per-token value is the fallback gate.
-    "itl_metric": 3,
+    # 4: reject non-finite histogram counts before computing server ITL.
+    "itl_metric": 4,
     # 2: per-token TPOT = (e2e - ttft) / (completion_tokens - 1) from the server's usage,
     # not the mean gap between streamed chunks (a chunk can carry several tokens).
     "tpot_metric": 2,
@@ -99,7 +100,7 @@ def hist_delta(before: Optional[tuple], after: Optional[tuple]) -> Optional[Tupl
     b_buckets, b_cnt = before
     a_buckets, a_cnt = after
     d_cnt = float(a_cnt) - float(b_cnt)
-    if d_cnt <= 0:
+    if not math.isfinite(d_cnt) or d_cnt <= 0:
         return None
     # A counter reset, a server restart or a series first exposed mid-point gives an
     # impossible delta; refuse it (the caller falls back to the client value) rather
@@ -110,6 +111,8 @@ def hist_delta(before: Optional[tuple], after: Optional[tuple]) -> Optional[Tupl
     prev = 0.0
     for le in sorted(a_buckets):
         v = float(a_buckets[le]) - float(b_buckets[le])
+        if not math.isfinite(v):
+            return None
         if v < -1e-9 or v + 1e-9 < prev or v > d_cnt + 1e-9:
             return None
         delta[le] = v

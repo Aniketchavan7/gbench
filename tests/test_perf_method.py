@@ -147,7 +147,7 @@ def test_methodology_record_shape():
     rec = methodology_record("stress")
     assert rec["methodology_components"]["itl_metric"] >= 2
     assert rec["methodology_components"]["gate"] >= 2
-    assert "itl_metric3" in rec["methodology_version"]
+    assert "itl_metric4" in rec["methodology_version"]
 
 
 def test_synthetic_stall_the_v1_sum_hid():
@@ -159,6 +159,18 @@ def test_synthetic_stall_the_v1_sum_hid():
     g = hist_itl_gate(h, 1000.0, 200)
     assert g["outcome"] == "FAIL"
     assert g["p99_itl_server_bucket"] == "(300ms,inf]"
+
+
+@pytest.mark.parametrize("bucket, overflow, count", [
+    (math.nan, 100.0, 100.0),
+    (99.0, math.nan, 100.0),
+    (99.0, 100.0, math.nan),
+    (99.0, INF, INF),
+])
+def test_nonfinite_histogram_counts_are_refused(bucket, overflow, count):
+    before = ({0.01: 0.0, INF: 0.0}, 0.0)
+    after = ({0.01: bucket, INF: overflow}, count)
+    assert hist_delta(before, after) is None
 
 
 def test_parse_metrics_sums_engines_and_skips_external():
