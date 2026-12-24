@@ -345,6 +345,73 @@ def test_a_suite_only_one_run_has_is_named(run):
 
 
 # --------------------------------------------------------------------------- #
+# GPQA: one question in several option orders
+# --------------------------------------------------------------------------- #
+def _gpqa_result(correct, suite="gpqa_diamond", rows=198, repeats=10, seed=0):
+    """A GPQA result as the suite saves it: every (question, repeat) copy is a sample with
+    its own option order, tagged with its source question and repeat. `correct(q, repeat)`."""
+    from gbench.runners.eval_suites import gpqa
+    data = [{"Question": f"Case {i}", "Correct Answer": "right", "Incorrect Answer 1": "wrong",
+             "Incorrect Answer 2": "x", "Incorrect Answer 3": "y", "Subdomain": "test"}
+            for i in range(rows)]
+    items = gpqa._gpqa_items(data, repeats, None, suite)
+    order = list(range(len(items)))
+    random.Random(seed).shuffle(order)       # traces are matched by identity, not position
+    traces = [{"sample_idx": i, "global_idx": i, "sample_key": base.sample_key(items[i]["sample"]),
+               "source_sample_idx": items[i]["question_idx"],
+               "attempt_idx": items[i]["repeat_idx"], "permutation": items[i]["permutation"],
+               "is_correct": bool(correct(items[i]["question_idx"], items[i]["repeat_idx"])),
+               "status": "OK"} for i in order]
+    accuracy = sum(t["is_correct"] for t in traces) / len(traces) * 100.0
+    result = {"eval_name": suite, "status": "success", "accuracy": accuracy,
+              "total_questions": len(traces), "sample_traces": traces,
+              "run_shape": {"suite": suite}, "scaffold_id": "s"}
+    return (result, {}, f"{suite}.json")
+
+
+@pytest.mark.parametrize("suite", ["gpqa", "gpqa_diamond"])
+def test_gpqa_repeats_of_one_question_are_one_observation(suite):
+    """One question differs, in all ten of its option orders: that is one win, not ten."""
+    a = _gpqa_result(lambda q, r: q < 99, suite)
+    b = _gpqa_result(lambda q, r: q < 100, suite, seed=1)
+    row = compare.compare_results(a, b)
+    assert row["comparable"], row.get("reason")
+    assert (row["questions"], row["b_wins"], row["b_losses"]) == (198, 1, 0)
+    assert row["difference"] == pytest.approx(0.51, abs=0.01)
+    assert row["p_value"] == 1.0
+    assert compare._verdict(row, row["p_value"]) == "no clear difference"
+
+
+def test_gpqa_ten_questions_that_differ_are_ten_wins():
+    a = _gpqa_result(lambda q, r: q < 90)
+    b = _gpqa_result(lambda q, r: q < 100)
+    row = compare.compare_results(a, b)
+    assert (row["questions"], row["b_wins"], row["b_losses"]) == (198, 10, 0)
+    assert row["p_value"] == pytest.approx(2 / 1024)
+
+
+def test_gpqa_repeats_that_disagree_are_averaged():
+    """Half the repeats right in A, all in B: half a point of each question, one sign each."""
+    a = _gpqa_result(lambda q, r: q < 10 and r < 5, rows=20)
+    b = _gpqa_result(lambda q, r: q < 10, rows=20)
+    row = compare.compare_results(a, b)
+    assert (row["questions"], row["b_wins"], row["b_losses"]) == (20, 10, 0)
+    assert row["difference"] == pytest.approx(25.0)
+
+
+def test_gpqa_copies_pair_only_with_the_same_question_in_the_same_order():
+    a = _gpqa_result(lambda q, r: True, rows=20)
+    b = _gpqa_result(lambda q, r: True, rows=20)
+    # Another question at the same source index: no copy of it matches.
+    for t in b[0]["sample_traces"]:
+        if t["source_sample_idx"] == 3:
+            t["sample_key"] = "another question"
+    row = compare.compare_results(a, b)
+    assert not row["comparable"]
+    assert "run A has no trace for 10 attempt(s) that run B made" in row["reason"]
+
+
+# --------------------------------------------------------------------------- #
 # The command
 # --------------------------------------------------------------------------- #
 def test_the_command(run, tmp_path, capsys):

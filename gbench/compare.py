@@ -22,7 +22,8 @@ interval, wins / losses / ties, a p-value and a verdict. Nothing is re-scored
 and no saved headline is changed.
 
 * The unit is the question. The attempts of one question (--attempt-count) are
-  averaged first: they are not independent samples.
+  averaged first: they are not independent samples. So are GPQA's repeats, one
+  copy of the question per option order (PERMUTED_REPEATS).
 * A sample left unscored (base.is_scored) or lost by a run counts as 0
   (docs/evals_roadmap.md, rule 6) and is counted in the report. Saved headlines
   leave unscored samples out, so a note says when the two numbers differ.
@@ -336,15 +337,28 @@ def _score_path(a: Result, b: Result) -> Tuple[str, ...]:
     return ("is_correct",)
 
 
+#: Suites whose repeats are copies of one question, each with its own option
+#: order (simple-evals' GPQA): every copy is a distinct prompt, so a copy is an
+#: attempt at its source question (source_sample_idx), not a question.
+PERMUTED_REPEATS = frozenset({"gpqa", "gpqa_diamond"})
+
+
 def _by_question(
     result: Result, path: Tuple[str, ...]
 ) -> Dict[Question, Dict[Any, Optional[float]]]:
     """{question: {attempt: score, None when it was left unscored}}."""
     from .runners.eval_suites.base import is_scored
 
+    permuted = str(result.get("eval_name")) in PERMUTED_REPEATS
     out: Dict[Question, Dict[Any, Optional[float]]] = {}
     for t in result["sample_traces"]:
         key, position, attempt = _trace_identity(t)
+        source = t.get("source_sample_idx")
+        if permuted and isinstance(source, int):
+            # The copy's sample_key holds the question and its option order, so
+            # the runs pair a copy only with the same question asked the same way.
+            attempt = (t.get("attempt_idx", 0), key)
+            key, position = f"source question {source}", None
         score = float(_trace_score(t, path) or 0.0) if is_scored(t) else None
         out.setdefault((key, position), {})[attempt] = score
     return out

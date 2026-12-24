@@ -119,7 +119,9 @@ difference B-A with a 95% interval, the questions B wins, loses and ties, a p-va
 `compared-<timestamp>/comparison.json`. Nothing is re-scored and no saved headline changes.
 
 - **Pairing.** A sample is its `sample_key` at its `global_idx`, as in `--merge`. The attempts of
-  one question (`--attempt-count`) are averaged first and count as one observation.
+  one question (`--attempt-count`) are averaged first and count as one observation. GPQA and GPQA
+  Diamond ask each question in several option orders, each a sample of its own: those copies pair
+  by source question, repeat and option order, and are averaged the same way.
 - **Test.** When every question scores 0 or 1: the exact two-sided McNemar test with the
   Bonett-Price interval. Otherwise: a sign-flip test and a bootstrap interval over questions (10,000
   seeded draws each; no interval when every question differs by the same amount). p-values are
