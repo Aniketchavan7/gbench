@@ -1,0 +1,4 @@
+# Check text files out with LF on every platform. Git for Windows defaults to
+# core.autocrlf=true, and CRLF breaks the shell scripts, the sha256 pins on vendored files and
+# the canonical_sync fingerprints.
+* text=auto eol=lf

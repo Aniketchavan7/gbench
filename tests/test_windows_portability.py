@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import os
 import select
+import shutil
 import socket
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -169,3 +171,19 @@ def test_endpoint_key_loopback_fast_path_skips_dns(monkeypatch):
         ("http://[::1]:9000/v1", "local:9000"),
     ):
         assert endpoint_lock.endpoint_key(url) == expected
+
+
+def test_text_files_are_checked_out_with_lf_on_every_platform():
+    """Git for Windows defaults to core.autocrlf=true. CRLF breaks the shell scripts and every
+    file whose bytes are pinned by a sha256 or a canonical_sync fingerprint."""
+    root = Path(__file__).resolve().parents[1]
+    if not (root / ".git").exists() or shutil.which("git") is None:
+        pytest.skip("not a git checkout")
+    paths = [
+        "scripts/check_no_leaks.sh",
+        "gbench/third_party/_json_repair_vendor/__init__.py",
+        "gbench/runners/eval_suites/canonical_sync.py",
+    ]
+    out = subprocess.run(["git", "check-attr", "eol", "--", *paths], cwd=root,
+                         capture_output=True, text=True, check=True).stdout
+    assert out.splitlines() == [f"{p}: eol: lf" for p in paths]
