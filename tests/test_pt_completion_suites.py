@@ -149,6 +149,53 @@ def test_winogrande_piqa_boolq_runners(monkeypatch):
         server_bq.shutdown()
 
 
+def _serve_rows(monkeypatch, path, config, rows):
+    """Serve rows[split] for one Hub dataset and no other."""
+    import datasets
+
+    def load_dataset(*name, split, revision):
+        assert name == (path, config)
+        return rows[split]
+
+    monkeypatch.setattr(datasets, "load_dataset", load_dataset)
+
+
+def test_boolq_passages_start_with_their_title(monkeypatch):
+    _serve_rows(monkeypatch, "aps/super_glue", "boolq", {
+        "train": [
+            {"passage": "Iron -- Iron is a metal.", "question": "is iron a metal", "label": 1},
+            {"passage": "Sun -- The Sun is hot.", "question": "is the sun cold", "label": 0},
+        ],
+        "validation": [
+            {"passage": "Sky -- The sky is blue.", "question": "is the sky red", "label": 0},
+            {"passage": "Salt -- Salt dissolves.", "question": "does it dissolve", "label": 1},
+        ],
+    })
+    asked = [
+        ("Sky -- The sky is blue.\nQuestion: is the sky red?\nAnswer:", 0),
+        ("Salt -- Salt dissolves.\nQuestion: does it dissolve?\nAnswer:", 1),
+    ]
+    assert [(r["context"], r["gold"]) for r in boolq._load_boolq_samples()] == asked
+    shots = (
+        "Iron -- Iron is a metal.\nQuestion: is iron a metal?\nAnswer: yes\n\n"
+        "Sun -- The Sun is hot.\nQuestion: is the sun cold?\nAnswer: no\n\n"
+    )
+    rows = boolq._load_boolq_samples(n_shot=2)
+    assert [(r["context"], r["gold"]) for r in rows] == [(shots + c, g) for c, g in asked]
+
+
+def test_winogrande_puts_one_space_between_option_and_suffix(monkeypatch):
+    row = {"sentence": "Ann thanked Bo because _  had helped. ",
+           "option1": "Ann", "option2": "Bo", "answer": "2"}
+    _serve_rows(monkeypatch, "allenai/winogrande", "winogrande_xl",
+                {"train": [row], "validation": [row]})
+    asked = winogrande._load_winogrande_samples(n_shot=1)[0]
+    shot = "Ann thanked Bo because Bo had helped.\n\n"
+    assert asked["context_1"] == shot + "Ann thanked Bo because Ann"
+    assert asked["context_2"] == shot + "Ann thanked Bo because Bo"
+    assert (asked["continuation"], asked["gold"]) == (" had helped.", 1)
+
+
 def test_completion_suites_in_pillar_8_and_pt_meta():
     pt = E.builtin_pt_suites()
     for name in ("hellaswag", "arc_challenge", "arc_easy", "winogrande", "piqa", "boolq"):

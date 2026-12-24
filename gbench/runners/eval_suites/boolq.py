@@ -15,9 +15,11 @@
 
 """BoolQ yes/no reading comprehension log-likelihood suite.
 
-Follows lm-evaluation-harness boolq on google/boolq (validation split, 3,270 questions):
+Follows lm-evaluation-harness boolq on aps/super_glue (boolq, validation split, 3,270 questions):
 formats '{passage}\\nQuestion: {question}?\\nAnswer:' and compares log-likelihood of ' no' vs
 ' yes' via /v1/completions (using the fast 1-token next-token path when supported).
+SuperGLUE's passages start with the title of their Wikipedia page
+('{title} -- '). google/boolq has the same rows without the titles.
 
 
 Sampling: follows gbench's temperature policy (override globally with --temperature or per suite with GBENCH_BOOLQ_TEMPERATURE). Any LLM-judge grading is pinned at 0.0."""
@@ -52,8 +54,9 @@ logger = logging.getLogger(__name__)
 PILLAR = "Pretraining & Base-Model Evals"
 DOCS_URL = "docs/evals/boolq.md"
 
-DATASET_ID = "google/boolq"
-DATASET_REVISION = "35b264d03638db9f4ce671b711558bf7ff0f80d5"
+DATASET_ID = "aps/super_glue"
+DATASET_CONFIG = "boolq"
+DATASET_REVISION = "3de24cf8022e94f4ee4b9d55a6f539891524d646"
 DEFAULT_N_SHOT = 0
 _CHOICES = ("no", "yes")
 
@@ -62,12 +65,14 @@ def _load_fewshot_prefix(n_shot: int) -> str:
     if n_shot <= 0:
         return ""
     from datasets import load_dataset
-    train = load_dataset(DATASET_ID, split="train", revision=DATASET_REVISION)
+    train = load_dataset(
+        DATASET_ID, DATASET_CONFIG, split="train", revision=DATASET_REVISION
+    )
     blocks = []
     for item in train:
         if len(blocks) >= n_shot:
             break
-        ans = "yes" if bool(item.get("answer")) else "no"
+        ans = _CHOICES[int(item["label"])]
         blocks.append(f"{item['passage']}\nQuestion: {item['question']}?\nAnswer: {ans}\n\n")
     return "".join(blocks)
 
@@ -78,14 +83,16 @@ def _load_boolq_samples(
 ) -> List[Dict[str, Any]]:
     try:
         from datasets import load_dataset
-        ds = load_dataset(DATASET_ID, split="validation", revision=DATASET_REVISION)
+        ds = load_dataset(
+            DATASET_ID, DATASET_CONFIG, split="validation", revision=DATASET_REVISION
+        )
         rows = []
         for idx, item in enumerate(ds):
             rows.append({
                 "row_idx": idx,
                 "context": f"{item['passage']}\nQuestion: {item['question']}?\nAnswer:",
                 "choices": list(_CHOICES),
-                "gold": 1 if bool(item.get("answer")) else 0,
+                "gold": int(item["label"]),
             })
     except Exception as e:
         raise RuntimeError(f"Could not load dataset for boolq: {e}") from e

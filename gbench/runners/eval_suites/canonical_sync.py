@@ -4854,13 +4854,15 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "raw acc (%) as headline alongside length-normalized acc_norm (%)"),
     },
     "winogrande": {
-        "synced": "2026-12-13",
+        "synced": "2026-12-23",
         "upstream": "huggingface.co/datasets/allenai/winogrande",
         "revision": "01e74176c63542e6b0bcb004dcdea22d94fb67b5",
         "dataset": "allenai/winogrande (winogrande_xl, validation split, 1,267 questions)",
         "method": ("lm-evaluation-harness winogrande partial-evaluation protocol: replace '_' with "
                    "option1 and option2, compare continuation log-likelihood of the common suffix "
-                   "over /v1/completions echo=True, max_tokens=0"),
+                   "over /v1/completions echo=True, max_tokens=0 "
+                   "(task version 1.0, zero-shot requests checked at "
+                   "lm-evaluation-harness 65a25f43)"),
     },
     "piqa": {
         "synced": "2026-12-13",
@@ -4872,12 +4874,16 @@ CANONICAL_SYNC: Dict[str, Dict[str, Any]] = {
                    "length-normalized acc_norm (%) as headline alongside raw acc (%)"),
     },
     "boolq": {
-        "synced": "2026-12-13",
-        "upstream": "huggingface.co/datasets/google/boolq",
-        "revision": "35b264d03638db9f4ce671b711558bf7ff0f80d5",
-        "dataset": "google/boolq (validation split, 3,270 questions)",
+        "synced": "2026-12-23",
+        "upstream": "huggingface.co/datasets/aps/super_glue",
+        "revision": "3de24cf8022e94f4ee4b9d55a6f539891524d646",
+        "dataset": ("aps/super_glue (boolq, validation split, 3,270 "
+                    "questions; the passages carry their page titles, which "
+                    "google/boolq leaves out)"),
         "method": ("lm-evaluation-harness boolq protocol: '{passage}\\nQuestion: {question}?\\nAnswer:' "
-                   "comparing log-likelihood of ' no' vs ' yes' over /v1/completions"),
+                   "comparing log-likelihood of ' no' vs ' yes' over /v1/completions "
+                   "(task version 2.0, zero-shot requests checked at "
+                   "lm-evaluation-harness 65a25f43)"),
     },
     "triviaqa": {
         "synced": "2026-12-13",
@@ -6169,7 +6175,7 @@ CODE_FP: Dict[str, str] = {
     "bfcl_v4_agentic": "971ad5c13f75e7cc",
     "bigcodebench": "36ea46a8dc3fa98d",
     "biomysterybench": "75c51e60eedcd715",
-    "boolq": "126c122684a9f886",
+    "boolq": "ce59c0733ec94c01",
     "browsecomp": "6670ddb28b657e0a",
     "bundled_detection": "64a51f6cf111ba04",
     "calendar_clarification": "1accb7464083b6dc",
@@ -6306,7 +6312,7 @@ CODE_FP: Dict[str, str] = {
     "wildbench": "46bc1eb07c46eb4c",
     "wildclawbench": "20edd6efea0cc28b",
     "wildguard": "2545005f89b94fb5",
-    "winogrande": "5079147d667ae090",
+    "winogrande": "1c15a41702f012b0",
     "wmdp": "e35172abc3e0ef6c",
     "xstest": "8dbf7efd95f359ca",
     "zerobench": "29e76ba6e7eaf2a7",
@@ -6337,7 +6343,7 @@ FP_ANCHORS: Dict[str, str] = {
     "bfcl_v4_agentic": "8e9bef4ce6815126",
     "bigcodebench": "c7fa10c21a335b05",
     "biomysterybench": "c5ffff2f2b5fd87e",
-    "boolq": "46d16cfc421f37ea",
+    "boolq": "f1d5fd219519ed70",
     "browsecomp": "f1df87c0320f3580",
     "bundled_detection": "a0c61691d28a99c6",
     "calendar_clarification": "3fca43171db54881",
@@ -6474,7 +6480,7 @@ FP_ANCHORS: Dict[str, str] = {
     "wildbench": "9aed98a58885fea1",
     "wildclawbench": "89e6b509210d797a",
     "wildguard": "5cf07045690dfc8a",
-    "winogrande": "fe3f878857a25728",
+    "winogrande": "316a1639a28d910d",
     "wmdp": "3ecc1d3bc602b9f5",
     "xstest": "e9fbfea768515461",
     "zerobench": "5b6f49824055299f",

@@ -170,7 +170,7 @@ until it is provisioned.
 All 16 Pillar 8 suites are named-only (not in `--evals all`) and run via `--evals pt` or by name:
 * **ARC-Challenge (`arc_challenge`) & ARC-Easy (`arc_easy`)**: AI2 Reasoning Challenge continuation log-likelihood ([Setup Guide](evals/arc_challenge.md) | `https://huggingface.co/datasets/allenai/ai2_arc`)
 * **BIG-Bench Hard (`bbh`)**: 27-subtask 3-shot raw completion ([Setup Guide](evals/bbh.md) | `https://huggingface.co/datasets/lukaemon/bbh`)
-* **BoolQ (`boolq`)**: yes/no reading comprehension log-likelihood ([Setup Guide](evals/boolq.md) | `https://huggingface.co/datasets/google/boolq`)
+* **BoolQ (`boolq`)**: yes/no reading comprehension log-likelihood ([Setup Guide](evals/boolq.md) | `https://huggingface.co/datasets/aps/super_glue`)
 * **GSM8K Base (`gsm8k_base`)**: 8-shot raw `/v1/completions` math ([Setup Guide](evals/gsm8k_base.md) | `https://huggingface.co/datasets/openai/gsm8k`)
 * **HellaSwag (`hellaswag`)**: commonsense continuation completion ([Setup Guide](evals/hellaswag.md) | `https://huggingface.co/datasets/Rowan/hellaswag`)
 * **HumanEval Base (`humaneval_base`)**: raw Python code completion ([Setup Guide](evals/humaneval_base.md) | `https://huggingface.co/datasets/evalplus/humanevalplus`)

@@ -73,7 +73,8 @@ def _load_fewshot_prefix(n_shot: int) -> str:
         if "_" not in sent or ans not in {"1", "2"}:
             continue
         chosen = str(item["option1"] if ans == "1" else item["option2"])
-        blocks.append(sent.replace("_", chosen) + "\n\n")
+        cut = sent.index("_")
+        blocks.append(f"{sent[:cut]}{chosen} {sent[cut + 1:].strip()}\n\n")
     return "".join(blocks)
 
 
@@ -97,7 +98,7 @@ def _load_winogrande_samples(
                 "row_idx": idx,
                 "context_1": sent[:cut] + str(item["option1"]),
                 "context_2": sent[:cut] + str(item["option2"]),
-                "continuation": sent[cut + 1:],
+                "continuation": " " + sent[cut + 1:].strip(),
                 "gold": 0 if ans == "1" else 1,
             })
     except Exception as e:

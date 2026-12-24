@@ -177,7 +177,7 @@ attribution (and share-alike for cc-by-sa / gfdl); comply with each license's no
 | GitHub `google-deepmind/superhuman` @955558ad: `imobench/answerbench_v2.csv` | `imo_answer_bench` | cc-by-4.0 (non-software materials, per the repo README) |
 | `allenai/wildguardmix` | `wildguard` | odc-by (also gated; named-only, included in `--evals safety`) |
 | `Salesforce/wikitext` | `wikitext` | cc-by-sa-3.0 / gfdl |
-| `google/boolq` | `boolq` | cc-by-sa-3.0 |
+| `aps/super_glue` (`boolq` config) | `boolq` | cc-by-sa-3.0 (BoolQ's own; the Hub tags SuperGLUE as a whole `other`) |
 | `google-research-datasets/nq_open` | `nq_open` | cc-by-sa-3.0 |
 | `allenai/ai2_arc` | `arc_easy`, `arc_challenge` | cc-by-sa-4.0 |
 | `Mohammadta/BEAM` | `beam_128k` | cc-by-sa-4.0 |
