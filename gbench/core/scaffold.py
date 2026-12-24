@@ -1755,6 +1755,8 @@ def build_specdec_scaffold(config: ConfigLike) -> Scaffold:
         "dataset_path": getattr(config, "specdec_dataset_path", None),
         "verify_golden": bool(getattr(config, "specdec_verify_golden", False)),
         "content_hashed": False,
+        # The measurement method (perf_method), pinned as the serving scaffold pins it.
+        "workload_version": methodology_record("specdec")["methodology_version"],
     }
     decode: Dict[str, JSONValue] = {
         "temperature": getattr(config, "temperature", None),

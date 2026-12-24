@@ -40,7 +40,26 @@ From those deltas and client-side SSE streaming timestamps, gBench reports:
 - **Draft acceptance rate (%)**: `100 * accepted_tokens / draft_tokens`.
 - **Per-position acceptance decay (%)**: `100 * accepted_at_pos[p] / num_drafts` for each draft position `0 .. draft_length - 1`.
 - **Throughput and latency**: overall and per-category `output_tok_s`, `ttft_p50_ms`, `ttft_p95_ms`, `tpot_p50_ms`, `tpot_p95_ms`, `e2e_p50_ms`, and `e2e_p95_ms`.
+- **Prefix cache (`prefix_cache_hits`, `prefix_cache_queries`, `prefix_cache_hit_rate_pct`)**: see below.
 - **Quality gate (optional)**: pass `--specdec-verify-golden` to run the Golden Set against the first `--draft-length` server in the sweep (requires `--tool-call-parser` on local runs; a failed Golden Set verdict exits 1).
+
+## Prefix cache isolation
+
+A `--specdec-concurrency 1 4 8` sweep sends the same prompts to the same server at every concurrency, and vLLM caches prompt prefixes by default. Without isolation, every point after the first would skip prefill work an earlier point already did, and its result would depend on its place in the sweep. On vLLM, gBench separates the points with the `cache_salt` request field (vLLM reuses a cached prefix only between requests with the same salt):
+
+- **Measured requests**: each point (one concurrency on one server, the paired baseline included) draws a new random salt and sends it with every measured request. The turns of a conversation share it, so turn 2 still reuses the prefix turn 1 cached, as in real use. Repeating a run against a server that is still warm draws new salts too.
+- **Warmup requests**: `--specdec-warmup` sends the first measured prompts, so each point's warmup has a salt of its own. It warms the engine, not the measured prompts.
+- **Prefix caching stays on**: gBench neither disables it nor restarts the server between points, so remote endpoints are isolated the same way.
+- **Other servers**: `cache_salt` is a vLLM field. gBench sends it to the server it launched, and to a remote endpoint only when every model in its `/v1/models` listing says `owned_by: vllm`. Any other endpoint, including a proxy that hides that field, gets no salt, so its sweep points can still share cached prefixes. `specdec_config.cache_salt_sent` records which case a run was. To compare concurrencies on such an endpoint, run each one alone on a cold cache.
+
+Each entry of `runs` (and its `baseline`) records in `overall` what the cache did during that point's measured requests, as before-and-after deltas of vLLM's `vllm:prefix_cache_hits_total` and `vllm:prefix_cache_queries_total`:
+
+- `prefix_cache_hits` and `prefix_cache_queries` count prompt tokens, not requests. `prefix_cache_hit_rate_pct` is `100 * hits / queries`.
+- `null` means not known: the server does not expose the counter, the scrape failed, or a restart reset the counter. It is never reported as `0`, and it does not fail the run. The rate is also `null` when there were no queries.
+- Hits above zero are expected: later turns reuse earlier ones, and prompts of one point can share a chat-template prefix.
+- The counters are server-wide. On a shared endpoint they include other clients' requests during the point.
+
+Results from before this isolation carry no `methodology_version`. Do not compare them with newer ones: a sweep's later points could be faster only because the cache was warm. The method is part of the SpecDec `scaffold_id`, so the id moved with it (see [scaffold-versioning.md](scaffold-versioning.md)).
 
 ## Examples
 

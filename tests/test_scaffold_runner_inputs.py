@@ -49,6 +49,7 @@ from gbench.core.scaffold import (
     build_performance_scaffold,
     build_quality_scaffold,
     build_serving_environment,
+    build_specdec_scaffold,
     build_stress_scaffold,
     build_subject,
     render_conditions,
@@ -627,6 +628,21 @@ def test_a_stress_only_bump_moves_stress_but_not_serving(monkeypatch, component)
     monkeypatch.setitem(perf_method.METHODOLOGY_COMPONENTS, component, 99)
     assert _id(build_performance_scaffold(Pillar.SERVING, _Config())) == serving
     assert _id(build_stress_scaffold(_Config())) != stress
+
+
+def test_a_specdec_bump_moves_only_the_specdec_id(monkeypatch):
+    """SpecDec's request content is versioned apart from the serving and stress payload."""
+    from gbench.analysis import perf_method
+
+    def ids():
+        return (_id(build_specdec_scaffold(_Config())), _id(build_stress_scaffold(_Config())),
+                _id(build_performance_scaffold(Pillar.SERVING, _Config())))
+
+    specdec, *others = ids()
+    monkeypatch.setitem(perf_method.METHODOLOGY_COMPONENTS, "specdec_payload", 99)
+    assert ids()[0] != specdec
+    assert list(ids()[1:]) == others
+    assert "specdec_payload" not in perf_method.methodology_record("stress")["methodology_components"]
 
 
 def test_stress_lengths_count_only_when_the_geometry_was_pinned():

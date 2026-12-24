@@ -25,7 +25,7 @@ from typing import Dict, Optional, Tuple
 
 # Bumped whenever a change alters a reported number or a pass/fail decision, so old
 # and new results are never compared silently. Each component versions one part of
-# the method. The serving and stress scaffolds pin methodology_version (as
+# the method. The serving, stress and specdec scaffolds pin methodology_version (as
 # dataset_snapshot.workload_version), so a bump changes their scaffold_id and breaks
 # the series instead of silently extending it. The offline throughput pillar uses
 # none of this and is not pinned.
@@ -65,6 +65,10 @@ METHODOLOGY_COMPONENTS: Dict[str, int] = {
     # ignore_eos_honored is observed (n/N requests reached max_tokens), per-request
     # samples saved, honest multimodal banner.
     "reporting": 2,
+    # SpecDec only (serving and stress version their request content as "payload").
+    # 2: on vLLM a cache_salt per sweep point, and another for its warmup, so no point is
+    # measured on the prefixes an earlier point or the warmup cached.
+    "specdec_payload": 2,
 }
 
 
@@ -73,12 +77,13 @@ METHODOLOGY_COMPONENTS: Dict[str, int] = {
 # serving series.
 PILLAR_COMPONENTS: Dict[str, Tuple[str, ...]] = {
     "serving": ("payload", "tpot_metric", "cache_telemetry", "serving_transport", "reporting"),
-    "stress": tuple(METHODOLOGY_COMPONENTS),
+    "stress": tuple(k for k in METHODOLOGY_COMPONENTS if k != "specdec_payload"),
+    "specdec": ("specdec_payload", "tpot_metric"),
 }
 
 
 def methodology_record(pillar: str) -> dict:
-    """The methodology stamp a serving or stress result carries: the components that
+    """The methodology stamp a serving, stress or specdec result carries: the components that
     pillar's numbers depend on, and a version string derived from them."""
     comps = {k: METHODOLOGY_COMPONENTS[k] for k in PILLAR_COMPONENTS[pillar]}
     return {

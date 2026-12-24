@@ -30,6 +30,7 @@ import logging
 import os
 import random
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -47,6 +48,8 @@ import numpy as np
 import requests
 
 from ..analysis.perf_method import (
+    counter_delta,
+    methodology_record,
     parse_metrics,
     per_token_tpot_ms,
     specdec_metrics_from_deltas,
@@ -371,6 +374,7 @@ async def _run_streaming_turn(
     temperature: float,
     headers: Dict[str, str],
     thinking: bool = False,
+    cache_salt: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Send one streaming chat completion request and measure TTFT, TPOT, and tokens."""
     from .eval_suites.base import effective_chat_template_kwargs
@@ -384,6 +388,8 @@ async def _run_streaming_turn(
         "stream_options": {"include_usage": True},
         "chat_template_kwargs": effective_chat_template_kwargs(None, bool(thinking)),
     }
+    if cache_salt:
+        payload["cache_salt"] = cache_salt
     t_start = time.perf_counter()
     t_first: Optional[float] = None
     chunks_text: List[str] = []
@@ -457,6 +463,7 @@ async def _run_conversation(
     temperature: float,
     headers: Dict[str, str],
     thinking: bool = False,
+    cache_salt: Optional[str] = None,
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """Run all turns of one conversation sequentially under a concurrency semaphore."""
     async with semaphore:
@@ -473,6 +480,7 @@ async def _run_conversation(
                 temperature=temperature,
                 headers=headers,
                 thinking=thinking,
+                cache_salt=cache_salt,
             )
             messages.append({"role": "assistant", "content": rec["reply"]})
             rec["item_id"] = item.item_id
@@ -825,6 +833,30 @@ def _has_specdec_counters(
         and "spec_drafts" in before
         and "spec_drafts" in after
     )
+
+
+def _prefix_cache_metrics(
+    before: Optional[Dict[str, Any]],
+    after: Optional[Dict[str, Any]],
+) -> Dict[str, Optional[float]]:
+    """vLLM's prefix-cache counters (in prompt tokens) over one workload.
+
+    None, never 0, when /metrics does not expose a counter or a server restart reset it.
+    """
+    hits, queries = (
+        delta if delta is not None and delta >= 0 else None
+        for delta in (
+            counter_delta(before, after, "prefix_cache_hits"),
+            counter_delta(before, after, "prefix_cache_queries"),
+        )
+    )
+    return {
+        "prefix_cache_hits": hits,
+        "prefix_cache_queries": queries,
+        "prefix_cache_hit_rate_pct": (
+            round(100.0 * hits / queries, 3) if hits is not None and queries else None
+        ),
+    }
 
 
 class SpecDecBenchmarkRunner:
@@ -1213,8 +1245,16 @@ class SpecDecBenchmarkRunner:
         warmup_requests: int,
         timeout_s: float,
         thinking: bool = False,
+        is_vllm: bool = False,
     ) -> Dict[str, Any]:
         from .eval_suites.base import endpoint_auth_headers
+
+        # A sweep replays the same prompts on one server. A fresh salt per call keeps a point
+        # off the prefixes earlier points cached, and one salt for all of the point's requests
+        # keeps the reuse between the turns of a conversation. Only vLLM knows the field.
+        # Warmup sends the first measured prompts, so it gets a salt of its own.
+        cache_salt = secrets.token_hex(16) if is_vllm else None
+        warmup_salt = secrets.token_hex(16) if is_vllm else None
 
         endpoint_url = f"{base_url.rstrip('/')}/chat/completions"
         headers: Dict[str, str] = {"Content-Type": "application/json"}
@@ -1234,6 +1274,7 @@ class SpecDecBenchmarkRunner:
                     temperature=temperature,
                     headers=headers,
                     thinking=thinking,
+                    cache_salt=warmup_salt,
                 )
 
             metrics_before = scrape_vllm_metrics(base_url)
@@ -1250,6 +1291,7 @@ class SpecDecBenchmarkRunner:
                     temperature=temperature,
                     headers=headers,
                     thinking=thinking,
+                    cache_salt=cache_salt,
                 )
                 for item in items
             ]
@@ -1266,6 +1308,7 @@ class SpecDecBenchmarkRunner:
         overall = _aggregate_turn_records(all_records, wall_time_s)
         acceptance = specdec_metrics_from_deltas(metrics_before, metrics_after)
         overall.update(acceptance)
+        overall.update(_prefix_cache_metrics(metrics_before, metrics_after))
 
         per_category: Dict[str, Dict[str, Any]] = {}
         for cat, cat_recs in sorted(by_category_records.items()):
@@ -1291,6 +1334,8 @@ class SpecDecBenchmarkRunner:
         detected_algorithm: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Run the speculative decoding benchmark for one model (supports multi-gamma and multi-concurrency sweeps)."""
+        from .serving import ServingBenchmarkRunner
+
         algorithm = detected_algorithm or getattr(self.config, "specdec_algorithm", None)
         draft_model = getattr(self.config, "specdec_draft_model", None)
         raw_dls = (
@@ -1378,6 +1423,8 @@ class SpecDecBenchmarkRunner:
         )
 
         workload_timeout = float(getattr(self.config, "timeout", 600) or 600)
+        # Asked once per run, so every point of a sweep gets the same treatment.
+        is_vllm = ServingBenchmarkRunner(self.config).is_vllm_server()
 
         def _resolve_id(ep_url: str, is_local: bool) -> str:
             sid = getattr(self.config, "served_model_id", None)
@@ -1421,6 +1468,7 @@ class SpecDecBenchmarkRunner:
                             warmup_requests=warmup,
                             timeout_s=workload_timeout,
                             thinking=thinking,
+                            is_vllm=is_vllm,
                         )
                     )
                     baseline_by_conc[conc] = {
@@ -1463,6 +1511,7 @@ class SpecDecBenchmarkRunner:
                             warmup_requests=warmup,
                             timeout_s=workload_timeout,
                             thinking=thinking,
+                            is_vllm=is_vllm,
                         )
                     )
                     if not remote_ep and scfg is not None and items:
@@ -1561,6 +1610,7 @@ class SpecDecBenchmarkRunner:
             "scaffold_id": prov["scaffold_id"],
             "subject_id": prov["subject_id"],
             "gbench": prov["gbench"],
+            **methodology_record("specdec"),
             "specdec_config": {
                 "algorithm": algorithm,
                 "draft_model": draft_model,
@@ -1576,6 +1626,7 @@ class SpecDecBenchmarkRunner:
                 "temperature": temperature,
                 "thinking": thinking,
                 "warmup": warmup,
+                "cache_salt_sent": is_vllm,
                 "limit": limit,
                 "paired_baseline": bool(baseline_by_conc),
             },
